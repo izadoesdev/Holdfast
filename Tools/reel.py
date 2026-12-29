@@ -18,8 +18,9 @@ FONTS = ROOT / ".art-tools/node_modules/@fontsource"
 PAPER, INK, ACCENT = "#f4efe3", "#172226", "#8ecdda"
 # The featured moment for each vehicle, in sheet order.
 ACTIONS = {
-    "Warden": "Turn", "Tank": "Flash", "IFV": "Transfer", "AFV": "Flash",
+    "FreeWarden": "Turn", "Tank": "Flash", "IFV": "Transfer", "AFV": "Flash",
     "Mole": "Impact", "Hauler": "Empty", "Ambulance": "Impact",
+    "FreeSPG9": "Flash", "ChinaAFT10": "Turn",
 }
 # Commander.Approach as shown in the replay chapter list.
 APPROACHES = {
@@ -29,41 +30,22 @@ APPROACHES = {
 }
 
 
-def models(rival_units, rival_fleet):
-    """Match ModelReplay's non-retired Profile.SharedOrders in roster order."""
-    source = (ROOT / "Assets/Scripts/Simulation/Company.cs").read_text()
-    roles = re.search(r"enum\s+Role\s*\{([^}]+)\}", source)
-    roster = source.partition("Profile[] Roster")[2].partition("};")[0]
-    profiles = re.findall(r'new\s+Profile\s*\(\s*"([^"]+)"\s*,\s*\$?"[^"]*"\s*,\s*Travel\.(\w+)', roster)
-    if not roles or not profiles:
-        raise ValueError("Cannot read the Role and Profile tables in Company.cs")
-    names = source.partition("string RivalName")[2].partition("};")[0]
-    rivals = dict(re.findall(r'Role\.(\w+)\s*=>\s*"([^"]+)"', names))
-    foot, fleet = [], {}
-    ids = re.findall(r"(\w+)\s*=\s*\d+", roles[1])
-    skipped = set()
-    for rule in ("Retired", "Battery", "RocketBattery"):
-        match = re.search(rf"bool\s+{rule}\(Role role\)\s*=>\s*([^;]+);", source)
-        if not match:
-            raise ValueError(f"Cannot read Profile.{rule} in Company.cs")
-        skipped.update(re.findall(r"Role\.(\w+)", match[1]))
-    for role, (name, travel) in zip(ids, profiles, strict=True):
-        if role in skipped:
-            continue
-        if travel == "Foot":
-            foot.append((role, name))
-        elif rival_fleet:
-            fleet[role] = "FleetRival"+role, rivals[role]
-        else:
-            fleet[role] = "Fleet"+role, name
-    if fleet.keys() != ACTIONS.keys():
-        raise ValueError("Update the featured fleet shots for the changed roster")
-    prefix = "UnitsRival" if rival_units else "Units"
-    infantry = []
-    for start in range(0, len(foot), 3):
-        batch, labels = zip(*foot[start:start+3])
-        infantry.append((prefix+"".join(batch), "   /   ".join(labels)))
-    return infantry, fleet, prefix+"Assistance"
+def shots(folder, scene):
+    """Read the films in capture order, even when the game has changed since the take."""
+    path = folder / "Footage" / (scene + ".tsv")
+    seen = set()
+    with path.open(encoding="utf-8-sig") as source:
+        for number, line in enumerate(source, 1):
+            fields = line.rstrip("\r\n").split("\t")
+            if len(fields) != 3:
+                raise ValueError(f"{path}:{number}: expected film, title and model")
+            stem, title, model = fields
+            if not re.fullmatch(r"[A-Za-z0-9_]+", stem) or stem in seen or not title.strip():
+                raise ValueError(f"{path}:{number}: invalid or duplicate film {stem!r}")
+            seen.add(stem)
+            yield model, (stem, title)
+    if not seen:
+        raise ValueError(f"No films in {path}")
 
 
 @cache
@@ -187,7 +169,7 @@ def cuts(infantry, fleet, assistance):
         (100, ("Rescue", 0, "")),
         (74, vehicle("Ambulance")),
         (114, vehicle("Hauler", 45)),
-        (202, vehicle("Tank"), vehicle("Warden"), vehicle("IFV"), vehicle("AFV")),
+        (202, vehicle("Tank"), vehicle("FreeWarden"), vehicle("IFV"), vehicle("AFV")),
         (141, vehicle("Tank", 56, "   /   Recoil and damage")),
         (120, ("Enemy", 0, "")),
     ]
@@ -263,11 +245,12 @@ def reel(folder, result, sequence):
 
 
 def review(folder, requested, *, rival_units, rival_fleet):
-    infantry, fleet, assistance = models(rival_units, rival_fleet)
+    units = "UnitsRival" if rival_units else "Units"
     # Publish only after every requested sheet and the encoded frame count validate.
     with TemporaryDirectory(dir=folder) as tmp:
         scratch = Path(tmp)
         if requested != "fleet":
+            infantry = [film for _, film in shots(folder, units)]
             rows = [
                 (state, [name+state for name, _ in infantry])
                 for state in ("Idle", "Walk", "Task", "Injury", "Limp", "Prone")
@@ -275,6 +258,10 @@ def review(folder, requested, *, rival_units, rival_fleet):
             sheet(folder, scratch/("RivalInfantry.jpg" if rival_units else "Infantry.jpg"),
                   "Rival infantry" if rival_units else "Infantry", 608, [label for _, label in infantry], rows)
         if requested != "infantry":
+            films = list(shots(folder, "FleetRival" if rival_fleet else "Fleet"))
+            fleet = dict(films)
+            if len(fleet) != len(films) or fleet.keys() != ACTIONS.keys():
+                raise ValueError("Expected one film for each featured fleet shot")
             rows = []
             for role, action in ACTIONS.items():
                 stem, name = fleet[role]
@@ -287,7 +274,7 @@ def review(folder, requested, *, rival_units, rival_fleet):
             else:
                 suffix = "-rival" if rival_fleet else ""  # Keep the original fleet-only filename.
             movie = scratch/f"Siltline-in-motion{suffix}.mp4"
-            frames = reel(folder, movie, cuts(infantry, fleet, assistance))
+            frames = reel(folder, movie, cuts(infantry, fleet, units+"Assistance"))
             movie.replace(folder/movie.name)
             print(f"{frames} frames at 30 fps in {folder/movie.name}")
         for image in scratch.glob("*.jpg"):

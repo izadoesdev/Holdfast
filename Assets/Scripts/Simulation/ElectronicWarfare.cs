@@ -11,87 +11,95 @@ namespace Siltline
 
         internal sealed class Jammer
         {
+            [LanLocal("First sight on each player screen")] internal Skirmish.Witnesses Notified;
             internal readonly Section Carrier;
             internal readonly Vector2 Center;
             internal readonly int Online;
             internal int End;
             internal int Ready => End+JamCooldown;
+            internal bool Active(int tick) => tick>=Online && tick<End && Parked;
             internal bool Parked => CanSupportWork(Carrier) && DoorStationary(Carrier);
 
             internal Jammer(Section carrier,Vector2 center,int now)
             {
-                Carrier=carrier;
-                Center=center;
+                (Carrier,Center)=(carrier,center);
                 Online=now+JamDeploy;
                 End=Online+JamDuration;
             }
         }
 
-        internal readonly List<Jammer> Jammers=new();
-
-        // Only cooldown is independent of a carrier's live movement and damage.
-        int coolingCount, coolingUntil;
-        bool JammersIdle => Jammers.Count==0 || Ticks<coolingUntil && Jammers.Count==coolingCount;
-
-        internal Jammer JammerOf(Section carrier)
+        internal readonly Jamming Interference;
+        internal List<Jammer> Jammers => Interference.Jammers;
+        internal Jammer JammerOf(Section carrier) => Interference.JammerOf(carrier);
+        internal sealed class Jamming
         {
-            foreach (var jam in Jammers)
-                if (jam.Carrier==carrier) return jam;
-            return null;
-        }
+            [LanLocal("Owning battle")] readonly Skirmish game;
+            internal Jamming(Skirmish game) => this.game=game;
 
-        internal string JamOrder(Group unit,Vector2 at,bool apply)
-        {
-            if (!Orderable(unit) || unit.Role!=Of(unit.Side).LightTransport) return "Select a light transport";
-            var carrier=Team(unit);
-            if (!CanSupportWork(carrier)) return "Transport unavailable";
-            if (JammerOf(carrier) is Jammer jam)
-                return Ticks<jam.End ? "Jammer already deployed" : "Jammer cooling down";
-            if (PickupStop(unit)) return "Park before deploying the jammer";
-            if (!Map.Size.Inside(at)) return "Outside district";
-            if (DistanceSquared(carrier.Position,at)>JamReach*JamReach) return "Beyond jammer reach";
-            if (OrderCheck.Cost(carrier.Company,JamPrice).Error is string error) return error;
-            if (apply)
+            internal readonly List<Jammer> Jammers=new();
+
+            // Only cooldown is independent of a carrier's live movement and damage.
+            internal int coolingCount, coolingUntil;
+            bool JammersIdle => Jammers.Count==0 || game.Ticks<coolingUntil && Jammers.Count==coolingCount;
+
+            internal Jammer JammerOf(Section carrier)
             {
-                carrier.Company.Supplies-=JamPrice;
-                Jammers.Add(new Jammer(carrier,at,Ticks));
+                foreach (var jam in Jammers)
+                    if (jam.Carrier==carrier) return jam;
+                return null;
             }
-            return null;
-        }
 
-        // Interference is measured at a receiver, never at a possible contact.
-        internal bool Jammed(int side,Vector2 at)
-        {
-            if (JammersIdle || !Rules.HasSide(side)) return false;
-            foreach (var jam in Jammers)
-                if (jam.Carrier.Side!=side && Ticks>=jam.Online && Ticks<jam.End &&
-                    DistanceSquared(jam.Center,at)<=JamRadius*JamRadius && jam.Parked) return true;
-            return false;
-        }
-
-        internal void StepEw()
-        {
-            if (JammersIdle) return;
-            int next=int.MaxValue;
-            for (int i=Jammers.Count-1;i>=0;i--)
+            internal string Order(Group unit,Vector2 at,bool apply)
             {
-                var jam=Jammers[i];
-                if (Ticks<jam.End && !jam.Parked) jam.End=Ticks;
-                if (Ticks>=jam.Ready) Jammers.RemoveAt(i);
-                else if (Ticks<jam.End) next=0;
-                else next=System.Math.Min(next,jam.Ready);
+                if (!game.FieldUnit(unit) || unit.Role!=game.Of(unit.Side).LightTransport) return "Select a light transport";
+                var carrier=game.Team(unit);
+                if (!CanSupportWork(carrier)) return "The crew can't do this now";
+                if (JammerOf(carrier) is Jammer jam)
+                    return game.Ticks<jam.End ? "Jammer already deployed" : Cooling;
+                if (game.PickupStop(unit)) return Occupied;
+                if (!game.Map.Size.Inside(at)) return "Outside district";
+                if (DistanceSquared(carrier.Position,at)>JamReach*JamReach) return Distant;
+                if (carrier.Company.Wants(JamPrice) is string error) return error;
+                if (apply)
+                {
+                    carrier.Company.Supplies-=JamPrice;
+                    Jammers.Add(new Jammer(carrier,at,game.Ticks));
+                }
+                return null;
             }
-            coolingUntil=next;
-            coolingCount=Jammers.Count;
-        }
 
-        internal void HashEw(ref LanHash h)
-        {
-            h.Add(Jammers.Count);
-            foreach (var jam in Jammers)
+            // Interference is measured at a receiver, never at a possible contact.
+            internal bool Jammed(int side,Vector2 at)
             {
-                h.Add(jam.Carrier.Side); h.Add(jam.Carrier.Id); h.Exact(jam.Center);
-                h.Add(jam.Online); h.Add(jam.End);
+                if (JammersIdle || !game.Rules.HasSide(side)) return false;
+                foreach (var jam in Jammers)
+                    if (game.Hostile(jam.Carrier.Side,side) && DistanceSquared(jam.Center,at)<=JamRadius*JamRadius && jam.Active(game.Ticks)) return true;
+                return false;
+            }
+
+            internal void Step()
+            {
+                if (JammersIdle) return;
+                int next=int.MaxValue;
+                for (int i=Jammers.Count-1;i>=0;i--)
+                {
+                    var jam=Jammers[i];
+                    if (game.Ticks<jam.End && !jam.Parked) jam.End=game.Ticks;
+                    if (game.Ticks>=jam.Ready) Jammers.RemoveAt(i);
+                    else if (game.Ticks<jam.End) next=0;
+                    else next=System.Math.Min(next,jam.Ready);
+                }
+                (coolingUntil,coolingCount)=(next,Jammers.Count);
+            }
+
+            internal void State(ref LanHash h)
+            {
+                h.Add(Jammers.Count);
+                foreach (var jam in Jammers)
+                {
+                    h.Add(jam.Carrier.Side); h.Add(jam.Carrier.Id); h.Exact(jam.Center);
+                    h.Add(jam.Online); h.Add(jam.End);
+                }
             }
         }
     }

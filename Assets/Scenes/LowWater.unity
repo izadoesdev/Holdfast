@@ -463,7 +463,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 4a697a68cb42b431c92bb271d6e7aebb, type: 3}
   m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::Siltline.FieldGame
+  m_EditorClassIdentifier: Siltline.Game::Siltline.FieldGame
 --- !u!4 &2133687405
 Transform:
   m_ObjectHideFlags: 0

@@ -57,7 +57,7 @@ namespace Siltline
 
         internal void BuildPairs(List<RoadUser> traffic)
         {
-            // A 25 m query can just span four 24 m cells on either axis.
+            // A 34 m query can span four 24 m cells on either axis.
             Reset(Mathf.Max(0,traffic.Count-1),16);
             for (int i=traffic.Count-1;i>=0;i--)
             {
@@ -91,6 +91,7 @@ namespace Siltline
                 requests.Insert(i,driver);
             }
             foreach (var driver in requests) driver.ReserveStreet(roads,tick);
+            foreach (var driver in roads.Traffic) driver.WaitOutside();
             return active;
         }
 
@@ -102,7 +103,7 @@ namespace Siltline
             // For tiny convoys there are fewer pairs than grid insertions.
             bool indexed=traffic.Count>=8;
             if (indexed) BuildPairs(traffic);
-            // Losing a supply site can remove its truck between snapshots.
+            // A driver can leave the road between snapshots.
             // Check its slot in this snapshot before visiting any pairs.
             foreach (var driver in traffic)
             {
@@ -128,13 +129,13 @@ namespace Siltline
             }
         }
 
-        internal void BuildHulls(List<Person> vehicles,int tick,bool dense=false)
+        internal void BuildHulls(List<Person> vehicles,bool dense=false)
         {
             Reset(vehicles.Count,4,dense);
             for (int i=vehicles.Count-1;i>=0;i--)
             {
                 var b=vehicles[i];
-                if (!b.HullPresent(tick)) continue;
+                if (b.Airborne || !b.HullPresent) continue;
                 if (dense) { links[used+1]=(i,used); ++used; }
                 else Insert(i,b.Position,Routes.HullRange+1); // Up to half a metre of correction per vehicle.
             }
@@ -173,20 +174,25 @@ namespace Siltline
         float entrance;
         Vector2 mouth, entrySample;
         readonly List<Routes.Strip> street=new(8);
+        // His road up to its mouth.
+        readonly List<Routes.Strip> approach=new(4);
         const float LaneWidth=2.1f, ExitRoom=10;
 
         internal bool Precedes(RoadUser other)
         {
             if (requested!=other.requested) return requested<other.requested;
-            if (Side!=other.Side) return Side<other.Side;
-            if ((vehicle==null)!=(other.vehicle==null)) return vehicle!=null;
+            if (Turn!=other.Turn) return Turn<other.Turn;
             return PersistentId<other.PersistentId;
         }
 
         internal bool StreetBlocks(Vector2 at,Vector2 axis,Vector2 half)
         {
+            // The narrow stretch is measured on his last street. With none traced now he blocks nothing.
+            if (street.Count==0) return false;
             // A finished trip occupies just the hull, not the unused bends and exit.
             if (parkedInStreet) return Routes.Gap(Half,Facing,half,axis,At-at)<=0;
+            // A queue far up a long bridge still owns the narrow lane. Cross traffic can use its distant exit.
+            if (Parked && (At-at).sqrMagnitude>MeetingRange*MeetingRange) return InPinch(at,axis,half);
             foreach (var strip in street)
                 if (strip.Touches(at,axis,half)) return true;
             return false;
@@ -195,13 +201,46 @@ namespace Siltline
         bool InStreet(RoadUser driver) =>
             StreetBlocks(driver.At,driver.Facing,driver.Half);
 
+        // Somebody on foot is about to walk out of the narrow stretch he wants to drive into.
+        internal bool LetsOut;
+        const float WalkOut=25;
+
+        internal bool Awaits(out Vector2 at,out float range)
+        {
+            at=mouth;
+            range=WalkOut;
+            return !entered && street.Count>0;
+        }
+
+        internal bool WalksOut(Person man)
+        {
+            if (man.Team.Alliance!=Alliance || !man.Mobile || !man.Walking || (man.Position-mouth).sqrMagnitude>WalkOut*WalkOut) return false;
+            foreach (var strip in street)
+                if (Vector2.Dot(man.Leg,strip.Axis)<0 && strip.Away(man.Position)<=0) return true;
+            return false;
+        }
+
+        // In the mouth he would lock in everybody who wants to come out past him, so he waits in front of it.
+        internal void WaitOutside()
+        {
+            float room=Vector2.Distance(At,mouth)-HalfLength;
+            if (LetsOut && !entered && Still<200 && room>1) Brake(room-3,0);
+        }
+
         // Protect the exit in the grant, but parking beyond the narrow
         // stretch must free it once the last corner leaves the pinch.
-        bool InPinch()
+        bool InPinch(Vector2 at,Vector2 axis,Vector2 half)
         {
             for (int i=0;i<pinchLeg;i++)
-                if (street[i].Touches(At,Facing,Half)) return true;
-            return pinchEnd.Touches(At,Facing,Half);
+                if (street[i].Touches(at,axis,half)) return true;
+            return pinchEnd.Touches(at,axis,half);
+        }
+
+        bool OnApproach(RoadUser other)
+        {
+            foreach (var leg in approach)
+                if (leg.Touches(other.At,other.Facing,other.Half)) return true;
+            return false;
         }
 
         bool OverlapsStreet(RoadUser other)
@@ -220,7 +259,7 @@ namespace Siltline
             {
                 // Retain every bend until the trailing corner clears, even
                 // through a stop, gear change or an interrupted route.
-                if (InPinch() && (revision==streetRevision || roads.SingleTrack(At) || roads.SingleTrack(mouth)))
+                if (InPinch(At,Facing,Half) && (revision==streetRevision || roads.SingleTrack(At) || roads.SingleTrack(mouth)))
                 {
                     entered=true;
                     streetRevision=revision;
@@ -242,12 +281,13 @@ namespace Siltline
         // The open run beyond it belongs to the same atomic request.
         bool TraceStreet(Routes roads)
         {
-            float brake=vehicle!=null ? vehicle.ServiceBrake : truck.ServiceBrake;
+            const float brake=VehicleLibrary.ServiceBrake;
             float look=Routes.StoppingDistance(Speed,brake)+HalfLength+ExitRoom+1;
-            var (path,index)=vehicle!=null ? vehicle.StreetPath : truck.StreetPath;
+            var (path,index)=Way;
             var from=At;
             float distance=0, clear=0;
             bool found=false;
+            approach.Clear();
             while (true)
             {
                 var to=index<path.Count ? path[index] : Target;
@@ -274,11 +314,14 @@ namespace Siltline
                         }
                         pinchLeg=street.Count;
                         lastPinch=p;
-                        clear=along+ExitRoom;
+                        clear=along+2*Routes.WreckSize(Role.Hauler).x;
                     }
                     previous=p;
-                    if (found && along>=clear) { to=p; break; }
+                    // The strip adds its own end clearance. Rounding the exit to the
+                    // next metre can catch the waiting cab and deny both requests.
+                    if (found && along>=clear) { to=p-axis*(along-clear); break; }
                 }
+                if (street.Count==0) approach.Add(new Routes.Strip(from,found ? mouth : to,Half.y));
                 if (found)
                 {
                     if (pinchLeg==street.Count) pinchEnd=new Routes.Strip(start,lastPinch,LaneWidth,.55f);
@@ -298,44 +341,47 @@ namespace Siltline
 
         internal void ReserveStreet(Routes roads,int tick)
         {
+            // An earlier request in this same round may have sent us to a shoulder.
+            if (YieldingTo!=null) return;
             RoadUser blocker=null;
-            var approach=new Routes.Strip(At,mouth,Half.y);
             foreach (var other in roads.Traffic)
             {
-                if (other==this || blocker!=null && !other.Precedes(blocker)) continue;
+                if (other==this || other==shoving || blocker!=null && !other.Precedes(blocker)) continue;
                 if (other.OwnsStreet && OverlapsStreet(other) || InStreet(other) ||
-                    approach.Touches(other.At,other.Facing,other.Half))
+                    OnApproach(other))
                     blocker=other;
             }
             if (blocker==null)
             {
                 OwnsStreet=true;
-                entered=InPinch();
+                entered=InPinch(At,Facing,Half);
                 roads.Streets.Add(this);
                 return;
             }
+            // Both hulls are already in the other's way. Settle priority before
+            // both drivers brake outside a mouth they can no longer clear.
+            if (blocker.YieldingTo==this) return;
+            if (blocker.Moving && !blocker.OwnsStreet && blocker.YieldingTo==null && Precedes(blocker) &&
+                tick>=passAfter && tick>=blocker.passAfter && Vector2.Dot(Forward,blocker.Forward)<-.78f &&
+                Vector2.Dot(blocker.At-At,Forward)>0 && Vector2.Dot(At-blocker.At,blocker.Forward)>0 &&
+                InStreet(blocker) && blocker.InStreet(this) &&
+                (blocker.Yield(roads,this,tick,true) || Yield(roads,blocker,tick,true))) return;
             Behind=blocker;
             // Leave room for the winner to pull right out. Opposing drivers
             // must clear its exit before a reservation can be awarded.
             float room=entrance-HalfLength-ExitRoom-1;
             Brake(room,0);
-            if (Still>=100 && tick>=retry && Vector2.Dot(Forward,blocker.Forward)<-.5f &&
-                blocker.Moving && (blocker.OwnsStreet || blocker.Precedes(this)) &&
-                Yield(roads,blocker,tick))
+            // The tail of a moving column and whoever is coming through are worth waiting for.
+            // Another way would first take him back across the next truck, or across the exit.
+            float along=Vector2.Dot(Forward,blocker.Forward);
+            if (blocker.Moving && (along>.3f ? blocker.Still<100 && Vector2.Dot(Forward,blocker.At-At)>0 : along<-.5f && Still<300))
             {
-                streetYield=true;
+                Waiting=Pace<.05f && Speed<.1f;
                 return;
             }
-            // Give the losing driver one chance to turn out before the
-            // winner spends a route search on the same oncoming cab.
-            if (Still<200 && blocker.Moving && Precedes(blocker) && Vector2.Dot(Forward,blocker.Forward)<-.5f) return;
-            if (Still>=200 && !blocker.Moving && !blocker.Wreck && tick>=blocker.askedAt+100)
-            {
-                blocker.askedAt=tick;
-                blocker.vehicle?.MakeWay(Forward,tick);
-            }
-            if (Still>=200 && Still%100==0 && Vector2.Dot(Forward,Facing)>.8f &&
-                (vehicle!=null ? vehicle.Walking : truck.Moving))
+            if (Still>=40 && !blocker.Moving) blocker.LetPast(this,Alliance,tick);
+            if (Still>=200 && Still%100==0 && Vector2.Dot(Forward,Facing)>.8f && !Returning &&
+                vehicle.UnderWay && !Driving) // Direct control keeps the route for later but steers the hull itself.
             {
                 var back=At-Facing*HalfLength;
                 bool clear=CanReverse(roads,At,back);
@@ -349,17 +395,14 @@ namespace Siltline
                 }
                 if (clear)
                 {
-                    if (vehicle!=null) vehicle.BackOut(back);
-                    else truck.BackOut(back);
-                    Debug.Assert(ReverseStop==back && (vehicle!=null ? vehicle.RoadTarget : truck.RoadTarget)==back);
+                    vehicle.BackOut(back);
+                    Debug.Assert(ReverseStop==back && vehicle.RoadTarget==back);
                     return;
                 }
             }
             if (Still<100 || tick<retry || !roads.DetourSpare) return;
             retry=tick+40;
-            var avoid=Still>=300 ? mouth : blocker.At;
-            if (vehicle!=null) vehicle.PassVehicle(roads,avoid,blocker.Facing,tick);
-            else truck.PassVehicle(roads,avoid,blocker.Facing);
+            GoRound(roads,Still>=300 ? mouth : blocker.At,blocker.Facing,tick);
         }
 
         bool RearLaneFree(Routes roads,Vector2 back)
@@ -380,22 +423,25 @@ namespace Siltline
         internal readonly Vector2 Origin;
         internal readonly RoadSample Sample;
         internal readonly int Sent, Due, Sender;
-        readonly float range;
+        internal readonly bool OnNet;
 
         internal TrafficCall(Person caller,RoadUser driver,int tick)
         {
             Sender=caller.Key;
             Origin=caller.Position;
-            int radio=caller.Team.Radio;
-            range=radio>0 ? 20 : 9;
+            OnNet=caller.Team.Radio>0;
             Sent=tick;
-            Due=tick+(radio>0 ? 4-Mathf.Min(2,radio) : 5);
+            Due=tick+Word;
             Driver=driver;
             Sample=new RoadSample(driver);
         }
 
-        internal bool HeardBy(Person listener,int tick) => Driver!=null && Sender!=listener.Key &&
-            tick>=Due && tick-Sent<=14 && (listener.Position-Origin).sqrMagnitude<=range*range;
+        // One word, and it holds until the next one could have been heard.
+        static readonly int Word=Laws.MessageTicks(1);
+        internal bool Over(int tick) => Driver==null || tick>=Due+Word;
+
+        internal bool HeardBy(Person listener,int tick) => Sender!=listener.Key && tick>=Due && !Over(tick) &&
+            (OnNet || Radio.HearsCall(listener,Origin,tick));
     }
 
     internal sealed partial class Section
@@ -410,128 +456,10 @@ namespace Siltline
 
         internal void WarnTraffic(Person caller,RoadUser driver,int tick)
         {
-            if (nextCall.Driver!=null && tick-nextCall.Sent<6 || caller.Pinned || tick<caller.DiveUntil ||
+            if (nextCall.Driver!=null && tick<nextCall.Due || caller.Pinned || tick<caller.DiveUntil ||
                 caller.Duty is Duty.Evacuated or Duty.Recovering) return;
             previousCall=nextCall;
             nextCall=new TrafficCall(caller,driver,tick);
-        }
-    }
-
-    public sealed partial class Skirmish
-    {
-        // Three files off the rear or either flank. Keep the rows outside
-        // the actual chassis, including the overhang on a long truck.
-        static Vector2 TransportPoint(Section vehicle,int face,int file,int row)
-        {
-            var hull=vehicle.Leader;
-            var half=Routes.WreckSize(vehicle.Role);
-            var normal=face==0 ? -hull.Facing : Vector2.Perpendicular(hull.Facing)*(face==1 ? 1 : -1);
-            float edge=face==0 ? half.x : half.y;
-            return hull.Position+normal*(edge+1.1f+row*1.5f)+Vector2.Perpendicular(normal)*(Production.Spread(file)*1.5f);
-        }
-
-        bool TransportClear(Section vehicle,Vector2 point,bool escape=false,Vector2? approach=null)
-        {
-            var start=approach??vehicle.Position;
-            var roads=Map.Routes;
-            if (!Map.PassableGoal(point,Travel.Foot) || !roads.OpenSegment(start,point,Travel.Foot)) return false;
-            float radius=BodyGap*.5f;
-            var walk=new Routes.Strip(start,point,radius,radius);
-            if (!escape)
-            {
-                if (roads.BadLanding(point) || Map.CutWeight(point)>.45f || roads.ApproachTaken(walk,null)) return false;
-                foreach (var street in roads.Streets)
-                    if (street!=vehicle.Leader.Driver && street.StreetBlocks(walk.Center,walk.Axis,walk.Half)) return false;
-            }
-
-            // Freight moves after passengers. Include the braking run and a
-            // launch from rest, using the live gear even on reversing strokes.
-            bool Blocks(Role role,Vector2 at,Vector2 facing,bool moving,bool reverse,float speed,float brake,
-                RoadUser driver=null)
-            {
-                if (escape || !moving) return walk.Touches(at,facing,Routes.WreckSize(role));
-                float travel=Routes.StoppingDistance(speed,brake)+Mathf.Max(speed,Profile.Roster[(int)role].Speed)*Step;
-                var leg=facing*(reverse ? -travel : travel);
-                if (walk.Touches(at+leg*.5f,facing,Routes.Sweep(role,facing,leg))) return true;
-                if (role!=Role.Hauler || driver==null) return false;
-                var delta=Battlefield.NearestOnLine(at,start,point)-at;
-                var axis=reverse ? -facing : facing;
-                return driver.CanSweepBody(Vector2.Dot(delta,axis),Vector2.Dot(delta,Vector2.Perpendicular(axis)),
-                    Routes.WreckSize(role)+Vector2.one*radius,driver.TruckTravelBound);
-            }
-            foreach (var other in vehicles)
-                if (other.Team!=vehicle && other.HullPresent(Ticks) &&
-                    Blocks(other.Team.Role,other.Position,other.Facing,other.Mobile && other.TravelPending,
-                        other.Backing,other.Velocity.magnitude,other.ServiceBrake,other.Driver)) return false;
-            foreach (var side in sides)
-            {
-                var truck=side.Inbound;
-                if (!escape && truck.Reserved(walk.Center,walk.Axis,walk.Half)) return false;
-                if (truck.Visible && Blocks(Role.Hauler,truck.Position,truck.Direction,true,
-                    truck.State==Freight.Homebound,truck.Speed,VehicleLibrary.TruckBrake(1))) return false;
-                foreach (var site in side.Sites)
-                    if (!site.Lost && site.Run is { } run && (!run.Wrecked || roads.Free(run.Position,Travel.Wheel)) &&
-                        Blocks(Role.Hauler,run.Position,run.Facing,run.Moving,run.Backing,run.Speed,run.ServiceBrake,run.Driver)) return false;
-            }
-            return true;
-        }
-
-        internal bool TransportDoor(Section vehicle,Vector2 from,out Vector2 door)
-        {
-            door=default;
-            float best=float.PositiveInfinity;
-            for (int face=0;face<3;face++)
-            for (int file=0;file<3;file++)
-            {
-                var point=TransportPoint(vehicle,face,file,0);
-                float distance=(point-from).sqrMagnitude;
-                if (distance>=best || !TransportClear(vehicle,point) || !Map.Routes.Reachable(from,point,Travel.Foot)) continue;
-                door=point;
-                best=distance;
-            }
-            return best<float.PositiveInfinity;
-        }
-
-        internal bool ExitSpots(Section vehicle,Section squad,System.Span<Vector2> spots,bool emergency)
-        {
-            int count=0;
-            foreach (var p in squad.People)
-                if (p.Health!=Condition.Dead) ++count;
-            if (count==0) return false;
-
-            // The preceding squad may have stepped out since the last crowd grid was built.
-            bool Taken(Vector2 point)
-            {
-                foreach (var p in people)
-                    if ((p.Position-point).sqrMagnitude<Battlefield.SlotGapSquared &&
-                        p.Team.Stats.Human && !p.Aboard && !p.Inside && !p.Team.Safe && !p.Recovered) return true;
-                return false;
-            }
-
-            // Try every close exit before looking farther from a wreck.
-            System.Span<Vector2> free=stackalloc Vector2[count];
-            int placed=0;
-            for (int pass=0;pass<(emergency ? 2 : 1);pass++)
-            for (int band=0;band<(emergency ? 2 : 1);band++)
-            for (int face=0;face<3;face++)
-            for (int row=0;row<3;row++)
-            for (int file=0;file<3;file++)
-            {
-                var point=TransportPoint(vehicle,face,file,band*3+row);
-                // A wreck's last resort may cross a forecast lane or broken
-                // ground. Never put survivors in a current hull or on each other.
-                bool occupied=false;
-                for (int i=0;i<placed;++i)
-                    if ((free[i]-point).sqrMagnitude<Battlefield.SlotGapSquared) { occupied=true; break; }
-                if (occupied || !TransportClear(vehicle,point,escape:pass!=0) || Taken(point)) continue;
-                free[placed++]=point;
-                if (placed<count) continue;
-                int next=0;
-                foreach (var p in squad.People)
-                    if (p.Health!=Condition.Dead) spots[p.Slot]=free[next++];
-                return true;
-            }
-            return false;
         }
     }
 }

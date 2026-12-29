@@ -64,17 +64,19 @@ def pinned_draft(tag, revision):
 
 
 def checked_player():
-    if build.main(["build", "--platform", "mac", "--release", "--reuse"]):
+    if build.main(["build", "--platform", "mac", "--release", "--reuse", "--player-checks"]):
         raise build.Failure("Mac build failed")
     # The build record covers the inputs, compiler settings and every signed player file.
     with build.StageLock("Mac faction checks"):
         key = (build.PLATFORMS/".mac.build").read_text()
         passed = build.PLATFORMS/".mac.scenarios"
-        checks = build.fingerprint([key, SCENARIOS])
+        app = build.release_check_app()
+        checked = app.with_name(f".{app.name}.build").read_text()
+        checks = build.fingerprint([key, checked, SCENARIOS])
         if build.matches(passed, checks):
             print("Reusing passed faction checks for this player.")
         else:
-            if build.main(["scenario", "--app", str(build.release_folder("mac")), *SCENARIOS]):
+            if build.main(["scenario", "--app", str(app), *SCENARIOS]):
                 raise build.Failure("Mac faction checks failed")
             build.save_key(passed, checks)
         return key

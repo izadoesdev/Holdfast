@@ -473,10 +473,15 @@ class Release(unittest.TestCase):
             launch.side_effect = None
             first = release_mac.checked_player()
             self.assertEqual(launch.call_args.args[0].names, ["smoke", "menus", "free"])
-            self.assertEqual(launch.call_args.args[0].app, str(tool.release_folder("mac")))
+            self.assertEqual(launch.call_args.args[0].app, str(tool.CHECK_APP.with_name("ReleaseChecks.app")))
+            ordinary, checked = self.unity.call_args_list
+            self.assertNotIn("-player-checks", ordinary.args[1])
+            self.assertIn("-player-checks", checked.args[1])
+            self.assertIn("-universal", checked.args[1])
+            self.assertIn("-il2cpp", checked.args[1])
             (tool.ROOT/"README.md").write_text("guide edit")
             self.assertEqual(release_mac.checked_player(), first)
-            self.unity.assert_called_once()
+            self.assertEqual(self.unity.call_count, 2)
             self.assertEqual(launch.call_count, 2)
             self.source.write_text("different game")
             self.assertNotEqual(release_mac.checked_player(), first)
@@ -484,7 +489,7 @@ class Release(unittest.TestCase):
             with patch.object(release_mac, "SCENARIOS", ("free",)):
                 release_mac.checked_player()
             self.assertEqual(launch.call_count, 4)
-            self.assertEqual(self.unity.call_count, 2)
+            self.assertEqual(self.unity.call_count, 4)
 
     def test_mac_patch_finds_only_the_published_base(self):
         archive = self.outputs/"Siltline-mac.zip"
@@ -688,8 +693,8 @@ class Release(unittest.TestCase):
         self.source.write_text("changed terrain")
         self.payload = b"new terrain"
         def failed_shader(*args):
-            text, timing = self.fake_build(*args)
-            return text+"\nShader error in 'Siltline/Amber ground': syntax error (on metal)", timing
+            self.fake_build(*args)
+            raise tool.Failure("Siltline build refused, broken shaders: AmberGround.shader(12): syntax error")
         self.unity.side_effect = failed_shader
         self.build(expected=1)
         data = self.player.parent/"Siltline_Data"/"data"
@@ -809,7 +814,9 @@ class Release(unittest.TestCase):
             self.assertEqual(tool.main(["build", "--release", "--platform", "windows"]), 0)
         self.package(1)
         self.build("mac")
-        self.assertEqual(self.unity.call_args.args[1][-2:], ["-il2cpp", "-universal"])
+        self.assertEqual(self.unity.call_args.args[1][4:], [
+            "-il2cpp", "-universal", "-guide", sys.executable, str(tool.ROOT/"Tools"/"test_guide.py")
+        ])
         self.build("web")
         self.build("web")
         (tool.ROOT/"Tools"/"serve_web.py").write_text("changed")
@@ -820,6 +827,7 @@ class Release(unittest.TestCase):
         self.assertEqual(tool.main(["build"]), 0)
         self.assertEqual(tool.main(["build"]), 0)
         self.unity.assert_called_once()
+        self.assertIn("-player-checks", self.unity.call_args.args[1])
         player = Path(tool.executable(tool.CHECK_APP))
         player.write_bytes(b"bad")
         self.assertEqual(tool.main(["build"]), 0)
@@ -847,6 +855,7 @@ class Release(unittest.TestCase):
                 self.verify_mac.assert_called_once()
         self.verify_mac.reset_mock()
         self.assertEqual(tool.main(["build", "--dev"]), 0)
+        self.assertIn("-player-checks", self.unity.call_args.args[1])
         self.verify_mac.assert_not_called()
 
     def test_undo_failed_local_build_rechecks_signature_and_requested_checks(self):
@@ -916,17 +925,17 @@ class Release(unittest.TestCase):
                 self.verify_mac.side_effect = None
                 self.assertNotEqual(release_mac.checked_player(), original)
                 self.assertEqual(launch.call_count, 2)
-                self.unity.assert_called_once()
+                self.assertEqual(self.unity.call_count, 2)
                 self.assertEqual(tool.main(["package", "mac", "--reuse"]), 0)
                 source.write_bytes(b"damaged")
                 self.assertEqual(Path(tool.executable(tool.release_folder("mac"))).read_bytes(), b"exe")
         with patch.object(tool, "PLATFORMS", self.outputs.parent/"Next"):
             self.build("mac")
-            self.assertEqual(self.unity.call_count, 2)
+            self.assertEqual(self.unity.call_count, 3)
         with patch.object(tool, "PLATFORMS", self.outputs.parent/"Changed"):
             self.source.write_text("changed")
             self.build("mac")
-            self.assertEqual(self.unity.call_count, 3)
+            self.assertEqual(self.unity.call_count, 4)
 
     def test_local_capture_copies_verified_player_and_never_shares_writes(self):
         root = tool.ROOT/"Builds"
@@ -1043,7 +1052,16 @@ class Release(unittest.TestCase):
             self.unity.assert_called_once()
             self.assertEqual(run.call_count, 2)
             self.assertEqual(run.call_args.args[0].names, ["smoke","dispatch"])
-            self.assertEqual(run.call_args.args[0].app, tool.RELEASE_APP)
+            self.assertEqual(run.call_args.args[0].app, tool.CHECK_APP.with_name("ReleaseChecks.app"))
+            self.assertIn("-player-checks", self.unity.call_args.args[1])
+
+    def test_same_output_cannot_reuse_a_check_player_for_release(self):
+        args = ["build", "--release", "--reuse", "--out", str(tool.ROOT/"Custom.app")]
+        for flags in (["--player-checks"], [], []):
+            self.assertEqual(tool.main(args+flags), 0)
+        checked, ordinary = self.unity.call_args_list
+        self.assertIn("-player-checks", checked.args[1])
+        self.assertNotIn("-player-checks", ordinary.args[1])
 
     def test_checks_share_editor_on_rebuild_and_always_run_on_hits(self):
         passed = "Art passed in 0 s: assets\nSpatialAudio passed in 1 s: ok\n"

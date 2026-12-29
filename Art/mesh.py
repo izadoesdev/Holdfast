@@ -1,6 +1,5 @@
 """Small modelling vocabulary for the Siltline miniatures. Coordinates are metres, Y up."""
 from collections import namedtuple
-from functools import lru_cache
 from math import cos, sin, pi, radians
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -17,9 +16,11 @@ MODELS = RESOURCES / "Models"
 EDITOR_MODELS = ROOT / "Assets" / "Editor" / "Models"
 
 # Keep these in the editable libraries and portrait sheets without writing Unity FBXs.
-AUTHORING_ONLY = {"Scout", "RivalScout", "FreeScout", "Specialist", "RivalSpecialist",
+AUTHORING_ONLY = {"Scout", "RivalScout", "FreeScout",
                   "Engineer", "RivalEngineer", "FreeEngineer", "Workshop", "RivalWorkshop",
-                  "Bridge", "Landing"}
+                  "Bridge", "Landing", "Utility",
+                  # Trench, wire and tank traps are drawn from earthworks.kit().
+                  "Cut", "Wire", "TankTraps"}
 
 IDENTITY = Matrix.Identity(3)
 Piece = namedtuple("Piece", "verts faces smooth")
@@ -31,8 +32,8 @@ UV_SPAN = 1-2*UV_INSET
 
 class Atlas:
     """Square swatches on one sheet. Each atlas becomes one FBX material named after it;
-    Unity paints that slot with Models/<name>.png, or <name>_Rival.png and
-    <name>_Neutral.png on opposing and unclaimed models when those files exist."""
+    Unity paints that slot with Models/<name>.png, or <name>_Rival.png, <name>_Free.png
+    and <name>_China.png on another army's models when those files exist."""
     def __init__(self, name, swatches, columns=8):
         self.name = name
         self.columns = columns
@@ -81,6 +82,14 @@ def blender(point):
     return x, -z, y
 
 
+def free(name, collection):
+    """Blender keeps a name once for all models. An earlier one is written and can give up its own."""
+    if name not in collection.objects:
+        for held in (bpy.data.objects.get(name),bpy.data.meshes.get(name)):
+            if held:
+                held.name = "Earlier "+name
+
+
 class Part:
     """One rigid mesh per moving part; face corners share a single paint sheet."""
     def __init__(self, name, pivot=(0, 0, 0), atlas=None):
@@ -116,6 +125,26 @@ class Part:
         self.faces.append(ids)
         self.uvs.extend([((tx+UV_INSET*w+u*UV_SPAN*w)/columns,
                           1-(ty+UV_INSET*h+v*UV_SPAN*h)/rows) for u, v in uv])
+
+        if hasattr(self,"impact"):
+            self.impact.append(self.cover_material(tile))
+
+    def survey_cover(self,**materials):
+        """Paint swatches can stand for another material, e.g. a black tyre."""
+        self.impact=[]
+        self.materials=materials
+
+    def cover_material(self,tile):
+        # CoverMaterial, shared by the model survey for works and loose objects.
+        tile=self.materials.get(tile,tile)
+        if tile in ("crete","gravel","earth","sod","brick","lime"):
+            return 2
+        if tile in ("canvas","rope","web","bag","tarp","flap","canvasroll","rubber","tire") or (
+                tile in ("cream","aid") and getattr(self,"tent",False)):
+            return 4
+        if tile in ("plank","wood","log","crate"):
+            return 1
+        return 3
 
     def sweep(self, layers, tile, top=None, side=None, wrap=False):
         n = len(layers[0])
@@ -206,7 +235,7 @@ class Part:
                   (h/2-r, w, d, c, 0, 0), (h/2, w-2*r, d-2*r, inner, 0, 0)]
         self.hull(layers, tile, top, side, rot, p)
 
-    def lathe(self, a, b, profile, tile, n=12, top=None, side=None, smooth=True, phase=0):
+    def lathe(self, a, b, profile, tile, n=12, top=None, side=None, smooth=True, phase=0, *, wrap=False):
         """Revolve (fraction along a->b, radius) pairs around the a->b axis."""
         rot = align(a, b)
         start, end = Vector(a), Vector(b)
@@ -214,7 +243,7 @@ class Part:
         rings = [[start.lerp(end, t)+rot @ Vector((x*max(r, .0008), 0, z*max(r, .0008))) for x, z in rim]
                  for t, r in profile]
         first = len(self.faces)
-        self.sweep(rings, tile, top, side, wrap=not side)
+        self.sweep(rings, tile, top, side, wrap=wrap or not side)
         if smooth:
             self.smooth.extend(range(first+1, len(self.faces)-1))
 
@@ -273,6 +302,7 @@ class Part:
         """`material` is a Blender material or a callable that returns one for an Atlas."""
         if callable(material):
             material = material(self.atlas)
+        free(self.name,collection)
         data = bpy.data.meshes.new(self.name)
         data.from_pydata([blender(Vector(v)-self.pivot) for v in self.verts], [], self.faces)
         if data.validate(verbose=False):
@@ -293,7 +323,6 @@ class Part:
         return obj
 
 
-@lru_cache
 def authored(library, *pieces):
     """Read editable Blender parts in local space, including their live modifiers."""
     with bpy.data.libraries.load(str(ROOT/"Art"/f"{library}.blend"),link=True) as (available, source):
@@ -327,6 +356,8 @@ def authored(library, *pieces):
 
 
 class Model(Part):
+    triangulate_on_export = True
+
     def __init__(self, name, atlas=None):
         super().__init__(name, atlas=atlas)
         self.parts = [self]
@@ -353,6 +384,7 @@ class Model(Part):
                 part.object(material, group)
             else:
                 # Export a bare joint as a named FBX transform without a mesh.
+                free(part.name,group)
                 obj = bpy.data.objects.new(part.name, None)
                 obj.location = blender(part.pivot)
                 group.objects.link(obj)
@@ -378,7 +410,7 @@ class Model(Part):
             result = bpy.ops.export_scene.fbx(
                 filepath=str(stage), use_selection=True,
                 apply_scale_options="FBX_SCALE_ALL", axis_forward="-Z", axis_up="Y",
-                object_types={"MESH","EMPTY"}, use_triangles=True, bake_anim=False,
+                object_types={"MESH","EMPTY"}, use_triangles=self.triangulate_on_export, bake_anim=False,
                 bake_space_transform=True, path_mode="RELATIVE", add_leaf_bones=False)
             if "FINISHED" not in result or not stage.stat().st_size:
                 raise RuntimeError(f"FBX export failed for {self.name}")

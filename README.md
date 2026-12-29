@@ -18,9 +18,9 @@ Take streets, dig trenches and keep squads supplied in solo RTS battles or LAN w
 
 ## Your first minute
 
-Choose **Learn to play** for a guided Town Control battle. For a custom battle, choose **Change battle**, set the rules and select **Deploy**.
+Choose **Learn to play** for a guided Town Control battle. For a custom battle, choose **Change**, set the rules and select **Deploy**.
 
-1. Two squads, a supply truck and an excavator occupy four of your 12 slots. Select both squads. Left-click **West Wells** beside the score to look there. Right-click to send the squads to separate streets.
+1. You start with two squads, a supply truck and an excavator. Select both squads. Left-click **West Wells** beside the score to look there. Right-click to send the squads to separate streets.
 2. Hold two of the four blocks with a lead. Each neutral block needs two fit soldiers from the same squad on foot for 20 seconds.
 3. At 15 seconds the first truck brings 120 supplies and six people. Click **People** and press **1** to recruit a squad. A bunkhouse uses two of those people, so building it first delays the squad.
 
@@ -28,7 +28,7 @@ Choose **Learn to play** for a guided Town Control battle. For a custom battle, 
 
 ## Choose an army
 
-The development build adds a fourth faction and [field orders](MANUAL.md#field-orders). Select one unit and press **K** to see its options. For one or more infantry squads, **Shift+K** toggles stealth and **Shift+X** orders a retreat toward cover. Use the same build on every computer in a LAN match.
+The development build adds a fourth faction and [field orders](MANUAL.md#field-orders). Select one unit and press **K** to see its options. For one or more infantry squads, **More → Quiet** makes them sneak and **R** orders a retreat toward cover. Use the same build on every computer in a LAN match.
 
 - **U.S.** crews build faster near stocked bases, depots and outposts.
 - **Russia** can turn a parked supply truck into an aid and radio station.
@@ -41,15 +41,16 @@ The development build adds a fourth faction and [field orders](MANUAL.md#field-o
 
 | Mode | Objective |
 | --- | --- |
-| [Town Control](MANUAL.md#town-control) | Earn a point per second with one block inside friendly lines. At the front, hold two and lead. Reach the goal with a lead. |
+| [Town Control](MANUAL.md#town-control) | Earn a point per second with one block inside friendly lines. At the front, hold two and lead. At the goal, win with the lead and the most towns. |
 | [Conquest](MANUAL.md#conquest) | Be the last army in command. A second base buys 90 seconds to retake lost headquarters. |
 | [Holdout](MANUAL.md#holdout) | Escort two groups from West Wells back to base, or stop the evacuation. |
-| [Breakthrough](MANUAL.md#breakthrough) | Keep a route open and cross East Gate with two squads on foot, or deny the crossing. |
+| [Breakthrough](MANUAL.md#breakthrough) | Hold one of the two exits at East Gate while a route is open, or stop it until time runs out. |
+| [Playground](MANUAL.md#playground) | No goal and no price. Put units of any army on either side, press Go, pause, change them, or reset. |
 
 ## LAN co-op and versus
 
-Use the same desktop build on every computer. Open **Local multiplayer** on the same network.
-The host chooses **Set up game** and **Host game**. Guests select the game and press **Ready**.
+Use the same desktop build on every computer. Open **Multiplayer** on the same network.
+The host chooses **Host a game**. Guests select the game and press **Ready**.
 The host selects **Start battle** once everyone is ready.
 
 [Choose teams, join by address or reconnect](MANUAL.md#lan-co-op-and-versus).
@@ -58,8 +59,8 @@ The host selects **Start battle** once everyone is ready.
 
 Open the [full controls table](MANUAL.md#controls) or press **F1** in the game.
 **Space** pauses solo play or proposes a LAN pause. **M** opens the map.
-**N** visits an urgent report. **Shift+N** returns to your previous view.
+**N** visits an urgent report and **Return** brings you back.
 
 ## Project
 
-[Player manual](MANUAL.md) · [Design direction](VISION.md) · [Development and verification](docs/DEVELOPMENT.md) · [Brand kit](Site/brand/holdfast-brand.zip)
+[Player manual](MANUAL.md) · [Design direction](VISION.md) · [Development and verification](docs/DEVELOPMENT.md) · [Add or take out one thing](docs/ADDING.md) · [Brand kit](Site/brand/holdfast-brand.zip)

@@ -25,6 +25,10 @@ namespace Siltline.Editor
 
         internal static string Run(Vale vale)
         {
+            // A comment must not part two players, a rule must.
+            string rule="int a = 1; // one\nstring b=\"x // y\";";
+            Require(RulesVersion.Code(rule)==RulesVersion.Code("int a=1;/* two */ string b = \"x // y\";"),"a comment changes the network version");
+            Require(RulesVersion.Code(rule)!=RulesVersion.Code(rule.Replace("1","2")) && RulesVersion.Code(rule)!=RulesVersion.Code(rule.Replace("y","z")),"a rule doesn't change the network version");
             string folder=Path.Combine(Path.GetTempPath(),"siltline-diagnostics-"+Guid.NewGuid().ToString("N"));
             using var lan=new LanSession();
             var game=new Skirmish(vale,new MatchRules(BattleMode.TownControl),17);

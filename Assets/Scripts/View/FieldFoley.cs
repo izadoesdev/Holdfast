@@ -5,7 +5,9 @@ namespace Siltline
     internal enum FoleyTone
     {
         Turf, Grit, Bank, Boards, Cloth, Spade, Knock, Latch, Freight, Breath, Snow,
-        Tab, Detent, Turn, Blocked, Lift, Stake, Timber, Earth, Canvas, Bolt, Concrete
+        Detent=12, Timber=17, Earth, Canvas, Bolt, Concrete, Stair, Tile,
+        SpadeSand, SpadeStone, CastSoil, Iron, Sandbag=29, MagazineOut, MagazineIn, Charge,
+        Dress, Pouch, Strap, Ratchet, Clank, Sheet
     }
 
     // Short contact sounds under the field mix. The view offers only contacts
@@ -15,10 +17,11 @@ namespace Siltline
     {
         struct Pick
         {
-            public FoleyTone Tone;
+            public FoleyTone Tone, Kit;
             public Vector3 Point;
             public Transform Head;
-            public float Load, Gain, Pitch;
+            public float Load, Gain, Pitch, KitGain;
+            public int Take;
         }
 
         struct Contact
@@ -37,8 +40,17 @@ namespace Siltline
         int count;
         readonly FieldVoice echo, completion;
         Vector3 completedAt;
-        internal AudioClip Clip(FoleyTone tone) => clips[(int)(tone==FoleyTone.Snow ? FoleyTone.Turf : tone)];
-        readonly AudioClip[] clips=new AudioClip[(int)FoleyTone.Concrete+1];
+        // Boots in crusted snow, and hands at a long job, never sound twice alike. The other contacts vary by pitch alone.
+        internal static int Takes(FoleyTone tone) => tone switch
+        {
+            FoleyTone.Snow or FoleyTone.Dress or FoleyTone.Clank or FoleyTone.Sheet=>6,
+            FoleyTone.Ratchet=>5,
+            FoleyTone.Pouch or FoleyTone.Strap=>2,
+            _=>1
+        };
+        internal static bool Recorded(FoleyTone tone) => tone==FoleyTone.Snow || tone>=FoleyTone.MagazineOut;
+        AudioClip Clip(FoleyTone tone,int take=0) => clips[(int)tone][take%Takes(tone)];
+        readonly AudioClip[][] clips=new AudioClip[(int)FoleyTone.Sheet+1][];
         // Art/district.py lays a cross timber every .372 m. At normal
         // pitch the deck loop passes 18 per second, with staggered joints
         // in the two wheel boards every nine timbers.
@@ -62,7 +74,6 @@ namespace Siltline
             public float Seek(float length,bool timber=false) => length>0 ? (float)((timber ? deck : tread)%length) : 0;
         }
 
-        internal readonly BattleBus.Sound Spray=new(Make(FoleyTone.Bank,true));
         readonly Pick[] picks=new Pick[2*Lanes];
         readonly float[] next=new float[Lanes];
         float gain, clock, interval, breath, bounce;
@@ -75,13 +86,16 @@ namespace Siltline
         {
             this.owner=owner;
             this.ear=ear;
-            for (int i=0;i<playing.Length;i++) playing[i].Voice=new FieldVoice(owner,"Contact");
-            echo=new FieldVoice(owner,"Early return");
+            for (int i=0;i<playing.Length;i++) playing[i].Voice=new FieldVoice(owner,"Contact",ear);
+            echo=new FieldVoice(owner,"Early return",ear);
             echo.Source.priority=210;
-            completion=new FieldVoice(owner,"Site completion");
+            completion=new FieldVoice(owner,"Site completion",ear);
             // Keep the tone IDs and their noise seeds stable for FieldActivity and the listening pack.
-            for (int i=0;i<clips.Length;i++)
-                if (i!=(int)FoleyTone.Snow) clips[i]=Make((FoleyTone)i);
+            foreach (FoleyTone tone in System.Enum.GetValues(typeof(FoleyTone)))
+            {
+                var takes=clips[(int)tone]=new AudioClip[Takes(tone)];
+                for (int i=0;i<takes.Length;i++) takes[i]=Make(tone,i);
+            }
         }
 
         void Retire(int i)
@@ -128,7 +142,7 @@ namespace Siltline
             }
             // Prime one continuous pose on entry. Old contacts can fade
             // across a cut, but must never be traced from the new view.
-            float mix=ear.Silent ? 0 : Mathf.InverseLerp(32,9,ear.Span);
+            float mix=ear.Silent ? 0 : ContactMix(ear.Span);
             accepting=gain>0 && mix>0 && !ear.Cut;
             if (active && !accepting)
             {
@@ -158,7 +172,7 @@ namespace Siltline
             Works.Trench=>FoleyTone.Spade,
             Works.MGNest=>FoleyTone.Bolt,
             Works.Bunker=>FoleyTone.Concrete,
-            Works.Sandbags or Works.Fortify=>FoleyTone.Bank,
+            Works.Sandbags or Works.Barrier or Works.Fortify=>FoleyTone.Bank,
             Works.Wire or Works.TankTraps=>FoleyTone.Latch,
             _=>FoleyTone.Canvas
         };
@@ -192,15 +206,45 @@ namespace Siltline
                 Propose(Breath,FoleyTone.Breath,head.position,(.14f+.39f*effort)*opacity,seed,head);
         }
 
-        float Level(FoleyTone tone,Vector3 point,float load)
+        static float ContactMix(float span) => Mathf.InverseLerp(32,9,span);
+
+        static float Reach(float square,bool breathing=false)
         {
-            float distance=(point.Ground()-ear.Focus).magnitude;
-            return gain*load*(tone==FoleyTone.Breath ? breath*Mathf.InverseLerp(7,1,distance) :
-                Mathf.InverseLerp(18,1,distance));
+            float radius=breathing ? 7 : 18;
+            return square>=radius*radius ? 0 : Mathf.InverseLerp(radius,1,Mathf.Sqrt(square));
         }
 
+        internal static float ReloadCoverage(float square,float span) => Reach(square)*ContactMix(span);
+
+        internal float ReloadCoverage(Vector3 hand) =>
+            accepting ? ReloadCoverage((hand.Ground()-ear.Focus).sqrMagnitude,ear.Span) : 0;
+
+        float Level(FoleyTone tone,Vector3 point,float load)
+        {
+            bool breathing=tone==FoleyTone.Breath;
+            float distance=Reach((point.Ground()-ear.Focus).sqrMagnitude,breathing);
+            return gain*load*(breathing ? breath*distance : distance);
+        }
+
+        public FoleyTone Blade(Vector2 at) => accepting ? ear.Blade(at) : FoleyTone.Spade;
+
         public void Offer(FoleyTone tone,Vector3 point,float load,float seed) =>
-            Propose(tone<=FoleyTone.Cloth ? Step : Work,tone,point,load,seed,null);
+            Propose(tone==FoleyTone.Cloth || Sole(tone) ? Step : Work,tone,point,load,seed,null);
+
+        static bool Sole(FoleyTone tone) => tone<=FoleyTone.Boards || tone is FoleyTone.Stair or FoleyTone.Tile or FoleyTone.Concrete;
+
+        internal static (FoleyTone sole,FoleyTone kit,float gain) Footstep(FoleyTone surface,float load,float phase)
+        {
+            // A planted heel brings out the substrate. Keep the splash in wet soil.
+            var sole=load>.7f && phase<.48f ? surface switch
+            {
+                FoleyTone.Boards=>FoleyTone.Timber, FoleyTone.Turf=>FoleyTone.Earth,
+                FoleyTone.Grit=>FoleyTone.Concrete, _=>surface
+            } : surface;
+            float force=Mathf.InverseLerp(.44f,.94f,load);
+            bool buckle=phase<force*.4f;
+            return (sole,buckle ? FoleyTone.Latch : FoleyTone.Cloth,force*(buckle ? .17f : .32f));
+        }
 
         // Two finalists per lane: a muffled step behind a wall can lose to
         // one in the open. A crowd never costs more than six path traces.
@@ -213,12 +257,14 @@ namespace Siltline
             offered=true;
             if (amount>picks[i].Gain) picks[i+1]=picks[i];
             else ++i;
-            picks[i]=new Pick
+            float phase=Mathf.Repeat(seed*3.77f+clock*.49f,1);
+            ref var pick=ref picks[i];
+            pick=new Pick
             {
-                Tone=tone, Point=point, Head=head, Load=load, Gain=amount,
-                Pitch=lane==Breath ? .88f+.21f*seed+.12f*load :
-                    .94f+.19f*Mathf.Repeat(seed*3.77f+clock*.49f,1)-.085f*load
+                Tone=tone, Take=(int)(phase*60), Point=point, Head=head, Load=load, Gain=amount,
+                Pitch=lane==Breath ? .88f+.21f*seed+.12f*load : .94f+.19f*phase-.085f*load
             };
+            if (Sole(tone)) (pick.Tone,pick.Kit,pick.KitGain)=Footstep(tone,load,phase);
         }
 
         public void Flush()
@@ -226,7 +272,7 @@ namespace Siltline
             if (!accepting) return;
             if (reflecting!=null && !echo.Source.isPlaying) reflecting=null;
             float volume=FieldAudio.EffectsVolume;
-            float blend=count>0 ? FieldVoice.Blend(Time.unscaledDeltaTime) : 1;
+            float blend=count>0 ? FieldVoice.Blend(FilmTime.Step) : 1;
             float total=0, fading=0;
             for (int i=count-1;i>=0;--i)
             {
@@ -264,13 +310,14 @@ namespace Siltline
                 contact.Level=Mathf.Lerp(contact.Level,pick.Gain*contact.Path.Gain*volume,blend);
                 total+=contact.Level;
             }
-            if (reflecting==null) fading+=echo.Release();
+            float tail=reflecting==null ? echo.Release() : 0;
+            fading+=tail;
             int continuing=count;
             if (offered)
             {
-                total+=Select(Work,volume);
-                total+=Select(Step,volume);
-                total+=Select(Breath,volume);
+                total+=Select(Work,volume,tail==0 && reflecting==null);
+                total+=Select(Step,volume,tail==0 && reflecting==null);
+                total+=Select(Breath,volume,false);
             }
             // Limit after smoothing so new attacks share the previous mix's headroom with fading tails.
             float available=Mathf.Max(0,4*.18f*volume-fading);
@@ -280,16 +327,15 @@ namespace Siltline
                 ref var contact=ref playing[i];
                 if (contact.Pick.Gain<=0) continue;
                 contact.Level*=scale;
-                Mix(contact.Voice,contact.Level,contact.Path,i>=continuing,blend);
+                Mix(contact,i>=continuing,blend);
             }
             accepting=levelChanged=false;
         }
 
-        float Select(int lane,float volume)
+        float Select(int lane,float volume,bool reflect)
         {
             var pick=picks[2*lane];
             if (pick.Gain<=0) return 0;
-            bool reflect=lane!=Breath && reflecting==null && !echo.Source.isPlaying;
             var path=ear.Trace(pick.Point,reflect);
             var other=picks[2*lane+1];
             if (other.Gain>pick.Gain*path.Gain)
@@ -300,13 +346,13 @@ namespace Siltline
             if (pick.Gain*path.Gain<.003f) return 0;
             if (count==playing.Length) System.Array.Resize(ref playing,count*2);
             ref var contact=ref playing[count++];
-            contact.Voice??=new FieldVoice(owner,"Contact");
+            contact.Voice??=new FieldVoice(owner,"Contact",ear);
             if (lane==Breath) speaker=pick.Head;
             contact.Pick=pick;
             contact.Path=path;
             var direct=contact.Voice.Source;
             Debug.Assert(!direct.isPlaying);
-            var clip=Clip(pick.Tone);
+            var clip=Clip(pick.Tone,pick.Take);
             direct.clip=clip;
             direct.pitch=pick.Pitch;
             if (path.Echo*pick.Gain*path.Gain>.002f)
@@ -322,8 +368,11 @@ namespace Siltline
             return contact.Level;
         }
 
-        void Mix(FieldVoice voice,float level,in FieldAcoustics.Path path,bool start,float blend)
+        void Mix(in Contact contact,bool start,float blend)
         {
+            var voice=contact.Voice;
+            ref readonly var path=ref contact.Path;
+            float level=contact.Level/(1+contact.Pick.KitGain);
             if (voice==reflecting)
             {
                 // Share the original level between the direct sound and one
@@ -334,64 +383,10 @@ namespace Siltline
             voice.Set(level,path.Pan,path.Cutoff,start,blend);
             if (!start) return;
             voice.Source.Play();
+            // Keep the strap or buckle on the selected foot's source so a cut,
+            // occlusion or pause applies to the whole contact at once.
+            if (contact.Pick.KitGain>0) voice.Source.PlayOneShot(Clip(contact.Pick.Kit),contact.Pick.KitGain);
             if (voice==reflecting) echo.Source.PlayDelayed(path.Delay);
-        }
-
-        // Bake the rail knock, accelerating whistle and exhaust into one
-        // mono voice. The field bus applies pitch, reflections and distance.
-        static AudioClip rocketRush;
-        internal static AudioClip RocketRush()
-        {
-            if (rocketRush!=null) return rocketRush;
-            const int rate=22050;
-            var data=new float[rate*4/5];
-            var random=new System.Random(7139);
-            float rumble=0,jet=0,phase=0;
-            for (int i=0;i<data.Length;i++)
-            {
-                float t=i/(float)rate;
-                float n=(float)random.NextDouble()*2-1;
-                rumble+=(n-rumble)*.052f;
-                jet+=(n-jet)*.47f;
-                float rise=1-Mathf.Exp(-5*t);
-                phase+=(2*Mathf.PI/rate)*(245+665*rise+36*rumble);
-                // A sharp rail strike, then a downward pressure sweep under
-                // the rising motor. Leave a gap in the roar before the next rail.
-                float knock=(.62f*Mathf.Sin(967*t)+.45f*(n-jet))*Mathf.Exp(-52*t);
-                float shove=.68f*Mathf.Sin(390*t+15*(1-Mathf.Exp(-31*t)))*Mathf.Exp(-13*t);
-                float rush=1.62f*rumble+(.48f-.24f*rise)*(jet-rumble);
-                float whistle=(.17f+.08f*jet)*Mathf.Sin(phase)+.068f*Mathf.Sin(phase*2.013f);
-                float tail=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.16f,.8f,t));
-                float wave=knock+shove+Mathf.Clamp01(64*t)*tail*(rush*(1-.56f*rise)+rise*whistle);
-                data[i]=Mathf.Clamp01(400*t)*wave/(1+Mathf.Abs(wave));
-            }
-            rocketRush=AudioClip.Create("Katyusha",data.Length,1,rate,false);
-            rocketRush.SetData(data,0);
-            return rocketRush;
-        }
-
-        // The low pulse lands behind the crack. Its second harmonic keeps
-        // the punch audible on small speakers without lifting the whole tail.
-        static AudioClip pressure;
-        internal static AudioClip Pressure()
-        {
-            if (pressure!=null) return pressure;
-            const int rate=22050;
-            var data=new float[rate/2];
-            var random=new System.Random(1791);
-            float air=0;
-            for (int i=0;i<data.Length;i++)
-            {
-                float t=i/(float)rate;
-                air+=((float)random.NextDouble()*2-1-air)*.036f;
-                float phase=314*t+16*(1-Mathf.Exp(-27*t));
-                float pulse=Mathf.Sin(phase)+.34f*Mathf.Sin(phase*2.07f);
-                data[i]=Mathf.Clamp01(t*142)*Mathf.Clamp01((.5f-t)*12)*
-                    (.51f*pulse*Mathf.Exp(-14*t)+.57f*air*Mathf.Exp(-6*t));
-            }
-            pressure=AudioClip.Create("Pressure",data.Length,1,rate,false);
-            pressure.SetData(data,0);
-            return pressure;
         }
 
         // Keep each dive on the warning clock. Changing the pitch of a
@@ -400,14 +395,8 @@ namespace Siltline
         internal static (string name,AudioClip clip) Dive(Role role)
         {
             if (dives.TryGetValue(role,out var cached) && cached.clip!=null) return cached;
-            var (high,low,air)=role switch
-            {
-                Role.Badger=>(1370,510,.25f),
-                Role.Sokol=>(765,185,.52f),
-                Role.Branik=>(1080,320,.93f),
-                Role.Katyusha=>(1570,410,.74f),
-                _=>throw new System.ArgumentOutOfRangeException(nameof(role))
-            };
+            if (!Profile.Battery(role)) throw new System.ArgumentOutOfRangeException(nameof(role));
+            var (high,low,air)=FieldAudio.Artillery(role,default).dive;
             const int rate=22050;
             var data=new float[Mathf.RoundToInt(rate*FieldAudio.IncomingSeconds)];
             var random=new System.Random(4510+(int)role);
@@ -431,16 +420,17 @@ namespace Siltline
         }
 
         // One contact per material and a continuous wet tyre loop, with independent noise streams.
-        internal static AudioClip Make(FoleyTone tone,bool rolling=false)
+        internal static AudioClip Make(FoleyTone tone,int take=0)
         {
-            Debug.Assert(!rolling || tone==FoleyTone.Bank);
+            if (Recorded(tone))
+            {
+                string name="Field/Hands/"+tone+(Takes(tone)>1 ? take : "");
+                return Resources.Load<AudioClip>(name) ?? throw new System.InvalidOperationException("No sound "+name);
+            }
             const int rate=22050;
-            var data=new float[rolling ? rate*2 : tone==FoleyTone.Breath ? rate*43/100 : rate/4];
+            var data=new float[tone==FoleyTone.Breath ? rate*43/100 : rate/4];
             var random=new System.Random(9053+(int)tone);
-            float low=0,mid=0,high=0,jet=0;
-#if UNITY_EDITOR
-            float crust=0;
-#endif
+            float low=0,mid=0,high=0;
             for (int i=0;i<data.Length;i++)
             {
                 float t=i/(float)rate;
@@ -448,16 +438,6 @@ namespace Siltline
                 low+=(n-low)*.033f;
                 mid+=(n-mid)*.21f;
                 high+=(n-high)*.74f;
-                if (rolling)
-                {
-                    // Each pocket of water briefly opens up the high hiss
-                    // above the softer wash from the contact patch.
-                    jet*=.997f;
-                    if (random.NextDouble()<.003) jet=Mathf.Max(jet,Mathf.Abs(n));
-                    float spray=(mid-low)*.18f+(high-mid)*(.30f+.42f*jet)+(n-high)*.16f*jet;
-                    data[i]=Mathf.Clamp(spray,-.76f,.76f);
-                    continue;
-                }
                 if (tone==FoleyTone.Breath)
                 {
                     // A soft rush of air, briefly brighter at the lips, then
@@ -469,30 +449,12 @@ namespace Siltline
                 float thump=(.35f*Mathf.Sin((658-2200*t)*t)+1.4f*low)*Mathf.Exp(-36*t);
                 float u=Mathf.Max(0,t-.054f);
                 float follow=Mathf.Clamp01(u*340)*Mathf.Exp(-37*u);
-#if UNITY_EDITOR
-                // FieldChecks.Foley exports one step for every named tone, including snow.
-                if (tone==FoleyTone.Snow)
-                {
-                    crust*=.941f;
-                    if (random.NextDouble()<.014) crust=.2f+.8f*Mathf.Abs(n);
-                    float grains=(high-mid)*(.18f+.93f*crust)+(mid-low)*(.82f+.45f*crust);
-                    float press=Mathf.Clamp01(t*115)*Mathf.Exp(-23*t)+.68f*follow;
-                    data[i]=Mathf.Clamp(.57f*thump+press*grains,-.76f,.76f)*
-                        Mathf.Clamp01(t*570)*Mathf.Clamp01((.25f-t)*35);
-                    continue;
-                }
-#endif
                 float scrape=(mid-low)*Mathf.Exp(-15*t)*Mathf.Clamp01(t*45);
                 float tick=(high-mid)*Mathf.Exp(-64*t);
                 float sound=tone switch
                 {
                     // A short contact, then the tab, pawl or loose fitting springs back.
-                    FoleyTone.Tab=>.64f*tick+.73f*scrape+.37f*(high-mid)*follow,
                     FoleyTone.Detent=>.71f*tick+.46f*Mathf.Sin(3860*t)*Mathf.Exp(-106*t),
-                    FoleyTone.Turn=>.46f*thump+.71f*tick+(.64f*(high-mid)+.31f*mid)*follow,
-                    FoleyTone.Blocked=>.76f*thump+.64f*low*Mathf.Exp(-58*t),
-                    FoleyTone.Lift=>scrape*.68f+(high-mid)*follow*.4f,
-                    FoleyTone.Stake=>.78f*thump+.66f*tick+(.34f*Mathf.Sin(2790*u)+.68f*mid)*follow,
                     FoleyTone.Timber=>thump+.13f*tick+.41f*Mathf.Sin(1260*t)*Mathf.Exp(-31*t)+low*follow,
                     FoleyTone.Earth=>1.15f*thump+.59f*scrape+1.6f*low*follow,
                     FoleyTone.Canvas=>thump*.73f+scrape*.86f+follow*(mid+.57f*(high-mid)),
@@ -500,9 +462,16 @@ namespace Siltline
                     FoleyTone.Concrete=>1.26f*thump+.33f*scrape+follow*(low+.31f*Mathf.Sin(3140*u)+.23f*tick),
                     FoleyTone.Grit=>thump*.75f+tick*.55f+scrape*.68f+(n-low)*follow*.17f,
                     FoleyTone.Bank=>thump+scrape*.38f+mid*follow*.69f,
+                    FoleyTone.Tile=>.86f*thump+1.47f*tick+.26f*Mathf.Sin(9580*t)*Mathf.Exp(-81*t)+.33f*scrape,
+                    FoleyTone.Stair=>thump+.6f*tick+.48f*Mathf.Sin(790*t)*Mathf.Exp(-24*t)+1.2f*low*follow,
                     FoleyTone.Boards=>thump+tick*.42f+Mathf.Sin(1245*t)*Mathf.Exp(-27*t)*.23f+low*follow,
                     FoleyTone.Cloth=>scrape*(.77f+follow)+(high-mid)*follow*.13f,
                     FoleyTone.Spade=>thump*.7f+scrape*1.4f+tick*.63f+mid*follow*.58f,
+                    FoleyTone.SpadeSand=>.33f*thump+scrape+.67f*(high-mid)*Mathf.Clamp01(t*75)*Mathf.Exp(-13*t),
+                    FoleyTone.SpadeStone=>thump+.8f*tick+scrape+follow*(.32f*Mathf.Sin(17100*u)+high-mid),
+                    FoleyTone.CastSoil=>(mid-low+.45f*(high-mid))*Mathf.Clamp01(t*26)*Mathf.Exp(-12*t),
+                    FoleyTone.Iron=>thump+tick+.48f*Mathf.Sin(14830*t)*Mathf.Exp(-25*t)+.21f*Mathf.Sin(7630*t)*Mathf.Exp(-18*t),
+                    FoleyTone.Sandbag=>1.25f*thump+.68f*scrape+1.5f*low*follow,
                     FoleyTone.Knock=>thump*.6f+tick*.72f+Mathf.Sin(2137*t)*Mathf.Exp(-47*t)*.34f,
                     FoleyTone.Latch=>tick*.7f+thump*.75f+follow*(.26f*Mathf.Sin(4160*u)+.47f*mid),
                     FoleyTone.Freight=>thump+low*follow*1.7f+tick*.37f,
@@ -510,15 +479,7 @@ namespace Siltline
                 };
                 data[i]=Mathf.Clamp(sound,-.75f,.75f)*Mathf.Clamp01(t*660)*Mathf.Clamp01((.25f-t)*39);
             }
-            const int edge=50;
-            if (rolling)
-                for (int i=0;i<edge;i++)
-                {
-                    float fade=(float)i/edge;
-                    data[i]*=fade;
-                    data[data.Length-1-i]*=fade;
-                }
-            var clip=AudioClip.Create(rolling ? "Rolling "+tone : tone.ToString(),data.Length,1,rate,false);
+            var clip=AudioClip.Create(tone.ToString(),data.Length,1,rate,false);
             clip.SetData(data,0);
             return clip;
         }
@@ -526,12 +487,10 @@ namespace Siltline
         public void Dispose()
         {
             Reset();
-            foreach (var clip in clips) Object.Destroy(clip);
-            Object.Destroy(Spray.Clip);
+            // The field recordings belong to Resources, only the synthesised clips to us.
+            foreach (FoleyTone tone in System.Enum.GetValues(typeof(FoleyTone)))
+                if (!Recorded(tone)) Object.Destroy(clips[(int)tone][0]);
             // The ambience owner spans battle restarts. Release its shared reports only at final teardown.
-            BattleBus.ReleaseGenerated(rocketRush);
-            BattleBus.ReleaseGenerated(pressure);
-            rocketRush=pressure=null;
             foreach (var dive in dives.Values) BattleBus.ReleaseGenerated(dive.clip);
             dives.Clear();
         }

@@ -3,551 +3,306 @@ using UnityEngine;
 
 namespace Siltline
 {
-    // The resident commander's staff work, from its own reports only: what it
-    // remembers of the enemy's heavy weapons and where they cover, what came
-    // of its own attacks, and how it picks the next approach from those, the
-    // public map and a little deliberate chance.
-    public sealed partial class Commander
+    public sealed partial class Force
     {
-        // ---- The enemy's heavy weapons, as reported ----
+        internal HeavyWeapons Heavy;
+    }
 
-        // A reported tank or machine gun, or a gun pit or bunker our people
-        // have seen. Contacts on the desk fade in 37 seconds; a weapon that sat
-        // in one place is remembered for minutes. Its field of fire is worked
-        // out on the public map from where it was reported, a few sight lines
-        // a review: for each of sixteen bearings, how far it sees across open
-        // ground (Clear, metres; negative until surveyed, and taken as all of
-        // its reach until then).
-        sealed class Threat
+    // A reported tank or machine gun, or a gun pit or bunker our people
+    // have seen. A gun can still cover its last position after its exact
+    // spot is uncertain. Survey its reach on the public map, a few sight lines
+    // a review: for each of sixteen bearings, how far it sees across open
+    // ground (Clear, metres; negative until surveyed, and taken as all of
+    // its reach until then).
+    internal sealed class Threat
+    {
+        public int Key, Since, Seen, Watched;
+        public bool Armour, Tank, Moved;
+        public Sighting? Report;
+        public bool Site => !Report.HasValue;
+        // An engine alone gives neither the vehicle's armour nor its facing.
+        internal bool NeedsWindow => Tank || Report is { ByEar:true };
+        public Vector2 At;
+        // For whoever is sent after it: what it is, and the place the windows were judged by.
+        internal Sighting? Prey => Report is Sighting seen ? new Sighting(seen,At) : null;
+        // Parked, unless it drove when somebody last saw it. An engine that is only heard is taken to be parked until heard
+        // somewhere else, then again once heard in one place for twenty seconds.
+        public bool Still => Report is not Sighting seen || (seen.ByEar ? !Moved || Seen-Since>=400 : seen.Action!=Sighting.Activity.Moving);
+        public float Reach;
+
+        public void Range(Sighting? contact,float light) =>
+            Reach=contact?.CoverageIn(light) ?? Mathf.Min(Person.FixedGunRange,InfantryKit.Mounted.Reach(light));
+
+        public void Reset(Vector2 at,int tick,bool moved)
         {
-            public int Key, Since, Seen, Surveyed;
-            public bool Armour, Site, Moved;
-            public Vector2 At;
-            public readonly float[] Clear=new float[Bearings];
-            // Taken to be parked until reported somewhere else, then again once
-            // reported in one place for twenty seconds.
-            public bool Still => Site || !Moved || Seen-Since>=400;
-            public float Reach;
+            At=at;
+            Since=Seen=tick;
+            Moved=moved;
+            Watched=0;
+        }
 
-            public void Reset(Vector2 at,int tick,bool moved)
+        // Whether it has somebody who stands there in view: over the public survey, or over the field itself as far as
+        // our side knows it.
+        public bool Sees(Battlefield ground,Vector2 p,Battlefield.SurveyMask known=null)
+        {
+            float eye=Armour ? 2.24f : 1.6f;
+            if (known!=null) return ground.ClearSight(At,eye,p,1.4f,survey:known,smoke:false);
+            // Whoever looks for a place asks about the same thousands of metres for every squad, review after review.
+            bool middle=p.x==(int)p.x+.5f && p.y==(int)p.y+.5f && ground.Size.Inside(p);
+            if (told==null || !lookedFrom.Equals((ground,At,eye,ground.SightRevision)))
             {
-                At=at;
-                Since=Seen=tick;
-                Moved=moved;
-                Surveyed=0;
-                for (int i=0;i<Bearings;i++) Clear[i]=-1;
+                lookedFrom=(ground,At,eye,ground.SightRevision);
+                told??=new ulong[(ground.Size.Width*ground.Size.Height+31)/32];
+                System.Array.Clear(told,0,told.Length);
+                between.Clear();
             }
-        }
-
-        const int Bearings=16;
-        const int ThreatLimit=16;
-        readonly List<Threat> threats=new(ThreatLimit);
-        readonly Stack<Threat> retiredThreats=new(ThreatLimit);
-        int surveyTurn, outpostRevision;
-
-        void Forget(int index)
-        {
-            retiredThreats.Push(threats[index]);
-            threats.RemoveAt(index);
-        }
-
-        Threat Find(int key)
-        {
-            foreach (var t in threats) if (t.Key==key) return t;
-            return null;
-        }
-
-        void Note(int key,Vector2 at,int tick,Profile weapon)
-        {
-            var t=Find(key);
-            if (t==null)
+            if (!middle)
             {
-                if (threats.Count==ThreatLimit)
-                {
-                    // Forget the stalest moving report first.
-                    int stale=0;
-                    for (int i=1;i<threats.Count;i++)
-                        if (threats[i].Still==threats[stale].Still ? threats[i].Seen<threats[stale].Seen : threats[stale].Still) stale=i;
-                    // Keep the same survey rotation as removing and appending a new report.
-                    t=threats[stale];
-                    threats.RemoveAt(stale);
-                }
-                else t=retiredThreats.Count>0 ? retiredThreats.Pop() : new Threat();
-                t.Key=key;
+                // The way from a squad that waits to each of those places leads over the same spots every time.
+                if (between.TryGetValue(p,out bool seen)) return seen;
+                // Half a megabyte at most for each weapon.
+                if (between.Count==1<<14) between.Clear();
+                return between[p]=View();
+            }
+            int cell=(int)p.y*ground.Size.Width+(int)p.x, bit=cell%32*2;
+            ref ulong word=ref told[cell/32];
+            if ((word>>bit&1)==0) word|=(View() ? 3UL : 1UL)<<bit;
+            return (word>>bit&2)!=0;
+
+            bool View() => ground.ClearView(At,eye,p,1.4f,Commander.Planning);
+        }
+        // Two bits for the middle of every metre: whether it was asked about, and whether it is in view.
+        [LanLocal("Views kept, the same every time")] ulong[] told;
+        [LanLocal("Views kept, the same every time")] readonly Dictionary<Vector2,bool> between=new();
+        [LanLocal("What those views were for")] (Battlefield ground,Vector2 at,float eye,int sight) lookedFrom;
+    }
+
+    // The enemy's heavy weapons as a headquarters remembers them, from its own reports only, whoever commands there. A
+    // marker says where one stands and fades within a minute. This says what it may still cover.
+    internal sealed class HeavyWeapons
+    {
+        internal readonly List<Threat> All=new();
+        // Guns and grounded aircraft: no danger to who passes, but worth a raid.
+        internal readonly List<Threat> Parked=new();
+        internal IEnumerable<Threat> Seen { get { foreach (var t in All) yield return t; foreach (var t in Parked) yield return t; } }
+        readonly Skirmish game;
+        readonly Force own;
+
+        internal HeavyWeapons(Skirmish game=null,Force own=null) { this.game=game; this.own=own; }
+
+        // A person's headquarters goes through its reports whenever the computer's would.
+        internal void Read(CommandPost desk,Battlefield map,int now)
+        {
+            foreach (var seen in desk.Contacts.Values) Note(seen);
+            Forget(desk,map,now,desk.Contacts);
+        }
+
+        internal void Drop(Threat t) { if (!All.Remove(t)) Parked.Remove(t); }
+
+        // The tanks he still has as far as we know. Both armies open with one, so his counts until our own people have
+        // seen one knocked out.
+        internal int Tanks(CommandPost desk) => Mathf.Max(All.FindAll(static t=>t.Tank).Count,
+            desk.TanksDown==0 && game?.Rules.OpeningCarrier(game.Map.Layout)==true ? 1 : 0);
+
+        internal void Note(in Sighting seen)
+        {
+            if (seen.Airborne) return;
+            if (seen.Stats.DirectArmor || seen.Shape==Role.Guard) Note(seen.Key,seen.Position,seen.At,seen);
+            else if (seen.Vehicle is { } hull && (hull.Artillery || hull.Airframe.Crew>0)) Note(seen.Key,seen.Position,seen.At,seen,Parked);
+        }
+
+        internal void Note(int key,Vector2 at,int tick,Sighting? contact,List<Threat> list=null)
+        {
+            list??=All;
+            var weapon=contact?.Stats;
+            var t=list.Find(known=>known.Key==key);
+            bool first=t==null;
+            if (first) list.Add(t=new Threat { Key=key });
+            // By its engine a tank may pass for a carrier. Whoever has seen it knows better.
+            if (first || contact is { ByEar: false })
+            {
+                t.Range(contact,game?.Map.SightShare(game.Ticks) ?? 1);
                 t.Armour=weapon?.DirectArmor==true;
-                t.Site=weapon==null;
-                t.Reach=weapon?.DirectRange ?? Person.FixedGunRange;
-                t.Reset(at,tick,false);
-                threats.Add(t);
+                t.Tank=weapon?.Family==Role.Tank;
             }
+            if (first) t.Reset(at,tick,false);
             else if (tick<=t.Seen) return;
             else if ((t.At-at).sqrMagnitude>8*8) t.Reset(at,tick,true);
-            else t.Seen=tick;
+            else
+            {
+                t.Seen=tick;
+                t.Watched=0;
+            }
+            t.Report=contact;
         }
 
-        // Refresh from the desk's contacts and the enemy works our people have
-        // seen, then survey a few sight lines of one weapon's field of fire.
-        void Remember(CommandPost reports)
+        // Until it has probably left its reach of this place, or our own people have stood there in peace since its
+        // marker faded.
+        internal void Forget(CommandPost desk,Battlefield map,int now,Dictionary<int,Sighting> current)
         {
-            if (outpostRevision!=reports.OutpostRevision)
-            {
-                outpostRevision=reports.OutpostRevision;
-                for (int i=0;i<buildings.Count;i++)
-                {
-                    var b=buildings[i];
-                    if (b.BuiltBy==0 || b.BuiltBy==own.Side || b.Collapsed || b.Model!="Outpost") continue;
-                    int observed=reports.OccupiedAt(b.Center);
-                    if (observed>=0) Note(-1-i,b.Center,observed,null);
-                }
-            }
-            for (int i=threats.Count-1;i>=0;i--)
-            {
-                var t=threats[i];
-                // Scouts report a fixed site again only when its ownership changes.
-                if (t.Site)
-                {
-                    if (buildings[-1-t.Key].Collapsed || reports.OccupiedAt(t.At)<0) Forget(i);
-                    continue;
-                }
-                if (reports.Surrendered(t.Key)) { Forget(i); continue; }
-                if (now-t.Seen<=300) continue;
-                // Our own people stood near where it was and reported nothing there since.
-                foreach (var g in reports.Units)
-                    if (g.Stats.Human && g.ReportedAt>t.Seen+300 && g.Present>0 && (g.Position-t.At).sqrMagnitude<30*30)
-                    {
-                        t.Seen=int.MinValue/2;
-                        break;
-                    }
-                // A weapon that sat still is taken to be there until reported
-                // gone or moved; one on the move soon could be anywhere.
-                if (now-t.Seen>(t.Still ? 6000 : 900)) Forget(i);
-            }
-            Survey(16);
+            Forget(All,desk,map,now,current);
+            Forget(Parked,desk,map,now,current);
         }
 
-        // Bearing by bearing, out ring by ring until something blocks the view.
-        void Survey(int budget)
+        static void Forget(List<Threat> list,CommandPost desk,Battlefield map,int now,Dictionary<int,Sighting> current)
         {
-            if (map==null || threats.Count==0) return;
-            for (int n=0;n<threats.Count && budget>0;n++)
+            for (int i=list.Count-1;i>=0;i--)
             {
-                var t=threats[(surveyTurn+n)%threats.Count];
-                if (!t.Still || t.Surveyed>=Bearings) continue;
-                float eye=t.Armour ? 2.24f : 1.6f;
-                while (t.Surveyed<Bearings && budget>0)
-                {
-                    int b=t.Surveyed;
-                    float angle=b*(360f/Bearings)*Mathf.Deg2Rad;
-                    var dir=new Vector2(Mathf.Cos(angle),Mathf.Sin(angle));
-                    float clear=t.Clear[b]<0 ? 0 : t.Clear[b];
-                    float ring=Mathf.Min(clear==0 ? 30 : clear+20,t.Reach);
-                    --budget;
-                    if (map.ClearView(t.At,eye,own.Size.Clamp(t.At+dir*ring),1.4f,Planning))
-                    {
-                        t.Clear[b]=ring;
-                        if (ring<t.Reach) continue;
-                    }
-                    else t.Clear[b]=(clear+ring)*.5f;
-                    t.Surveyed++;
-                }
-                surveyTurn=(surveyTurn+n)%threats.Count;
-                return;
+                var t=list[i];
+                if (t.Report is not { ByEar: true }) t.Range(t.Report,map.SightShare(now));
+                if (t.Report is not Sighting seen || current.ContainsKey(t.Key)) continue;
+                if (desk.Surrendered(t.Key) || desk.RetiredFixes.TryGetValue(t.Key,out int later) && later>seen.At ||
+                    Laws.ReportChance(seen,now,t.Reach)<=.5f ||
+                    StoodQuiet(desk,map,seen.Position,Laws.MarkerReview(seen))) list.RemoveAt(i);
             }
         }
 
-        // Whether a reported weapon covers a point: within its reach and,
-        // where its field of fire has been surveyed, in its sight.
-        static bool Covers(Threat t,Vector2 p)
-        {
-            var d=p-t.At;
-            float distance=d.sqrMagnitude;
-            if (distance>t.Reach*t.Reach) return false;
-            if (distance<12*12) return true;
-            float angle=Mathf.Atan2(d.y,d.x)*Mathf.Rad2Deg;
-            if (angle<0) angle+=360;
-            int b=Mathf.RoundToInt(angle/(360f/Bearings))%Bearings;
-            // An unfinished bearing stores the last successful probe, not an obstruction.
-            if (b>=t.Surveyed) return true;
-            float clear=t.Clear[b]+10;
-            return distance<=clear*clear;
-        }
+        // Our own people have looked at this place from close by since then and met nobody. A squad behind the next wall
+        // says nothing about it.
+        internal static bool StoodQuiet(CommandPost desk,Battlefield map,Vector2 at,int since) =>
+            desk.Units.Exists(g=>g.Stats.Human && g.ReportedAt>since && g.Present>0 && !g.Contact && !g.UnderFire &&
+                (g.Position-at).sqrMagnitude<30*30 && map.ClearView(g.Position,1.6f,at,1.4f,Commander.Planning));
 
-        // How much reported fire covers a point, in units of the kill zones
-        // its sections were hurt in: a tank's field of fire counts three, a
-        // machine gun's two, the edge of its reach half.
-        float Exposure(Vector2 p,bool againstArmour=false)
+        // How many gun vehicles on report see our people take these first steps out of a base. Riflemen they can fight there.
+        // Its tent is what hides a side, so this is asked on the field, but only as our side knows it.
+        internal int ArmourOn(Vector2 door,Vector2 step,System.Predicate<int> burnt=null)
         {
-            float sum=0;
-            foreach (var t in threats)
+            int count=0;
+            Battlefield.SurveyMask known=null;
+            foreach (var t in All)
             {
-                if (!Covers(t,p)) continue;
-                float weight=t.Armour ? (againstArmour ? 1 : 3) : 2;
-                if (!t.Still) weight*=.5f;
-                // Closer in counts for more, so a side further round is preferred.
-                float d=(p-t.At).magnitude;
-                sum+=weight*Mathf.Clamp01(1.2f-d/t.Reach);
+                bool Sees(Vector2 at) => Look.InReach((t.At-at).sqrMagnitude,game.Map.SightLimit(game.Ticks,t.Reach)) &&
+                    t.Sees(game.Map,at,known??=game.Surveyed(own.Side));
+                if (t.Armour && (Sees(door) || Sees(step)) && burnt?.Invoke(t.Key)!=true) ++count;
             }
-            return sum;
+            return count;
         }
 
+        // The same for the side by which this unit would leave this base.
+        internal int AtExit(Site site,Profile unit) => game?.GunsAtExit(own,site,unit) ?? 0;
+    }
+
+    // The resident commander's staff work, from its own reports only: what
+    // came of its own attacks, and how
+    // it deals with armour that covers an objective.
+    public sealed partial class Commander
+    {
         // Back toward home in 15 metre steps, out of reported fire if possible.
         Vector2 Uncovered(Vector2 p)
         {
-            if (map==null || Exposure(p)<=0) return p;
-            map.Routes.Nearest(home,Travel.Foot,out var start,8);
+            if (!picture.Swept(p)) return p;
             for (int k=1;k<=4;k++)
-                if (Ground(p+(home-p).normalized*15*k,start,out var q) && Exposure(q)<=0) return q;
+                if (Ground(p+(home-p).normalized*15*k,gate,out var q) && !picture.Swept(q)) return q;
             return p;
         }
 
-        int ArmourReported
-        {
-            get
-            {
-                int n=0;
-                foreach (var t in threats) if (t.Armour) ++n;
-                return n;
-            }
-        }
-
-        internal bool ArmourCovers(Vector2 p) => CoveringArmour(p)!=null;
-
-        Threat CoveringArmour(Vector2 p,bool stationary=false)
-        {
-            Threat nearest=null;
-            float best=float.PositiveInfinity;
-            foreach (var t in threats)
-            {
-                if (!t.Armour) continue;
-                float d=(p-t.At).sqrMagnitude;
-                // A recent moving vehicle at a town door matters for entry, not for a sustained hunt.
-                if (!t.Still && (stationary || towns.Count==0 || d>=30*30 || !Sighting.Recent(t.Seen,-1,now))) continue;
-                if (d>=best || !Covers(t,p)) continue;
-                if (!stationary) return t;
-                nearest=t;
-                best=d;
-            }
-            return nearest;
-        }
-
-        internal bool GunNear(Vector2 p)
-        {
-            foreach (var t in threats)
-                if (!t.Armour && (t.At-p).sqrMagnitude<20*20) return true;
-            return false;
-        }
-
         // ---- What came of its own operations ----
-
-        struct Lesson
-        {
-            public Vector2 At;
-            public Approach Kind;
-            public int Sector, Tick;
-            public bool Failed;
-        }
-
-        readonly List<Lesson> lessons=new(24);
 
         // The side of the objective an approach comes from, in 20 degree steps
         // round from the direct line home.
         int Sector(Vector2 objective,Vector2 from)
         {
-            var back=(home-objective).sqrMagnitude>1 ? (home-objective).normalized : -ahead;
-            return Mathf.RoundToInt(Vector2.SignedAngle(back,from-objective)/20);
+            var back=Back(objective,home);
+            return Mathf.RoundToInt(BattleMath.SignedAngle(back,from-objective)/20);
         }
 
-        void Learn(in Operation op)
-        {
-            if (op.Kind is Approach.Stop or Approach.Wait) return;
-            bool failed=op.Failed || op.Left*10<op.Committed*6;
-            if (lessons.Count==24) lessons.RemoveAt(0);
-            lessons.Add(new Lesson { At=op.Objective, Kind=op.Kind, Sector=Sector(op.Objective,op.Axis), Tick=now, Failed=failed });
-        }
+        // An attack near this objective that is over, whichever way it went.
+        static bool Tried(Operation op,Vector2 objective) => op.End>=0 && op.Kind!=Approach.Stop &&
+            (op.Objective-objective).sqrMagnitude<40*40;
 
         // Recent results near an objective, fading over ten minutes: failures
         // count against an approach (and the side it came from), successes for it.
         float Record(Vector2 objective,Approach kind,int sector=int.MinValue)
         {
             float score=0;
-            foreach (var l in lessons)
+            foreach (var op in Operations)
             {
-                if ((l.At-objective).sqrMagnitude>=40*40 || l.Kind!=kind && sector==int.MinValue) continue;
-                if (sector!=int.MinValue && Mathf.Abs(l.Sector-sector)>1) continue;
-                float fade=Mathf.Clamp01(1-(now-l.Tick)/12000f);
-                score+=(l.Failed ? -1.3f : .4f)*fade;
+                if (!Tried(op,objective) || (sector==int.MinValue ? op.Kind!=kind :
+                    Mathf.Abs(Sector(op.Objective,op.Axis)-sector)>1)) continue;
+                float fade=Mathf.Clamp01(1-(now-op.End)/12000f);
+                score+=(op.Failed || op.Left*10<op.Committed*6 ? -1.3f : .4f)*fade;
             }
             return score;
         }
 
-        int Recently(Vector2 objective,Approach? kind,int ticks)
-        {
-            int n=0;
-            foreach (var l in lessons)
-                if ((kind==null || l.Kind==kind) && now-l.Tick<ticks && (l.At-objective).sqrMagnitude<40*40) ++n;
-            return n;
-        }
-
         // ---- Choosing an approach ----
 
+        readonly int seed;
         uint luck;
 
-        // Deterministic chance from the match's seed: 0 to `span`.
-        float Luck(float span)
-        {
-            luck^=luck<<13; luck^=luck>>17; luck^=luck<<5;
-            return (luck&0xffffff)/16777216f*span;
-        }
+        // Deterministic chance from the match's seed: 0 to 1.
+        float Luck() => Dice.Roll(ref luck);
 
-        // What its reports say is at an objective, against what it is sending:
-        // fighting strength in people, a tank counting four and a machine gun two.
-        (float enemy,float own,bool guns,int known) Odds(CommandPost reports,Vector2 target)
-        {
-            float enemy=0, mine=0;
-            bool guns=false;
-            int known=0;
-            foreach (var t in threats)
-            {
-                if ((t.At-target).sqrMagnitude>=55*55) continue;
-                enemy+=t.Armour ? 4 : t.Site ? 3 : 2;
-                guns|=!t.Armour;
-                ++known;
-            }
-            foreach (var c in reportedContacts.Values)
-            {
-                if (Profile.Armored(c.Shape) || c.Shape==Role.Guard ||
-                    (c.Position-target).sqrMagnitude>=55*55) continue;
-                enemy+=1;
-                ++known;
-            }
-            foreach (var g in reports.Units)
-                if (assault.Contains(g.Id)) mine+=Strength(g)*.5f;
-            if (armour.Count>0) mine+=4;
-            return (enemy,mine,guns,known);
-        }
+        // Its last report still says where it stands.
+        internal bool Heard(Group g) => g.ReportedAt>=0 && now-g.ReportedAt<CommandPost.Expiry;
 
-        bool LauncherReady(Group g) => g.ArmedLauncher && g.Ready && g.Party<0 && g.ReportedAt>=0 &&
-            now-g.ReportedAt<CommandPost.Expiry && now-g.Reports[0].At<CommandPost.Expiry &&
-            !recovering.ContainsKey(g.Id);
+        bool LauncherReady(Group g) => g.ArmedLauncher && g.Ready && g.Party<0 && Heard(g) && now-g.Reports[0].At<CommandPost.Expiry && !Notes(g).Recovering.HasValue;
 
-        Group ArmourGun()
-        {
-            Group first=null;
-            foreach (var g in armour)
-            {
-                if (g.Role==Role.Tank) return g;
-                if (!g.Stats.MountedGun) first??=g;
-            }
-            return first;
-        }
+        Group ArmourGun() => armour.Find(static g=>g.Role==Role.Tank) ?? armour.Find(static g=>!g.Stats.MountedGun);
 
-        bool CanFightArmour(CommandPost reports)
-        {
-            if (ArmourGun()!=null) return true;
-            foreach (var g in reports.Units)
-                if (LauncherReady(g)) return true;
-            return false;
-        }
+        bool CanFightArmour() => ArmourGun()!=null || desk.Units.Exists(LauncherReady);
 
-        // Every approach scored on its own merits, then a little chance:
-        // a direct advance where the ground covers it, fire and flank where a
-        // machine gun holds the objective or the sides are covered, a feint
-        // where two approaches lie well apart, a probe where little is known,
-        // and waiting where the odds are poor or armour stands uncontested.
-        // Recent results at the same place count for and against each.
-        Approach Decide(CommandPost reports,Vector2 target)
-        {
-            if (map==null) return Approach.Advance;
-            var back=(home-target).sqrMagnitude>1 ? (home-target).normalized : -ahead;
-            if (sampledObjective!=target || approachesOnMap.Count==0) SampleApproaches(target,back);
-            var (enemy,mine,guns,known)=Odds(reports,target);
-            float front=float.MinValue, sides=float.MinValue, any=float.MinValue;
-            int spread=0;
-            float firstAngle=float.NaN;
-            foreach (var c in approachesOnMap)
-            {
-                float score=c.terrain-Danger(c.at)*25;
-                any=Mathf.Max(any,score);
-                if (Mathf.Abs(c.angle)<=20) front=Mathf.Max(front,score);
-                else if (Mathf.Abs(c.angle)>=40) sides=Mathf.Max(sides,score);
-                if (score<-40) continue;
-                if (float.IsNaN(firstAngle)) firstAngle=c.angle;
-                else if (Mathf.Abs(c.angle-firstAngle)>=50) spread=1;
-            }
-            if (front==float.MinValue) front=-60;
-            if (sides==float.MinValue) sides=-60;
-            bool pair=assault.Count>=2;
-            bool uncontested=CoveringArmour(target,stationary:true)!=null && !CanFightArmour(reports);
-            // A direct advance takes the best covered way in (see Plan); fire
-            // and flank needs covered ground out to the sides. Ground counts
-            // for at most ten either way: it informs the choice, not makes it.
-            // Compare independent samples. The best overall score already
-            // includes the sides, so subtracting them could never favour them.
-            float ground=Mathf.Clamp((front-sides)*.25f,-10,10);
-            float advance=44+ground+(front>=any-10 ? 6 : 0)+(known>0 && enemy<mine*.5f ? 10 : 0)+18*Record(target,Approach.Advance)-Habit(Approach.Advance)+Luck(20);
-            float flank=pair ? 44-ground+(guns ? 8 : 0)+(enemy>=mine*.8f ? 6 : 0)+18*Record(target,Approach.Flank)-Habit(Approach.Flank)+Luck(20) : float.MinValue;
-            float feint=pair && spread>0 ? 36+(guns ? 6 : 0)+(enemy>=mine*.8f ? 10 : 0)+18*Record(target,Approach.Feint)-Habit(Approach.Feint)+Luck(20) : float.MinValue;
-            // A probe finds out what holds a place nobody has attacked lately;
-            // after an attack there, the attack's own reports already say.
-            float probe=Recently(target,null,3600)>0 ? float.MinValue :
-                30+(known==0 ? 22 : -10)+(Record(target,Approach.Advance)+Record(target,Approach.Flank)<0 ? 14 : 0)-Habit(Approach.Probe)+Luck(20);
-            float wait=float.MinValue;
-            if ((enemy>mine*1.4f || uncontested) && WaitsAt(target)<(uncontested ? 4 : 2))
-                wait=48+(uncontested ? 30 : 0)+Mathf.Min(30,(enemy-mine*1.4f)*4)+Luck(10);
-            var choice=Approach.Advance;
-            float best=advance;
-            void Take(Approach kind,float score) { if (score>best) { best=score; choice=kind; } }
-            Take(Approach.Flank,flank);
-            Take(Approach.Feint,feint);
-            Take(Approach.Probe,probe);
-            if (wait>Mathf.Max(best,0)) choice=Approach.Wait;
-            return choice;
-        }
+        internal readonly List<Vector2> firingLines=new(3);
+        // Within 30 degrees of the line somebody else fires along.
+        bool Beside(Vector2 bearing) => firingLines.Exists(line=>Vector2.Dot(line,bearing)>.866f);
 
-        // A commander who always does the same is easy to read: each of the
-        // last two planned attacks that went the same way counts against it.
-        float Habit(Approach kind)
-        {
-            float habit=0;
-            int seen=0;
-            for (int i=operations.Count-1;i>=0 && seen<2;i--)
-            {
-                var op=operations[i];
-                if (op.Kind is Approach.Stop or Approach.Wait or Approach.Contest) continue;
-                ++seen;
-                if (op.Kind==kind) habit+=14;
-            }
-            return habit;
-        }
+        // Where a gun supports the attack from its own range, off the launchers' lines.
+        static readonly float[] soloAngles={0,30,-30,60,-60}, pairedAngles={-30,-50,-70,0,45};
 
-        int WaitsAt(Vector2 target)
-        {
-            int n=0;
-            foreach (var op in operations)
-                if (op.Kind==Approach.Wait && now-op.Start<6000 && (op.Objective-target).sqrMagnitude<40*40) ++n;
-            return n;
-        }
+        // An escort goes for his tank with the next urgent order. Only one that is on it already waits before it shifts.
+        int Shift(Group gun) => OnTank(gun) ? 300 : 100;
 
-        // Split launchers around the reported gun. A cannon can support from its own range.
-        static readonly float[] soloAngles={0,-30,30,-60,60}, pairedAngles={30,50,70,0,-45};
-        readonly List<Vector2> firingLines=new(3);
-
-        Vector2? FiringAngle(Group g,Threat target,int file)
+        internal Vector2? FiringAngle(Group g,Threat target,bool paired)
         {
             var from=Departure(g);
-            float reach=g.Stats.Human ? Person.AntiArmorEffective : g.Stats.DirectRange;
-            bool InReach(Vector2 p) => (p-target.At).sqrMagnitude<=reach*reach &&
-                map.ClearView(p,g.Stats.Eye,target.At,2.24f,Planning);
-            bool Separate(Vector2 p)
-            {
-                var bearing=(p-target.At).normalized;
-                foreach (var line in firingLines)
-                    if (Vector2.Dot(bearing,line)>.866f) return false; // Within 30 degrees.
-                return true;
-            }
+            float reach=map.SightLimit(now,Mathf.Min(g.Stats.DirectRange,g.Vehicle.Optics.Reach(map.SightShare(now))*Laws.VehicleScale));
+            bool InReach(Vector2 p) => Look.InReach((p-target.At).sqrMagnitude,reach) &&
+                map.ClearView(p,g.Stats.Eye,target.At,2.24f,Planning) &&
+                // The rough look is for the many places that are no good. From this one the crew has to see the tank.
+                map.ClearView(p,g.Stats.Eye,target.At,2.24f);
+            bool Separate(Vector2 p) => !Beside((p-target.At).normalized);
             var failed=FailedMove(g);
             var current=g.EnRoute || g.Pending ? g.Destination : from;
             bool established=g.Garrison<0 && !failed.HasValue && InReach(current) &&
                 !CrossesFire(from,current,out _,nearest:false);
-            if (established && Separate(current)) return current;
-            if (!CanTask(g,now,300,!g.Stats.Human)) return established ? current : null;
-            var back=assembly-target.At;
-            back=back.sqrMagnitude>1 ? back.normalized : -ahead;
+            // The lines are shared out among those who still look for one. Nobody leaves his for somebody else's.
+            if (established) return current;
+            if (!CanTask(g,Shift(g),true)) return null;
+            var back=Back(target.At,assembly);
             float best=float.NegativeInfinity;
             Vector2? chosen=null;
-            // Work from a fixed axis so a new position report cannot send a team round in circles.
-            var angles=file==0 ? soloAngles : pairedAngles;
-            for (int i=0;i<angles.Length;i++)
+            void Consider(Vector2 at)
             {
-                if (file!=0 && i>=3 && chosen.HasValue) break;
-                float angle=file%2==0 ? -angles[i] : angles[i];
-                var point=target.At+Turn(back,angle)*(reach-6);
-                if (!map.Routes.NearestReachable(from,point,g.Stats.Travel,out var at,6) ||
-                    failed.HasValue && SameGoal(at,failed.Value) || !Separate(at) || CrossesFire(from,at,out _,nearest:false)) continue;
+                if (failed.HasValue && SameGoal(at,failed.Value) || CrossesFire(from,at,out _,nearest:false)) return;
                 // Sample the exposed part of the approach rather than the entire march from home.
-                var approach=Vector2.MoveTowards(at,from,Mathf.Max(0,target.Reach-reach)*.5f);
-                float score=(map.Sheltered(at) ? 12 : 0)-25*(Danger(at,true)+Danger(approach,true))-
+                var approach=Vector2.MoveTowards(at,from,Mathf.Max(0,map.SightLimit(now,target.Reach)-reach)*.5f);
+                float score=(map.Sheltered(at) ? 12 : 0)-25*(picture.Danger(at,true)+picture.Danger(approach,true))-
                     Vector2.Distance(from,at)*.1f;
-                if (score<=best || !InReach(at)) continue;
+                if (score<=best || !InReach(at)) return;
                 best=score;
                 chosen=at;
             }
-            return chosen ?? (established ? current : (Vector2?)null);
-        }
-
-        void ArmourFirst(CommandPost reports,Threat target,int tick)
-        {
-            if (tick-released>=2400)
+            // On its own way up it often has the first clear line of all, and it need not cross in front of the target for it.
+            if (map.Routes.NearestReachable(from,target.At,g.Stats.Travel,out var end) &&
+                map.Routes.YardRoute(from,end,escortRoad,g.Vehicle))
             {
-                Recall(reports,tick);
-                Finish(true);
-                return;
-            }
-            var gun=ArmourGun();
-            firingLines.Clear();
-            for (int i=0;i<hunters.Count;i++)
-            {
-                var hunter=hunters[i];
-                int file=hunters.Count==1 && gun==null ? 0 : i+1;
-                if (FiringAngle(hunter,target,file) is not Vector2 post) continue;
-                firingLines.Add((post-target.At).normalized);
-                Task(hunter,new Direction(hunter.Id,post,"Hunt armour"),tick,300);
-            }
-            if (firingLines.Count>0) RecordHunters();
-            if (gun!=null && CanTask(gun,tick,300,true) && FiringAngle(gun,target,hunters.Count>0 ? 2 : 0) is Vector2 fire)
-            {
-                escort=gun.Id;
-                Task(gun,new Direction(gun.Id,fire,"Engage armour"),tick,300,true);
-            }
-            foreach (var g in available)
-            {
-                if (!assault.Contains(g.Id)) continue;
-                var wait=RallySpot(g);
-                if (ArmourCovers(wait) || Covers(target,Battlefield.NearestOnLine(target.At,g.Position,wait)))
-                    wait=g.Position;
-                Task(g,new Direction(g.Id,wait,"Wait for the armour to be cleared"),tick,0,true);
-            }
-            progressAt=phaseAt=tick;
-        }
-
-        // ---- Routes round reported fire ----
-
-        // The next point on a group's way to `goal`: straight there, or if the
-        // straight way crosses ground a reported weapon covers and the group
-        // can't fight it, round the side of that weapon's reach, outside it.
-        Vector2 Around(Group g,Vector2 goal) => g.Stats.Human ? Waypoint(g,goal,LauncherReady(g)) : goal;
-
-        Vector2 Waypoint(Group g,Vector2 goal,bool againstArmour)
-        {
-            if (map==null || threats.Count==0) return goal;
-            var from=g.Position;
-            Threat worst=null;
-            float exposed=0;
-            for (int k=1;k<=6;k++)
-            {
-                var q=Vector2.Lerp(from,goal,k/7f);
-                foreach (var t in threats)
+                var at=from;
+                foreach (var corner in escortRoad)
                 {
-                    if (!t.Still || (t.Armour && againstArmour) || !Covers(t,q)) continue;
-                    // The goal's own defenders are the objective, not a detour.
-                    if ((t.At-goal).sqrMagnitude<30*30) continue;
-                    float weight=t.Armour ? 3 : 2;
-                    if (weight>exposed) { exposed=weight; worst=t; }
+                    while (chosen==null && at!=corner) Consider(at=Vector2.MoveTowards(at,corner,5));
+                    if (chosen!=null) break;
                 }
             }
-            if (worst==null) return goal;
-            // Abreast of the weapon, clear of its reach on the far side of the
-            // straight way from it; the other side if that ground is no good.
-            var mid=Vector2.Lerp(from,goal,.5f);
-            var across=Vector2.Perpendicular((goal-from).normalized);
-            float lateral=Vector2.Dot(worst.At-mid,across);
-            float side=lateral>0 ? -1 : 1;
-            for (int tries=0;tries<2;tries++,side=-side)
-            {
-                var detour=own.Size.Clamp(mid+across*(lateral+side*(worst.Reach+12)));
-                if (Ground(detour,from,out var open) && !Covers(worst,open)) return open;
-            }
-            return goal;
+            // Work from a fixed axis so a new position report cannot send a team round in circles.
+            var angles=paired ? pairedAngles : soloAngles;
+            // Any clear line within reach of its gun will do. Every metre it drives there it isn't shooting.
+            // If the weather cuts off even the first ring, take the outermost one still visible.
+            float limit=Mathf.Min(Person.GunRange,map.WeatherAt(now).Sight-20);
+            // Nobody who is nearer already drives out again to look for one.
+            for (float ring=Mathf.Min(reach-6,Vector2.Distance(from,target.At));ring>limit;ring-=20)
+                foreach (float angle in angles)
+                    if (map.Routes.NearestReachable(from,target.At+Turn(back,angle)*ring,g.Stats.Travel,out var at,6) && Separate(at)) Consider(at);
+            return chosen;
         }
     }
 }

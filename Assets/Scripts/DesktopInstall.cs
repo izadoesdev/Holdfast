@@ -82,7 +82,7 @@ namespace Siltline
             catch (DesktopUpdate.ArchiveBusy e) { Abort(e.Message,true); }
             catch (Exception)
             {
-                Abort("Could not start the installer. Use a writable game folder or get the ZIP.",true);
+                Abort("Could not start the installer. Move the game to a folder you can change, or get the ZIP.",true);
             }
 #endif
         }

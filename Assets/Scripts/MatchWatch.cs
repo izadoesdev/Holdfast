@@ -115,11 +115,11 @@ namespace Siltline
             if (game!=null) EndMatch("left");
             skipped=!Enabled;
             if (skipped) return;
-            core.BeginMatch(new MatchFacts {
-                Build=Application.version, Platform=Application.platform.ToString(),
-                Session=lan.Guest ? "lan_guest" : lan.Hosting ? "lan_host" : "solo",
-                District=match.Map.Layout.Id.ToString(), BattleMode=match.Rules.Mode.ToString(),
-                Difficulty=match.Rules.Rival.ToString()
+            core.BeginMatch(new MatchReport {
+                build=Application.version, platform=Application.platform.ToString(),
+                session=lan.Guest ? "lan_guest" : lan.Hosting ? "lan_host" : "solo",
+                district=match.Map.Layout.Id.ToString(), battle_mode=match.Rules.Mode.ToString(),
+                difficulty=match.Rules.Rival.ToString()
             });
             if (!core.InMatch) return;
             game=match;
@@ -294,23 +294,24 @@ namespace Siltline
             int injuries=0;
             var groups=game.OwnGroups;
             if (groups.Count>units.Length) Array.Resize(ref units,Math.Max(groups.Count,units.Length*2));
-            for (int i=0;i<groups.Count;++i)
-            {
-                var group=groups[i];
-                injuries+=group.Wounded;
-                ObserveUnit(i,group);
-            }
+            for (int i=0;i<groups.Count;++i) ObserveUnit(i,groups[i]);
             if (game.Sites.Count>blockedRuns.Length) Array.Resize(ref blockedRuns,Math.Max(game.Sites.Count,blockedRuns.Length*2));
             for (int i=0;i<game.Sites.Count;++i)
             {
-                var run=game.Sites[i].Run;
-                bool blocked=run!=null && (run.TurnedBack || run.State==Freight.Blocked);
+                bool blocked=game.Sites[i].Truck?.Supply?.Blocked==true;
                 if (blocked && !blockedRuns[i]) Record(DiagKind.TruckRetry,i);
                 blockedRuns[i]=blocked;
             }
 
-            int points=game.CompanyScore+game.RivalScore;
-            int losses=game.Headquarters.Fatalities+game.ResidentDesk.Fatalities;
+            int points=0,losses=0;
+            for (int i=0;i<game.Armies.Count;i++)
+            {
+                int side=game.Armies[i].Side;
+                points+=game.Score(side);
+                var desk=game.Desk(side);
+                losses+=desk.Fatalities;
+                foreach (var group in desk.Units) injuries+=group.Wounded;
+            }
             if (points!=score || losses!=deaths || injuries!=wounded) Progress();
             score=points;
             deaths=losses;
@@ -336,7 +337,7 @@ namespace Siltline
             }
             if (line!=null && line.RetryAt!=track.RetryAt)
             {
-                if (line.Blocked || line.RetryAt>game.Ticks && (track.Blocked || line.Balked.HasValue))
+                if (line.Blocked || line.RetryAt>game.Ticks && (track.Blocked || line.Balked.Count>0))
                     Record(DiagKind.TruckRetry,index);
                 track.RetryAt=line.RetryAt;
                 track.Blocked=line.Blocked;
@@ -383,17 +384,15 @@ namespace Siltline
         // an address, and even a failure can be an arbitrary OS socket message.
         static LanFailure Failure(string message) => message switch
         {
-            "Connection timed out" or "The host did not answer." or
-            "LAN send timed out." or "LAN receive timed out." => LanFailure.Timeout,
+            "Connection timed out" or LanSession.StoodStill or "The host did not answer." or
+            "The other computer stopped taking data." or "Nothing has come from the other computer for too long." => LanFailure.Timeout,
             "Cannot reach the other player" or "LAN play needs IPv4 and a valid port." or
             "Enter an IPv4 address on this network." => LanFailure.Unreachable,
             "Use the same game version on every computer" => LanFailure.Version,
-            "Battles fell out of sync / use matching builds" or "Battle replay fell out of sync" => LanFailure.Desync,
-            "Different starting maps / check game versions" => LanFailure.MapMismatch,
+            "The battle is no longer the same on both computers / Use the same game version" or "The battle could not be rebuilt the way it was" => LanFailure.Desync,
+            "The maps differ / Use the same game version on every computer" => LanFailure.MapMismatch,
             "The host left the battle" or "The other player disconnected." or
-            "The other player cannot keep up with outgoing data." or "Too much incoming LAN data." => LanFailure.Lost,
-            "LAN requires the desktop game" or "LAN play requires the desktop game." or
-            "Start a new LAN connection." or "Invalid LAN packet size." => LanFailure.Other,
+            "The other player's connection is too slow." or "The other computer sent too much data." => LanFailure.Lost,
             _ => LanFailure.Other
         };
     }

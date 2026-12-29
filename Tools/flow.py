@@ -48,8 +48,7 @@ def main():
     samples = {"cold": [], "warm": []}
     for i in range(args.pairs):
         app = output / f"Siltline{i}.app"
-        subprocess.run([*runner, "build", "--release", "--out", app], cwd=root, check=True)
-        subprocess.run([*runner, "scenario", "--app", app, "flow"], cwd=root, check=True)
+        subprocess.run([*runner, "build", "--release", "--out", app, "--scenarios", "flow"], cwd=root, check=True)
         for kind, rows in samples.items():
             sample = measure(kind, i)
             if samples["cold"] and sample.keys() != samples["cold"][0].keys():

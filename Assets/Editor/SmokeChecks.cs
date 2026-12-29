@@ -37,6 +37,15 @@ namespace Siltline.Editor
             map.AdvanceSmoke(start+70);
             var cloud=map.Smoke[0];
             var center=cloud.Center(start+70);
+            float Centre(int tick)
+            {
+                var sphere=cloud.At(tick);
+                return sphere.Depth(sphere.Center(tick)-Vector3.right*5,Vector3.right,10);
+            }
+            Check(Mathf.Abs(Centre(start+70)-cloud.CentreDepth(start+70))<.0001f &&
+                Mathf.Abs(Centre(start+244)-cloud.CentreDepth(start+244))<.0001f &&
+                Centre(start+244)>cloud.CentreDepth(start+244.5f) && cloud.CentreDepth(start+244.5f)>Centre(start+245),
+                "film and ray disagree through the centre of a fading cloud");
             Check(Vector3.Dot(center-origin,Battlefield.Breeze)>0 && center.y>origin.y,
                 "cloud failed to rise or drift with the field");
             Check(!Seen(start+70) && !new Look(b,start+70,true).Sees(map,a) &&
@@ -50,9 +59,15 @@ namespace Siltline.Editor
             Check(!Seen(start+70),"a repeated tick advanced the haze");
             map.AdvanceSmoke(start+250);
             Check(Seen(start+250),"thin smoke stayed opaque");
+            b.Position=left+Vector2.right*(a.Sight-1);
+            Check(!Seen(start+250) && !new Look(a,start+250,true).Sees(map,b) &&
+                !new Look(a,start+250,true).Sees(map,b.Position,1.6f,survey:survey),
+                "thin smoke left a distant silhouette clear to a soldier, the camera or the survey");
             int next=start+SmokeCloud.Lifetime;
             map.AdvanceSmoke(next);
             Check(map.Smoke.Count==0 && Seen(next) && VisibleLane(),"expired cloud lingered");
+
+            b.Position=right;
 
             // Faint overlapping clouds still add up. Expire only the older one.
             map.AddSmoke(origin,next,1);

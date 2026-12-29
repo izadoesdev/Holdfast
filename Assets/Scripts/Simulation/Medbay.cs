@@ -27,12 +27,14 @@ namespace Siltline
             {
                 if (Treating==0) return 0;
                 var p=patients[0];
-                // An incapacitated patient first stabilizes, then heals.
-                return p.CriticalCare ? (p.Aid+(p.Health==Condition.Unable ? 0 : 1))*.5f : p.Aid;
+                if (!p.CriticalCare) return p.Aid;
+                float control=Laws.AidSeconds(p.WoundSite,Condition.Unable,true);
+                float dress=Laws.AidSeconds(p.WoundSite,Condition.Injured,true);
+                return (p.Health==Condition.Unable ? p.Aid*control : control+p.Aid*dress)/(control+dress);
             }
         }
 
-        internal static void Treat(Person p,MedbayReport ward,int tick)
+        internal static void Treat(Person p,MedbayReport ward,int tick,bool medical=false)
         {
             if (p.Medbay!=ward)
             {
@@ -42,6 +44,8 @@ namespace Siltline
                 p.CriticalCare=false;
             }
             p.CriticalCare|=p.Health==Condition.Unable;
+            if (p.Health==Condition.Unable && (p.Aid==0 || p.TreatedAt!=tick-1))
+                p.PressureAt=tick+Laws.PressureTicks(medical)-1;
             p.TreatedAt=tick;
         }
 
@@ -62,24 +66,162 @@ namespace Siltline
     internal sealed partial class Person
     {
         internal MedbayReport Medbay;
-        internal int TreatedAt=-1;
+        internal int TreatedAt=-1, PressureAt;
         internal bool CriticalCare;
     }
 
     public sealed partial class Skirmish
     {
-        readonly List<MedbayReport> medbays=new();
-        static readonly MedbayReport unstaffed=new(null,null);
+        public readonly Medbays Wards;
 
-        public MedbayReport Medbay(Site site) => Ward(site,false) ?? unstaffed;
-
-        MedbayReport Ward(Site site,bool create)
+        public sealed class Medbays
         {
-            foreach (var ward in medbays) if (ward.Site==site) return ward;
-            if (!create) return null;
-            var report=new MedbayReport(site,Of(site.Side));
-            medbays.Add(report);
-            return report;
+            [LanLocal("Owning battle")] readonly Skirmish game;
+            readonly List<MedbayReport> all=new();
+            static readonly MedbayReport unstaffed=new(null,null);
+
+            internal Medbays(Skirmish game) => this.game=game;
+
+            public MedbayReport Of(Site site) => Ward(site,false) ?? unstaffed;
+
+            internal MedbayReport Ward(Site site,bool create)
+            {
+                foreach (var ward in all) if (ward.Site==site) return ward;
+                if (!create) return null;
+                var report=new MedbayReport(site,game.Of(site.Side));
+                all.Add(report);
+                return report;
+            }
+
+            // The card asks every frame. Only a new approach or a change to the open wards needs a route search.
+            [LanLocal("Rechecked before choosing care")] readonly List<Site> openClinics=new();
+            [LanLocal("Route lookup by position, revision and open clinics")] (Vector2 from,int revision,Site site) careChoice;
+
+            internal Site For(Group group)
+            {
+                var force=game.Of(group.Side);
+                int revision=game.Map.Routes.RevisionOf(Travel.Foot),count=0;
+                bool changed=!careChoice.from.Equals(group.Position) || careChoice.revision!=revision;
+                foreach (var site in force.Sites)
+                {
+                    if (site.Side!=force.Side || !site.Plan.Medical || !ServiceOpen(site)) continue;
+                    if (count==openClinics.Count) { openClinics.Add(site); changed=true; }
+                    else if (openClinics[count]!=site) { openClinics[count]=site; changed=true; }
+                    count++;
+                }
+                if (count<openClinics.Count) { openClinics.RemoveRange(count,openClinics.Count-count); changed=true; }
+                if (changed)
+                    careChoice=(group.Position,revision,CareDestination(game.Map,force,group.Position,openClinics)?.Site);
+                return careChoice.site;
+            }
+
+            bool Available(Site site) => site is { Plan: { Medical:true }, Lost:false } && game.PlayerSide(site.Side) &&
+                site.Host?.Collapsed!=true && game.Of(site.Side).Sites.Contains(site);
+
+            internal string Send(Group group,Site site,StaffRequest staffing=null)
+            {
+                if (!Available(site) || site.Capture>0) return "This medbay is lost or under attack";
+                if (!game.Orderable(group) || group.Side!=site.Side || !group.Stats.Human) return "This squad can't do it now";
+                if (!CareEntry(game.Map,game.Of(site.Side),site,group.Position,out var at) || !game.Move(group,at,false,default,staffing))
+                    return "No clear route to the medbay";
+                return null;
+            }
+
+            public string Request(Site site,bool on)
+            {
+                if (game.Winner!=0) return "Battle over";
+                if (!Available(site)) return "This medbay is lost or under attack";
+                var ward=Ward(site,on);
+                if (ward==null || ward.Requested==on) return null;
+                if (on)
+                {
+                    ward.Request=new StaffRequest(Role.Medic,game.Ticks);
+                    Staff(ward);
+                }
+                else Release(ward);
+                return null;
+            }
+
+            void Release(MedbayReport ward)
+            {
+                game.RefundTraining(ward.Request);
+                // Cancel a dispatch still travelling to a lost or released bay.
+                // Leave active care and any later player order alone.
+                if (ward.Team is Group group && group.Issued>0)
+                {
+                    var team=ward.Request.Team;
+                    if (game.Orderable(group) && (team.AwaitingOrder(group) || team.MembersInTransit || HelpingPatient(team)))
+                        game.Transmit(team,Intent.SupplyWait,group.Position,"End medbay assignment",finishCare:true);
+                }
+                ward.Request.Cancel();
+                ward.Request=null;
+            }
+
+            static bool HelpingPatient(Section team)
+            {
+                foreach (var member in team.People)
+                    if (member.Duty is Duty.Assisting or Duty.Carrying) return true;
+                return false;
+            }
+
+            internal void Step()
+            {
+                foreach (var ward in all)
+                {
+                    ward.Review(game.Ticks);
+                    if (ward.Request==null) continue;
+                    // A later player order releases the team and ends the standing
+                    // purchase. Only a loss should automatically buy a replacement.
+                    if (!ward.Requested || !Available(ward.Site)) Release(ward);
+                    else Staff(ward);
+                }
+            }
+
+            void Staff(MedbayReport ward)
+            {
+                var request=ward.Request;
+                var site=ward.Site;
+                var team=request.Team;
+                if (team==null)
+                {
+                    if (request.Training!=null) return;
+                    if (site.Capture>0 || game.Ticks<request.Due) return;
+                    request.Due=game.Ticks+Production.TicksPerSecond;
+                    request.Waiting=game.Purchase(game.Of(site.Side),Profile.Roster[(int)Role.Medic],request:request).Error;
+                    return;
+                }
+                if (team.Wiped || team.Safe)
+                {
+                    request.Assign(null,null);
+                    request.Waiting="Replacement requested";
+                    return;
+                }
+                var group=request.Assigned;
+                if (site.Capture>0 || team.AwaitingOrder(group)) return;
+                if (HelpingPatient(team)) { request.Waiting="Helping wounded"; return; }
+                if (team.MembersInTransit)
+                {
+                    request.Waiting=team.Leader.HeldUp ? "Route blocked" : group.Issued==0 ? "Leaving base" : "En route";
+                    return;
+                }
+                if (group.Issued>0 && InCareRange(game.Of(site.Side),site,team.Position,out _))
+                { request.Waiting="On duty"; return; }
+                if (game.Ticks<request.Due || !team.Leader.Mobile) return;
+                request.Due=game.Ticks+5*Production.TicksPerSecond;
+                if (Send(group,site,request)!=null)
+                { request.Waiting="Route blocked"; return; }
+                request.Waiting="En route";
+            }
+
+            internal void State(ref LanHash h)
+            {
+                h.Add(all.Count);
+                foreach (var ward in all)
+                {
+                    h.Add(ward.Site.Side); h.Add(game.Of(ward.Site.Side).Sites.IndexOf(ward.Site));
+                    h.Add(ward.Treating); h.Staff(ward.Request);
+                }
+            }
         }
 
         static bool CareEntry(Battlefield map,Force force,Site site,Vector2 from,out Vector2 at)
@@ -94,14 +236,15 @@ namespace Siltline
 
         // A clear patch on the far side of a wall is not a handoff point.
         // Pick by the reachable entrance, independently of the recruit muster.
-        internal static (Site Site,Vector2 Point)? CareDestination(Battlefield map,Force force,Vector2 from)
+        internal static (Site Site,Vector2 Point)? CareDestination(Battlefield map,Force force,Vector2 from,List<Site> clinics=null)
         {
             (Site,Vector2)? best=null;
             float nearest=float.PositiveInfinity;
-            foreach (var site in force.Sites)
+            foreach (var site in clinics ?? force.Sites)
             {
-                if (site.Side!=force.Side || site.Type is not (Works.Clinic or Works.ForwardBase) ||
-                    !ServiceOpen(site) || !CareEntry(map,force,site,from,out var at)) continue;
+                if (site.Side!=force.Side || !site.Plan.TakesPatients || !ServiceOpen(site)) continue;
+                if (clinics!=null && InCareRange(force,site,from,out _)) return (site,from);
+                if (!CareEntry(map,force,site,from,out var at)) continue;
                 float distance=DistanceSquared(from,at);
                 if (distance>=nearest) continue;
                 nearest=distance;
@@ -117,45 +260,103 @@ namespace Siltline
             return distance<reach*reach;
         }
 
-        internal static bool BeginFieldAid(Person patient,int tick)
+        // Every one of them, not only the middle of the squad.
+        internal static bool WoundedInCare(Force f,Site site,Group g)
         {
-            if (patient.TreatedAt==tick) return false;
+            foreach (var p in g.Reports)
+                if (p.Condition is Condition.Injured or Condition.Unable && !InCareRange(f,site,p.Position,out _)) return false;
+            return true;
+        }
+
+        internal static bool BeginFieldAid(Person patient,int tick,bool medical)
+        {
+            if (!patient.Grounded || patient.TreatedAt==tick) return false;
             // A medic can step first. Leave the clinic its treatment and patient record.
             if (patient.Team.Company is Force f && !patient.Team.Isolated && !patient.UnderFire(tick))
                 foreach (var site in f.Sites)
-                    if (site.Type==Works.Clinic && ServiceOpen(site) && InCareRange(f,site,patient.Position,out _))
+                    if (site.Plan.Medical && ServiceOpen(site) && InCareRange(f,site,patient.Position,out _))
                         return false;
-            MedbayReport.Treat(patient,null,tick);
+            MedbayReport.Treat(patient,null,tick,medical);
             return true;
         }
 
         bool RepairReady(Section unit)
         {
             var hull=unit.Leader;
-            return hull.Mobile && !unit.Wiped && !unit.Isolated && Parked(unit) && unit.Work==null &&
-                hull.Target==null && !hull.UnderFire(Ticks) && hull.PendingArmorDamage<=0 &&
+            return hull.Mobile && !hull.Airborne && !unit.Wiped && !unit.Isolated && Parked(unit) && unit.Work==null &&
+                hull.Target?.Team.Stats.Unarmed!=false && !hull.UnderFire(Ticks) && hull.PendingArmorDamage<=0 &&
                 Ticks>=hull.FireUntil && (hull.DamageTick<0 || Ticks-hull.DamageTick>=4*Production.TicksPerSecond);
         }
 
-        // One half-second service pass, even when a field crew and a depot overlap.
+        // Field crews already credit each tick worked until a new order reaches them.
         void RepairHull(Force f,Section unit)
         {
             var hull=unit.Leader;
-            bool field=FieldRepair(unit);
-            if (!RepairReady(unit) || !field &&
-                ServiceSite(f,hull.Position,repair:true)==null && ServiceTruck(f,hull.Position,repair:true)==null)
-            {
-                hull.Aid=0;
+            if (Engineering.Repairing(unit)) return;
+            if (!RepairReady(unit) || (hull.Flight!=null ? Landing.PadAt(f,hull.Position)==null :
+                ServiceSite(f,hull.Position,repair:true)==null && ServiceTruck(f,hull.Position,repair:true)==null))
                 return;
+            MendHull(unit,null,ServiceInterval);
+        }
+
+        internal float RepairShare(Section vehicle)
+        {
+            var hull=vehicle.Leader;
+            int setup=hull.Setup(hull.Repairer,Ticks);
+            int size=Mathf.Max(hull.RepairSize,hull.RepairPoints);
+            float point=Laws.RepairSeconds(false,vehicle.CrewSize);
+            float left=(hull.RepairPoints-hull.Aid)*point+(Laws.RepairSetup-setup)*Step;
+            return 1-left/(Laws.RepairSetup*Step+size*point);
+        }
+
+        internal int RepairLeft(Group unit,Group target)
+        {
+            var vehicle=Team(target);
+            var hull=vehicle.Leader;
+            int fitters=0;
+            foreach (var p in Team(unit).People)
+                if (p.Mobile && p.Health==Condition.Fit && !p.InCare && ++fitters==Fitters) break;
+            float seconds=(Laws.RepairSetup-hull.Setup(unit.Id,Ticks))*Step;
+            var crew=hull.Crew;
+            for (int n=0;n<hull.RepairPoints;n++)
+            {
+                float hands=Laws.RepairHands(vehicle.CrewSize-crew.Wounded,fitters,unit.Role,vehicle.Company.Faction);
+                seconds+=(n==0 ? 1-hull.Aid : 1)*Laws.RepairSeconds(crew.TrackBroken,hands);
+                crew.Treat();
             }
-            int price=unit.Stats.RepairCost;
+            return Mathf.CeilToInt(seconds);
+        }
+
+        void MendHull(Section unit,Section field,int ticks)
+        {
+            var f=unit.Company;
+            var hull=unit.Leader;
+            int price=unit.RepairCost;
             if (f.Supplies<price) return;
-            hull.Aid+=field && f.Faction==Faction.Frontier ? 1f/6 : .125f; // Three or four seconds per point.
+            int repairer=field?.Id ?? -1;
+            hull.Prepared=hull.Setup(repairer,Ticks);
+            hull.Repairer=repairer;
+            hull.LastRepair=Ticks;
+            hull.RepairSize=Mathf.Max(hull.RepairPoints,hull.RepairSize);
+            if (hull.Prepared<Laws.RepairSetup)
+            {
+                int used=Mathf.Min(ticks,Laws.RepairSetup-hull.Prepared);
+                hull.Prepared+=used;
+                ticks-=used;
+                if (ticks==0) return;
+            }
+            int fitters=0;
+            if (field!=null)
+                foreach (var p in field.People) if (p.Duty==Duty.Working) ++fitters;
+            hull.Aid+=ticks*Step/Laws.RepairSeconds(hull.Crew.TrackBroken,
+                Laws.RepairHands(unit.CrewSize-hull.Crew.Wounded,fitters,field?.Role ?? default,f.Faction));
             if (hull.Aid<1) return;
-            hull.Aid=0;
             f.Supplies-=price;
-            --hull.Injuries;
+            if (hull.Injuries>0) --hull.Injuries;
+            if (hull.Crew.Disabled) unit.Respond("Repaired");
             hull.Crew.Treat();
+            if (hull.RepairPoints==0) hull.RepairSize=0;
+            hull.Aid=hull.RepairPoints>0 ? hull.Aid-1 : 0;
             unit.NextReport=Ticks+1;
         }
 
@@ -164,131 +365,28 @@ namespace Siltline
         void BaseCare(Force f,Person p)
         {
             // Vehicles never take aid. One treatment per person per tick.
-            if (!p.Team.Stats.Human || p.TreatedAt==Ticks) return;
-            const float ambulance=6, fieldStation=ambulance*2;
-            float seconds=Parked(f.Side,Role.Ambulance,p.Position) ? ambulance : float.PositiveInfinity;
+            if (!p.Team.Stats.Human || !p.Grounded || p.TreatedAt==Ticks) return;
+            var vehicle=ParkedAmbulance(f.Side,p.Position);
+            bool medical=vehicle!=null;
             float nearest=float.PositiveInfinity;
             Site provider=null;
             foreach (var site in f.Sites)
             {
                 if (!site.Plan.ProvidesCare || !ServiceOpen(site) ||
                     !InCareRange(f,site,p.Position,out float distance)) continue;
-                float duration=site.Type==Works.Clinic ? (site.Host==null ? 4 : 5) : site==f.Sites[0] ? 5 : 12;
-                if (duration>seconds || duration==seconds && distance>=nearest) continue;
-                seconds=duration;
+                bool clinic=site.Plan.Medical;
+                if (medical && !clinic || medical==clinic && distance>=nearest) continue;
+                medical=clinic;
                 nearest=distance;
                 provider=site;
             }
-            // A Frontier field truck is the slowest care, and not for casualties being carried.
-            if (seconds>fieldStation && p.Duty!=Duty.Evacuated && FieldStationAt(f,p.Position))
-            {
-                seconds=fieldStation;
-                provider=null;
-            }
-            if (!float.IsFinite(seconds)) return;
-            var ward=PlayerSide(f.Side) && provider?.Type==Works.Clinic ? Ward(provider,true) : null;
-            MedbayReport.Treat(p,ward,Ticks);
-            p.ReceiveAid(Step/seconds);
-        }
-
-        bool AvailableMedbay(Site site) => site is { Type:Works.Clinic, Lost:false } && PlayerSide(site.Side) &&
-            site.Host?.Collapsed!=true && Of(site.Side).Sites.Contains(site);
-
-        public string SendToCare(Group group,Site site) => SendToCare(group,site,null);
-
-        string SendToCare(Group group,Site site,StaffRequest staffing)
-        {
-            if (!AvailableMedbay(site) || site.Capture>0) return "Medbay unavailable";
-            if (!Orderable(group) || group.Side!=site.Side || !group.Stats.Human) return "Group unavailable";
-            if (!CareEntry(Map,Of(site.Side),site,group.Position,out var at) || !Move(group,at,false,default,staffing))
-                return "No clear route to the medbay";
-            return null;
-        }
-
-        public string SetMedbayRequest(Site site,bool on)
-        {
-            if (Winner!=0) return "Battle over";
-            if (!AvailableMedbay(site)) return "Medbay unavailable";
-            var ward=Ward(site,on);
-            if (ward==null || ward.Requested==on) return null;
-            if (on)
-            {
-                ward.Request=new StaffRequest(Role.Medic,Ticks);
-                StaffMedbay(ward);
-            }
-            else ReleaseMedbay(ward);
-            return null;
-        }
-
-        void ReleaseMedbay(MedbayReport ward)
-        {
-            RefundTraining(ward.Request);
-            // Cancel a dispatch still travelling to a lost or released bay.
-            // Leave active care and any later player order alone.
-            if (ward.Team is Group group && group.Issued>0)
-            {
-                var team=ward.Request.Team;
-                if (Orderable(group) && (team.AwaitingOrder(group) || team.MembersInTransit || HelpingPatient(team)))
-                    Transmit(team,Intent.Hold,group.Position,"Hold",finishCare:true);
-            }
-            ward.Request.Cancel();
-            ward.Request=null;
-        }
-
-        static bool HelpingPatient(Section team)
-        {
-            foreach (var member in team.People)
-                if (member.Duty is Duty.Assisting or Duty.Carrying) return true;
-            return false;
-        }
-
-        void AdvanceMedbays()
-        {
-            foreach (var ward in medbays)
-            {
-                ward.Review(Ticks);
-                if (ward.Request==null) continue;
-                // A later player order releases the team and ends the standing
-                // purchase. Only a loss should automatically buy a replacement.
-                if (!ward.Requested || !AvailableMedbay(ward.Site)) ReleaseMedbay(ward);
-                else StaffMedbay(ward);
-            }
-        }
-
-        void StaffMedbay(MedbayReport ward)
-        {
-            var request=ward.Request;
-            var site=ward.Site;
-            var team=request.Team;
-            if (team==null)
-            {
-                if (request.Training!=null) return;
-                if (site.Capture>0 || Ticks<request.Due) return;
-                request.Due=Ticks+Production.TicksPerSecond;
-                request.Waiting=OrderUnit(Of(site.Side),Role.Medic,request:request);
-                return;
-            }
-            if (team.Wiped || team.Safe)
-            {
-                request.Assign(null,null);
-                request.Waiting="Replacement requested";
-                return;
-            }
-            var group=request.Assigned;
-            if (site.Capture>0 || team.AwaitingOrder(group)) return;
-            if (HelpingPatient(team)) { request.Waiting="Helping wounded"; return; }
-            if (team.MembersInTransit)
-            {
-                request.Waiting=team.Leader.HeldUp ? "Route blocked" : group.Issued==0 ? "Leaving FOB" : "En route";
-                return;
-            }
-            if (group.Issued>0 && InCareRange(Of(site.Side),site,team.Position,out _))
-            { request.Waiting="On duty"; return; }
-            if (Ticks<request.Due || !team.Leader.Mobile) return;
-            request.Due=Ticks+5*Production.TicksPerSecond;
-            if (SendToCare(group,site,request)!=null)
-            { request.Waiting="Route blocked"; return; }
-            request.Waiting="En route";
+            if (provider==null && vehicle==null && (p.Duty==Duty.Evacuated || !FieldStationAt(f,p.Position))) return;
+            var ward=PlayerSide(f.Side) && provider?.Plan.Medical==true ? Wards.Ward(provider,true) : null;
+            MedbayReport.Treat(p,ward,Ticks,medical);
+            Person helper=provider==null ? vehicle : null;
+            if (ward?.Request?.Team is { Wiped:false } staff && staff.Leader.Mobile && staff.Leader.Grounded &&
+                InCareRange(f,provider,staff.Leader.Position,out _)) helper=staff.Leader;
+            p.ReceiveAid(Step/Laws.AidSeconds(p.WoundSite,p.Health,medical),helper,Ticks);
         }
     }
 }

@@ -7,16 +7,16 @@ Near takes keep the blast; far takes are mostly echo, the way gunfire sounds
 from across the river. Every take is seeded, so a rebuild writes the same files.
 
 Engines, tracks, tyres and fire are loops the runtime plays for as long
-as the thing runs, pitched with its speed. Each is built around the circle, its
-noise filtered as a loop and its knocks wrapping past the end, so the last
-sample runs into the first and a loop never clicks or bumps where it repeats.
+as the thing runs. Idle and load passages crossfade under acceleration.
+All field edits and their sources are indexed with the sound credits.
 
     .art-env/bin/python Art/sounds.py
 
 Writes 16-bit mono WAVs to Assets/Resources/Field/Sounds. FieldAudio.cs plays
 them; the name before the take number is the sound, `Far` marks the far take,
-and a name without a take number is a loop.
+and unnumbered sounds are loops except for the Radio interface keys.
 """
+import csv
 from functools import lru_cache
 from pathlib import Path
 
@@ -89,46 +89,10 @@ def finish(x, peak=.89):
     return x/np.max(np.abs(x))*peak
 
 
-@lru_cache(maxsize=1)
-def recordings():
-    """Fourteen edited half-second transients, in source order. Attribution
-    and the original notice are in StreamingAssets/Sound credits.txt."""
-    rate, pcm = wavfile.read(Path(__file__).with_name("Field takes.wav"))
-    return signal.resample_poly(pcm.reshape(-1, rate//2)/32768., RATE, rate, axis=1)
-
-
-def field_take(index, n, speed, decay):
-    # The recorder compressed the first reflection almost to the level of
-    # the attack. Pull it back, keeping the small irregularities in the air.
-    x = recordings()[index]
-    sample = np.interp(np.arange(n)*speed, np.arange(len(x)), x, right=0)
-    return filtered(sample, "highpass", 68)*(2.1*fade(n, .006)+fade(n, decay))
-
-
-def pressure(n, freq=52, tau=.014):
-    """One low pressure pulse: a heavy gun's blast felt in the chest. It starts a
-    little higher, settles near `freq` and is gone within a tenth of a second,
-    too short to ring as a note."""
-    t = times(n)
-    phase = 2*np.pi*np.cumsum(freq*(1+.3*np.exp(-t/.015)))/RATE
-    return np.sin(phase)*fade(n, tau)*np.clip(t/.002, 0, 1)
-
-
-def rumble(rng, n, swell=.22, decay=1.1):
-    """A heavy gun heard from far off: low thunder rolling round the valley."""
-    t = times(n)
-    shape = np.clip(t/swell, 0, 1)**2*np.exp(-np.clip(t-swell, 0, None)/decay)
-    roll = np.clip(1+.6*wander(rng, n, 4), .1, 2.5)
-    return filtered(filtered(rng.standard_normal(n), "lowpass", 150, 4)*shape*roll, "highpass", 28)
-
-
 # Recording indices, playback speed, high shelf, outdoor decay in seconds.
 REPORTS = {
-    "Rifle":      (range(10),     1.04, 1.45, 1.62),
-    "RifleAK":    (range(10, 20),  .95, 1.12, 1.76),
-    "Machinegun": (range(20, 26), 1.01, 1.26, 1.24),
-    "Marksman":   (range(26, 29),  .98, 1.18, 2.12),
-    "Sniper":     (range(29, 32),  .94, 1.52, 2.85),
+    "Marksman":   ((26, 27, 28, *range(9)),  .98, 1.18, 2.12),
+    "Sniper":     ((29, 30, 31, 9, 10, 11, 13, 18, *range(14, 18)),  .94, 1.52, 2.85),
 }
 
 
@@ -138,9 +102,186 @@ def outdoor():
     rate, pcm = wavfile.read(Path(__file__).with_name("Outdoor takes.wav"))
     assert rate == RATE
     size = round(.08*RATE)
-    count = sum(len(edits) for edits, *_ in REPORTS.values())
+    count = 32  # Original tape layout. Only marksman and sniper attacks remain in use.
     x = pcm/32768.
     return x[:count*size].reshape(count, size), x[count*size:].reshape(-1, round(1.2*RATE))
+
+
+# Seconds, playback speed, low-end weight, lower and upper cutoff (Hz).
+RANGE = {
+    "Rifle":        (1.57, 1.00, 0,    88, 15400),
+    "RifleAK":      (1.61,  .94, 0,    84, 13800),
+    "Machinegun":   (1.64, 1.00, 0,    78, 14600),
+    "Coax":         (1.64, 1.00, 0,   162, 14600),
+    "HeavyMG":      (1.73, 1.00, 0,   154, 14100),
+    "Howitzer":     (2.40, 1.00, .28,  60, 12800),
+    "Cannon":       (2.35,  .89, .53,  33, 11800),
+    "Autocannon":   (1.25,  .86, .34,  58,  9800),
+    "MortarLaunch": (1.35,  .90, .31,  48,  5800),
+    "Grenade":      (1.83, 1.00, .14,  47, 12600),
+    "Burst":        (1.98,  .97, .19,  40, 10900),
+    "MortarBlast":  (2.35,  .87, .29,  30,  8800),
+}
+
+SMALL_ARMS = ("Rifle", "RifleAK", "Machinegun", "Coax", "HeavyMG")
+MUZZLES = (*SMALL_ARMS, "Cannon", "Autocannon", "Launcher", "MortarLaunch", *REPORTS)
+
+
+def range_takes():
+    """Each cue owns one interval in the source. No part of a burst plays twice."""
+    rate, samples = wavfile.read(Path(__file__).with_name("Range.wav"))
+    assert rate == RATE
+    used, start = {}, 0
+    with Path(__file__).with_name("Range.tsv").open() as table:
+        for row in csv.DictReader(table, delimiter="\t"):
+            key = row["cue"]
+            stop = start+int(row["frames"])
+            a, b = float(row["from_s"]), float(row["to_s"])
+            spans = used.setdefault(row["source"], [])
+            assert abs((b-a)*rate-(stop-start)) <= 1 and stop > start, key
+            assert all(min(b, end)-max(a, begin) <= 1/rate for begin, end in spans), key
+            spans.append((a, b))
+            yield key, samples[start:stop]/32768.
+            start = stop
+    assert start == len(samples)
+
+
+def field_response(x, far):
+    """Reduce recorder colour while retaining differences between takes."""
+    # Limit correction on narrow-band distant takes to keep tape noise down.
+    edges = (65, 250, 1000, 3000, 6000, 12000)
+    target = (-11, -8, -4.5, -10, -23) if far else (-8.2, -8.0, -4.1, -2.6, -15)
+    size = 2**(len(x)+1023).bit_length()
+    f = np.fft.rfftfreq(size, 1/RATE)
+    src = np.fft.rfft(x, size)
+    power = abs(src)**2
+    levels = [power[(f>=a)&(f<b)].sum() for a,b in zip(edges, edges[1:])]
+    delta = target-10*np.log10(np.maximum(levels/power.sum(), 1e-9))
+    response = np.interp(f, (150, 610, 1800, 4260, 8500), np.clip(delta, -8, 15))
+    return np.fft.irfft(src*10**(response/20))[:len(x)]
+
+
+@lru_cache(maxsize=1)
+def responses():
+    """Two streets, brick court, room, open field. See Sound credits.txt."""
+    rate, pcm = wavfile.read(Path(__file__).with_name("Field responses.wav"))
+    assert rate == RATE and pcm.shape == (5*RATE*3//2,)
+    return np.split(pcm/32768., 5)
+
+
+def small_arm(rng, x, n, far, family):
+    # A broad early reflection, followed by the slower outdoor decay.
+    # Take the texture from an actual field return.
+    t = times(n)
+    # A few downrange edits have up to 40 ms of air before the pulse.
+    mounted = family in ("Coax", "HeavyMG")
+    onset = np.argmax(abs(x) > (.18 if mounted else .04)*np.max(abs(x)))
+    x = x[max(0, onset-12):]
+    body = field_response(x, far)
+    # Preserve the lower, hollow bark of the unsuppressed rifle.
+    if family == "RifleAK":
+        body += .82*filtered(x, "bandpass", (360, 1520))
+    if mounted:
+        # A short receiver bark between the cracks, without the main gun's sub-bass.
+        body += filtered(x, "bandpass", (165, 490) if family=="HeavyMG" else (900, 2500))
+        body = filtered(body, "highpass", 155, 4)
+    x = body
+    x *= np.exp(-times(len(x))*(19 if far else 36 if mounted else 25))
+    direct = np.pad(x, (0, n-len(x)))
+    attack = np.max(np.sqrt(np.mean(direct[:RATE//50].reshape(6, -1)**2, axis=1)))
+    returns = outdoor()[1]
+    room = returns[rng.integers(len(returns))]
+    offset = rng.uniform(.011, .019)
+    # Vary the path within one landscape. Never move the firing instant.
+    start = rng.uniform(0, .026)
+    pos = (t-offset)*rng.uniform(.96, 1.08)+start
+    tail = np.interp(pos*RATE, np.arange(len(room)), room, left=0, right=0)
+    tail *= np.clip((len(room)/RATE-pos)/.1, 0, 1)
+    tail = filtered(tail, "bandpass", (60, 5100 if far else 11600))
+    tail = field_response(tail, far)
+    # Preserve local detail while evening out the eight response levels.
+    window = round(.030*RATE)
+    rms = np.sqrt(np.maximum(signal.fftconvolve(tail**2, np.ones(window)/window, mode="same"), 0))
+    tail /= np.maximum(rms, rms.max()*.05)
+    tail *= np.clip((t-offset)/.009, 0, 1)
+    # After the first ground and wall returns the upper band dies away.
+    late = np.clip((t-.115)/.19, 0, 1)
+    tail += late*(filtered(tail, "lowpass", 1850)-tail)
+    fall = rng.uniform(.070, .09) if far else rng.uniform(.083, .105)
+    tail *= np.exp(-np.maximum(0, t-.020)/fall)+.148*np.exp(-t/.59)
+    direct += tail*attack*rng.uniform(.108, .168)*(1.27 if far else 1)
+    # The distant hillside answers the first wave. Only the decay of the
+    # field recording is on the tape, so this cannot add another gunshot.
+    delay = rng.uniform(.094, .213)
+    u = (t-delay)*rng.uniform(.83, 1.14)
+    field = responses()[4]
+    hill = np.interp(u*RATE, np.arange(len(field)), field, left=0, right=0)
+    hill = filtered(hill, "bandpass", (155, 1850 if far else rng.uniform(2350, 4100)))
+    hill += late*(filtered(hill, "lowpass", 1650)-hill)
+    hill *= np.clip(u/.009, 0, 1)*np.clip((1.36-u)/.5, 0, 1)
+    hill *= attack*rng.uniform(.046, .105)/np.std(hill[(u>0)&(u<.13)])
+    # Preserve the first ground return. Let the distant roll die away
+    # before many quiet tails accumulate under a sustained volley.
+    direct += hill
+    direct *= .19+.81*np.exp(-np.maximum(0, t-.083)/.092)
+    direct[:14] *= np.linspace(0, 1, 14)
+    return finish(direct)
+
+
+def range_report(key, samples):
+    name = key.rstrip("0123456789")
+    far = name.endswith("Far")
+    family = name.removesuffix("Far")
+    if family == "Bolt":
+        return finish(filtered(samples, "bandpass", (260, 11700)))
+    if family == "Vent":
+        # The valve opening gives way to the steady rush of escaping gas.
+        t = times(len(samples))
+        jet = filtered(samples, "bandpass", (700, 8900))
+        return finish(jet*np.minimum(t/.018, 1)*np.exp(-t/.98))
+    if family == "Snap":
+        # Align the ballistic crack with the arrival scheduled by FieldAudio.
+        x = filtered(samples, "highpass", 870)
+        peak = np.argmax(abs(x))
+        lead = round(.023*RATE)-peak
+        return finish(np.pad(x[max(0, -lead):], (max(0, lead), round(.04*RATE))))
+    length, base, weight, lo, hi = RANGE[family]
+    if far and family in ("Cannon", "Autocannon", "MortarBlast", "Burst"):
+        length += .38
+    n = round(RATE*length)
+    rng = np.random.default_rng(1001+sum((i+1)*ord(c) for i, c in enumerate(key)))
+    speed = base*rng.uniform(.96, 1.04)*(.95 if far else 1)
+    y = np.interp(np.arange(n)*speed, np.arange(len(samples)), samples, right=0)
+    y = filtered(y, "bandpass", (lo, hi))
+    y /= np.max(abs(y))
+    if family in SMALL_ARMS:
+        return small_arm(rng, y[:round(len(samples)/speed)+192], n, far, family)
+    y += filtered(y, "bandpass", (max(lo, 85), 420))*(.5 if far else .24)
+    y[:14] *= np.linspace(0, 1, 14)
+    if weight:
+        # Stretch this recording's own low end for the body of the impulse.
+        slow = np.interp(np.arange(n)*.61, np.arange(n), y, right=0)
+        y += weight*filtered(slow, "lowpass", 360)
+    if far:
+        # The remote mortar microphone picked up an unusually bright crack.
+        cutoff = 980 if family == "MortarLaunch" else 1780
+        y = filtered(y, "lowpass", cutoff, 3)
+    if family in ("Grenade", "Burst", "MortarBlast"):
+        # Carry the uneven outdoor decay of a real shot beyond the next
+        # trigger pull. Only the short direct impulse excites the terrain.
+        t = times(n)
+        y *= np.exp(-3.8*np.maximum(0, t-.086))
+        room = outdoor()[1][rng.integers(len(outdoor()[1]))]
+        offset = rng.uniform(.017, .035)
+        tail = np.interp((t-offset)*len(room)/length, np.arange(len(room)), room, left=0)
+        tail = filtered(tail, "bandpass", (75, 2650 if far else 6800))
+        tail *= np.exp(-2.5*(t/length)**2)
+        tail *= .061*np.max(abs(y))/np.std(tail[:RATE//4])
+        return finish(y+tail)
+    dry, wet = place(rng, y, length, length*.96, length*.69, length*.38,
+                     -22 if far else -31, -11 if far else -15, .038, min(.55, .54*length), (.15, .225))
+    total = dry+wet
+    return finish(np.tanh(1.44*total/np.max(abs(total))))
 
 
 def air_rip(rng, n, cross, decay):
@@ -167,7 +308,7 @@ def report(name, take, far):
     speed *= rng.uniform(.976, 1.024)
     source = attacks[index]
     dry = np.interp(np.arange(n)*speed, np.arange(len(source)), source, right=0)
-    dry = filtered(dry, "highpass", 230 if name=="Rifle" else 165)
+    dry = filtered(dry, "highpass", 165)
     dry += shelf*filtered(dry, "highpass", 1800)
     dry /= np.max(np.abs(dry))
 
@@ -192,8 +333,6 @@ def report(name, take, far):
     if name == "Sniper":
         dry += .104*air_rip(rng, n, .032, .123)
         scatter(rng, dry[round(.085*RATE):], 30, .39, 2600, 12000, .12)
-    elif name == "Machinegun":
-        dry += .098*air_rip(rng, n, .012, .052)
     else:
         scatter(rng, dry, 18, .12, 2100, 10700, .093)
         dry += .065*band(rng, n, 1700, 6900)*np.clip(t/.012, 0, 1)*fade(n, .064)
@@ -208,47 +347,18 @@ def report(name, take, far):
     return finish(mix)
 
 
-def flyby(take, sniper):
+def sniper_pass(take):
     """The mono source for a moving pass. The mixer controls direction and gain."""
-    rng = np.random.default_rng(35200+take+100*sniper)
-    n = round((.84 if sniper else .59)*RATE)
-    cross = .065 if sniper else .023
-    x = air_rip(rng, n, cross, .115 if sniper else .035)
+    rng = np.random.default_rng(35300+take)
+    n = round(.84*RATE)
+    cross = .065
+    x = air_rip(rng, n, cross, .115)
     at = round(cross*RATE)
-    attack = outdoor()[0][(29 if sniper else 20)+take]
+    attack = outdoor()[0][29+take]
     rip = filtered(attack, "highpass", 1350)
-    rip *= (6 if sniper else 9)/np.max(np.abs(rip))
+    rip *= 6/np.max(np.abs(rip))
     x[at:at+len(rip)] += rip
     return finish(filtered(x, "highpass", 115), .84)
-
-
-def grenade(seed, far):
-    rng = np.random.default_rng(seed)
-    n = int(1.3*RATE)
-    t = times(n)
-    noise = rng.standard_normal(n)
-    crack = 1.3*filtered(noise, "highpass", 900)*fade(n, .0025)
-    boom = 7*filtered(rng.standard_normal(n), "lowpass", rng.uniform(380, 470), 4)*fade(n, rng.uniform(.14, .19))
-    pitch = 26+42*np.exp(-t/.06)
-    sub = 2.2*np.sin(2*np.pi*np.cumsum(pitch)/RATE)*fade(n, .3)
-    # Earth and fragments coming down: a hiss of dirt and scattered ticks.
-    shower = np.clip(t/.07, 0, 1)*np.exp(-np.clip(t-.12, 0, None)/.32)
-    debris = .08*filtered(rng.standard_normal(n), "bandpass", (1400, 6000))*shower
-    for _ in range(90):
-        at = int(rng.uniform(.05, .95)*RATE)
-        size = int(rng.uniform(.002, .006)*RATE)
-        if at+size >= n:
-            continue
-        tick = filtered(rng.standard_normal(size), "bandpass", (900, 5000))*np.exp(-np.arange(size)/(size/4))
-        debris[at:at+size] += tick*rng.uniform(.1, .45)*np.exp(-at/RATE/.4)
-    dry = (crack+boom+sub+debris)*np.clip(t/.0004, 0, 1)
-    if far:
-        dry = filtered(dry, "lowpass", 900)
-    dry, wet = place(rng, dry, 3.4, 3.2, 1.5, .5, -9 if far else -15, -12 if far else -17, .14, 1.3)
-    mix = dry+wet
-    if far:
-        mix = filtered(mix, "lowpass", 2600)
-    return finish(filtered(mix, "highpass", 24), .95)
 
 
 def band(rng, n, lo, hi):
@@ -272,73 +382,6 @@ def scatter(rng, x, count, span, lo, hi, gain):
         at = int(delay*RATE)
         tick = band(rng, size, lo*rng.uniform(.5, 1), hi)*fade(size, size/RATE/5)
         x[at:at+size] += gain*rng.uniform(.2, 1)*tick*np.exp(-delay/span)
-
-
-def plate(rng, n, scale):
-    """A cluster of damped, inharmonic modes rather than a bell note."""
-    x = np.zeros(n)
-    for freq in (370, 609, 915, 1490, 2070, 3200):
-        pitch = freq*scale*rng.uniform(.91, 1.09)
-        x += np.sin(2*np.pi*pitch*times(n))*fade(n, rng.uniform(.025, .075)/scale)
-    return x+.6*band(rng, n, 700, 5400)*fade(n, .024)
-
-
-def heavy(seed, far, name):
-    """Separate the stationary event and its reflections from the moving pass.
-    The far microphone catches a dark first arrival, then a much wider roll."""
-    rng = np.random.default_rng(seed)
-    n = int(1.2*RATE)
-    t = times(n)
-    scale = rng.uniform(.92, 1.08)
-    punch = pressure(n, 58*scale, .031)
-    edge = band(rng, n, 950, 8200)*fade(n, .004)
-    bark = band(rng, n, 170, 1900)*fade(n, .036)
-    weight = band(rng, n, 45, 225)*np.clip(t/.008, 0, 1)
-    if name == "Cannon":
-        # Hard initial rip, a broad second shove, two muted chassis knocks.
-        x = 1.1*edge+.9*bark+1.55*punch+.85*weight*fade(n, .105)
-        x += .45*band(rng, n, 210, 680)*np.clip(t/.021, 0, 1)*fade(n, .092)
-        for delay in (.116, .177):
-            at = int(delay*scale*RATE)
-            x[at:] += .11*plate(rng, n-at, .64)*fade(n-at, .028)
-        length = 2.8
-    elif name == "Autocannon":
-        x = 1.25*edge+bark+.72*punch+.6*weight*fade(n, .051)+.12*plate(rng, n, 1.15)
-        length = 1.45
-    elif name == "Launcher":
-        # Hollow pop opens into a torn, fluttering exhaust wash.
-        x = .75*edge+.65*bark+1.4*pressure(n, 94*scale, .019)
-        wash = .48*band(rng, n, 330, 4600)+.54*bend(rng, .76+.6*fade(n, .12), 690*scale, 210)
-        flutter = np.clip(1+.28*wander(rng, n, 55), .35, 1.65)
-        x += (wash*flutter+.4*weight)*np.clip((t-.012)/.028, 0, 1)*fade(n, .143)
-        length = 1.75
-    else:
-        # The landing has a shorter crack than the report. Keep the debris
-        # out of the reverb input's first peak.
-        x = edge+.7*bark+1.05*punch+.94*weight*fade(n, .142)
-        if name == "Crush":
-            x += .5*plate(rng, n, .69)
-            scatter(rng, x, 38, .62, 1500, 7100, .22)
-        else:
-            x += .18*band(rng, n, 360, 2200)*fade(n, .16)
-            scatter(rng, x, 87, .92, 540, 4200, .16)
-        length = 2.25
-    # The larger reports keep their own weight and duration, with a
-    # recorded first reflection under the designed body.
-    if name in ("Cannon", "Autocannon", "Launcher"):
-        speed = {"Cannon": .48, "Autocannon": .74, "Launcher": .63}[name]
-        x += (2.1 if name=="Launcher" else 3.4)*field_take(6+seed%3, n, speed, .061)
-    x *= np.clip(t/.00035, 0, 1)
-    if far:
-        x = filtered(x, "lowpass", 1600 if name != "Launcher" else 2350)
-        length *= 1.18
-    dry, wet = place(rng, x, length, length, length*.55, .45, -24 if far else -32,
-                     -13 if far else -17, .078, .56)
-    if far:
-        wet += 1.6*np.max(np.abs(x))*rumble(rng, len(wet), .18, length*.24)
-    mix = np.tanh((1.65 if far else 2.1)*(dry+wet)/np.max(np.abs(dry+wet)))
-    mix = filtered(mix, "lowpass", 1950 if far else 12200)
-    return finish(filtered(mix, "highpass", 56 if far else 31))
 
 
 def passing(seed, name):
@@ -365,107 +408,6 @@ def passing(seed, name):
         x[at:] += 2*band(rng, n-at, 850, 8500)*fade(n-at, .0028)
     dry, wet = place(rng, x, .59, .71, .49, .28, -36, -21, .047, .19, (.09, .16))
     return finish(np.tanh(2*(dry+wet)/np.max(np.abs(x))), .84)
-
-
-def impact(seed, name):
-    rng = np.random.default_rng(seed)
-    n = int(.62*RATE)
-    t = times(n)
-    if name == "Ricochet":
-        # A brief tearing chirr, skipping and losing its edge on the way out.
-        rate = .42+1.15*fade(n, .09)+.07*wander(rng, n, 48)
-        shiver = 1+.46*np.sin(2*np.pi*np.cumsum(rate)*26/RATE)
-        x = bend(rng, rate, rng.uniform(1850, 2900), 38)*shiver
-        x += .45*bend(rng, rate, 4200, 130)
-        x *= np.clip(t/.016, 0, 1)*fade(n, .094)
-    elif name == "Plate":
-        x = .6*plate(rng, n, rng.uniform(.95, 1.3))+1.5*band(rng, n, 740, 7200)*fade(n, .006)
-        scatter(rng, x, 9, .28, 2400, 7500, .23)
-    elif name == "Chip":
-        x = band(rng, n, 370, 2100)*fade(n, .014)+.85*band(rng, n, 1800, 7100)*fade(n, .004)
-        scatter(rng, x, 27, .38, 1000, 6150, .31)
-    else:
-        x = band(rng, n, 115, 790)*fade(n, .022)+.52*band(rng, n, 1250, 3900)*fade(n, .007)
-        scatter(rng, x, 17, .19, 500, 3300, .17)
-    dry, wet = place(rng, x*np.clip(t/.00028, 0, 1), .62, .66, .52, .24, -37, -19, .04, .24, (.08, .15))
-    return finish(filtered(np.tanh(1.7*(dry+wet)/np.max(np.abs(x))), "highpass", 82), .81)
-
-
-def collapse(seed):
-    """A building coming down: a crack or two as it gives, a low rumble that
-    swells and rolls away, and rubble clattering all through it."""
-    rng = np.random.default_rng(seed)
-    n = int(3.8*RATE)
-    t = times(n)
-    swell = np.clip(t/.7, 0, 1)**1.5*np.exp(-np.clip(t-.7, 0, None)/1.15)
-    roll = np.clip(1+.5*wander(rng, n, 3), .2, 2)
-    body = 2.2*filtered(rng.standard_normal(n), "lowpass", 160, 4)*swell*roll
-    x = body+.25*filtered(rng.standard_normal(n), "bandpass", (300, 1800))*swell
-    # The first give: a few sharp cracks a fraction of a second apart.
-    for at in np.sort(rng.uniform(0, .25, rng.integers(2, 4))):
-        size = int(rng.uniform(.003, .007)*RATE)
-        a = int(at*RATE)
-        x[a:a+size] += 1.4*filtered(rng.standard_normal(size), "highpass", 1500)*np.exp(-np.arange(size)/(size/3))
-    # Wall sections landing: heavy dull thuds early on.
-    for _ in range(int(rng.integers(7, 12))):
-        a = int(rng.uniform(.15, 1.6)*RATE)
-        size = int(rng.uniform(.03, .07)*RATE)
-        if a+size < n:
-            x[a:a+size] += rng.uniform(.6, 1.4)*filtered(rng.standard_normal(size), "lowpass", 260, 2)*np.exp(-np.arange(size)/(size/4))
-    # Rubble: many small knocks, thickest while the rumble is.
-    for _ in range(420):
-        at = rng.uniform(.05, 3.5)
-        if rng.uniform() > np.interp(at, t, swell):
-            continue
-        a = int(at*RATE)
-        size = int(rng.uniform(.002, .01)*RATE)
-        if a+size < n:
-            band = (rng.uniform(250, 900), rng.uniform(1800, 5000))
-            x[a:a+size] += rng.uniform(.05, .3)*filtered(rng.standard_normal(size), "bandpass", band)*np.exp(-np.arange(size)/(size/4))
-    dry, wet = place(rng, x*np.clip(t/.001, 0, 1), 3.8, 3.4, 1.6, .6, -14, -16, .12, 1.0, (.8, 1.4))
-    return finish(filtered(dry+wet, "highpass", 30))
-
-
-def resonate(x, freq, q):
-    """A causal tuned body, such as an air column, ringing after it is struck."""
-    b, a = signal.iirpeak(freq, q, fs=RATE)
-    return signal.lfilter(b, a, x)
-
-
-def mortar_launch(seed, far):
-    """A round leaving a light mortar. The charge goes off at the bottom of a
-    metre of tube, and its air column answers with a hollow pop that settles
-    and rings out, its odd overtone giving the pipe its hollowness. Propellant
-    gas hisses out after the round. The round leaves below the speed of sound
-    and the blast is small, so there is no crack."""
-    rng = np.random.default_rng(seed)
-    n = int(1.1*RATE)
-    t = times(n)
-    scale = rng.uniform(.9, 1.1)
-    pipe = 122*scale
-    strike = band(rng, n, 60, 900)*fade(n, .003)
-    column = resonate(strike, pipe, 4.2)+.32*resonate(strike, pipe*3.04, 7)
-    column = column/np.max(np.abs(column))
-    pop = pressure(n, pipe*.93, .046)
-    body = band(rng, n, 160, 760)*fade(n, .028)
-    # The gas follows the round out, torn and uneven rather than a steady jet.
-    flutter = np.clip(1+.34*wander(rng, n, 38), .3, 1.7)
-    hiss = (band(rng, n, 1300, 6800)*fade(n, .05)
-            + .7*band(rng, n, 420, 2600)*np.clip((t-.008)/.03, 0, 1)*fade(n, .11))*flutter
-    x = 1.45*column+1.2*pop+.5*body+.34*hiss
-    x *= np.clip(t/.0028, 0, 1)
-    x += 1.05*field_take(11+seed%3, n, .65, .033)
-    length = 2.1
-    if far:
-        x = filtered(x, "lowpass", 700, 4)
-        length *= 1.2
-    dry, wet = place(rng, x, length, length*.95, length*.5, .4, -23 if far else -30,
-                     -12 if far else -17, .09, .62)
-    if far:
-        wet += .9*np.max(np.abs(x))*rumble(rng, len(wet), .14, length*.2)
-    mix = np.tanh((1.5 if far else 1.7)*(dry+wet)/np.max(np.abs(dry+wet)))
-    mix = filtered(mix, "lowpass", 1500 if far else 9000)
-    return finish(filtered(mix, "highpass", 52 if far else 34))
 
 
 def mortar_incoming(seed):
@@ -498,44 +440,6 @@ def mortar_incoming(seed):
     return finish(filtered(x, "highpass", 60), .84)
 
 
-def mortar_blast(seed, far):
-    """A mortar round bursting on the ground: a hard crack, a heavier and
-    longer boom than a hand grenade, then earth and fragments coming down for
-    a second and a half, clods first and fine grit last."""
-    rng = np.random.default_rng(seed)
-    n = int(2.1*RATE)
-    t = times(n)
-    scale = rng.uniform(.92, 1.08)
-    crack = 1.35*band(rng, n, 950, 9000)*fade(n, .0032)
-    boom = 1.25*band(rng, n, 70, 720)*fade(n, rng.uniform(.085, .11))
-    punch = 1.7*pressure(n, 46*scale, .042)
-    weight = band(rng, n, 32, 190)*np.clip(t/.006, 0, 1)*fade(n, .21)
-    # Give the initial snap a short, torn midrange slap before the deep
-    # roll. It carries on smaller speakers even when the bass falls away.
-    body = np.random.default_rng([seed, 1])
-    after = np.maximum(0, t-.018*scale)
-    slap = band(body, n, 185, 1540)*np.clip(after/.003, 0, 1)*np.exp(-after/.053)
-    slap *= np.clip(1+.46*wander(body, n, 63), .24, 1.8)
-    x = crack+boom+punch+weight+.87*slap
-    # A shower of soil over the next second and a half, heavier clods first.
-    shower = np.clip(t/.08, 0, 1)*np.exp(-np.clip(t-.16, 0, None)/.42)*np.clip((1.72-t)/.25, 0, 1)
-    x += .1*band(rng, n, 700, 5200)*shower*np.clip(1+.5*wander(rng, n, 17), .2, 2)
-    scatter(rng, x, 26, .7, 140, 1100, .3)
-    scatter(rng, x, 150, 1.4, 640, 5600, .21)
-    x *= np.clip(t/.0003, 0, 1)
-    length = 3.1
-    if far:
-        x = filtered(x, "lowpass", 1250)
-        length *= 1.15
-    dry, wet = place(rng, x, length, length, length*.5, .5, -21 if far else -28,
-                     -12 if far else -16, .11, 1.0)
-    if far:
-        wet += 1.5*np.max(np.abs(x))*rumble(rng, len(wet), .2, length*.26)
-    mix = np.tanh((1.7 if far else 2.2)*(dry+wet)/np.max(np.abs(dry+wet)))
-    mix = filtered(mix, "lowpass", 1900 if far else 11500)
-    return finish(filtered(mix, "highpass", 50 if far else 26), .95)
-
-
 def radio(seed):
     """The radio as a unit answers: the key clicks on, a breath of squelch, the
     key clicks off. Kept in the voice band and short."""
@@ -556,14 +460,166 @@ def radio(seed):
     return finish(x, .5)
 
 
-# Weapon voices: how fast the roar dies (s) and how bright it is (Hz), the
-# wash of near reflections (s), the weight of the blast, the take length (s),
-# how far below the peak the valley's tail and its echoes sit (dB), how hard
-# the report saturates.
+def desk():
+    """Four different hand movements per control. Match the loudest A-weighted 100 ms of each gesture."""
+    out = OUT.parent/"Desk"
+    out.mkdir(exist_ok=True)
+    mechanisms = [wavfile.read(OUT/f"Bolt{i}.wav")[1]/32768. for i in range(3)]
+    # Each row describes a gesture on the board, in milliseconds. A negative speed lifts the page.
+    gestures = {
+        "Press": (-35, [(0,"switch",.8,1.34),(14,"stop",.32,1.3)]),
+        "Open": (-30, [(0,"paper",.78,-1.15),(80,"tap",.54,1.12)]),
+        "Close": (-30, [(0,"paper",.64,.91),(124,"stop",1,.88)]),
+        "Select": (-30, [(0,"switch",1,1.1),(26,"key",.45,1.6)]),
+        "Sent": (-30, [(0,"key",1,1.19),(9,"air",.48,1),(62,"switch",.64,1.31)]),
+        "Refused": (-27, [(0,"stop",1,.84),(66,"stop",.86,.68),(76,"key",.3,.75)]),
+        "Bought": (-30, [(0,"tap",.5,1.9),(35,"slide",.47,1.6),(73,"latch",1,1)]),
+        "Queued": (-30, [(0,"pencil",.65,1.6),(87,"pencil",.6,2.7),(142,"tap",1,1.7)]),
+        "Placed": (-30, [(0,"slide",.47,1.8),(42,"tap",1,.76),(65,"key",.36,.92)]),
+        "Blocked": (-27, [(0,"slide",.76,1.2),(36,"stop",1,.59),(83,"tap",.35,.72)]),
+        "Bind": (-30, [(0,"latch",.77,1.4),(62,"key",1,.84),(84,"stop",.56,1.2)]),
+        "Recall": (-30, [(0,"key",1,1.45),(32,"latch",.63,1.5)]),
+        "MapIn": (-30, [(0,"tap",.82,.89),(19,"paper",.9,-.66),(109,"paper",.67,-.92),(234,"tap",.57,1.19)]),
+        "MapOut": (-30, [(0,"paper",.7,.88),(63,"paper",.8,.79),(167,"stop",1,.81)]),
+        "Mark": (-30, [(0,"tap",.55,1.72),(13,"pencil",.8,1.04)]),
+        "Step": (-35, [(0,"switch",1,1.85)]),
+        "Joined": (-30, [(0,"slide",.51,.91),(78,"key",.86,1.05),(119,"switch",1,1.4)]),
+        "Left": (-30, [(0,"key",1,.72),(32,"slide",.48,.82),(138,"stop",.6,.7)]),
+        "Ready": (-30, [(0,"switch",.81,.88),(51,"switch",1,1.28),(66,"key",.48,1.27)]),
+        "Count": (-35, [(0,"latch",.81,1.3),(16,"tap",.61,1.15)]),
+        "Begin": (-30, [(0,"latch",1,.77),(74,"slide",.66,.75),(163,"key",1,.75),(180,"air",.38,.5)]),
+        "Won": (-30, [(0,"paper",.62,-.64),(180,"slide",.6,.91),(285,"tap",1,.79),(328,"key",.53,1.11)]),
+        "Lost": (-30, [(0,"key",.6,.72),(31,"air",.45,.61),(164,"paper",.64,.58),(401,"stop",1,.58)]),
+    }
+    # A weighting at the source rate. Measure both playback channels,
+    # leaving 10 dB for the single fader on the desk.
+    w = 2*np.pi*np.array([20.598997,107.65265,737.86223,12194.217])
+    a_weight = signal.bilinear([w[3]**2*10**.1,0,0,0,0],np.poly(-w[[0,0,1,2,3,3]]),fs=48000)
+    for index,(name,(target,parts)) in enumerate(gestures.items()):
+        for take in range(4):
+            rng = np.random.default_rng(4170+10*index+take)
+            y = np.zeros(RATE)
+            end = 0
+            for at,material,weight,speed in parts:
+                speed *= rng.uniform(.91,1.1)
+                ms = dict(tap=70, stop=61, switch=29, latch=58, key=46, air=64, slide=101, paper=134, pencil=113)
+                n = round(RATE*.001*ms[material]/abs(speed))
+                t = np.linspace(0, 1, n)
+                noise = rng.standard_normal(n)
+                if material == "key":
+                    wave = mechanisms[(take+at)%3]
+                    x = np.interp(t*.046*RATE+rng.uniform(0, .002)*RATE, np.arange(len(wave)), wave)
+                    x = filtered(x, "bandpass", (380, 7650))
+                elif material in ("tap","stop","switch","latch"):
+                    # Excite a wood board or a switch housing with the stop and its tiny rebounds.
+                    body = {"tap":(236,509,963), "stop":(154,325,605), "switch":(582,1310,2370), "latch":(420,857,1671)}
+                    x = filtered(noise, "bandpass", (310, 5300))*np.exp(-27*t)
+                    for f in body[material]:
+                        x += .38*np.sin(2*np.pi*f*rng.uniform(.88,1.12)*abs(speed)*times(n))*np.exp(-rng.uniform(6,14)*t)
+                    x[round(n*.16):] += .28*x[:-round(n*.16)].copy()
+                else:
+                    # A sheet snaps at uneven folds. A pencil judders across the grain.
+                    band = {"paper":(300,7300), "pencil":(1100,6600), "air":(630,3700), "slide":(160,2400)}
+                    x = filtered(noise,"bandpass",band[material])
+                    if material!="air":
+                        count = {"paper":19,"slide":10,"pencil":47}[material]
+                        texture = np.interp(t,np.linspace(0,1,count),rng.random(count)**2)
+                        x *= (.11+texture)*np.sin(np.pi*t)**.57
+                        if material=="paper":
+                            for pos in rng.uniform(.05,.83,7):
+                                x += noise*.64*np.exp(-np.abs(t-pos)*190)
+                            if speed<0: x = x[::-1]
+                edge = np.minimum(1, times(n)/.0009)*np.minimum(1, times(n)[::-1]/.007)
+                start = round(at*.001*RATE*rng.uniform(.93,1.07))
+                y[start:start+n] += x*edge*weight*rng.uniform(.86,1.1)/np.max(np.abs(x*edge))
+                end = max(end,start+n)
+            rate = RATE//2
+            y = signal.resample_poly(filtered(y[:end],"highpass",115),1,2)
+            weighted = signal.lfilter(*a_weight,signal.resample_poly(y,48000,rate))
+            energy = np.cumsum(np.r_[np.zeros(4800),weighted**2])
+            rms = np.sqrt(2*np.max(energy[4800:]-energy[:-4800])/4800)
+            y *= min(.88/np.max(np.abs(y)), 10**(target/20)/rms)
+            y[0] = y[-1] = 0
+            wavfile.write(out/f"{name}{take}.wav", rate, (32767*y).astype(np.int16))
+
+
+def signals():
+    """Edit the handset carrier and three recorded mechanism strokes into short signals."""
+    carrier = radio(9900)
+    keys = [wavfile.read(OUT/f"Bolt{i}.wav")[1]/32768. for i in range(3)]
+
+    def cut(source, start, ms, speed, band):
+        n = round(ms*RATE/1000)
+        pos = start*RATE/1000+speed*np.arange(n)
+        x = np.interp(pos, np.arange(len(source)), source, right=0)
+        x = filtered(x, "bandpass", band)
+        x *= np.minimum(1, times(n)/.001)*np.minimum(1, times(n)[::-1]/.006)
+        return x/np.std(x)
+
+    def key(i, ms, speed=1):
+        return cut(keys[i], 0, ms, speed, (460, 8400))
+
+    def air(start, ms, speed=1):
+        return cut(carrier, start, ms, speed, (590, 4400))
+
+    def pip(hz, ms, lift=0):
+        # Ring out a short piece of the recorded switch. Resampling the
+        # filtered stroke bends its pitch without speeding up the squelch.
+        n = round(ms*RATE/1000)
+        t = np.arange(n)
+        x = np.zeros(n*2)
+        x[:88] = keys[0][:88]
+        ring = signal.lfilter(*signal.iirpeak(hz, hz*ms/700, fs=RATE), x)
+        y = np.interp(t*(1+.5*lift*t/n), np.arange(len(x)), ring)
+        y *= np.minimum(1, times(n)/.003)*np.minimum(1, times(n)[::-1]/.010)
+        y /= np.std(y)
+        return filtered(np.tanh(.86*y+.16)-.16, "bandpass", (340, 3600))
+
+    def edit(name, *parts):
+        end = max(round(at*RATE/1000)+len(x) for at, x, gain in parts)
+        y = np.zeros(end)
+        for at, x, gain in parts:
+            first = round(at*RATE/1000)
+            y[first:first+len(x)] += gain*x
+        y = level(np.tanh(y*.48), rms=.125, peak=.62)
+        y[:20] *= np.linspace(0, 1, 20)
+        y[-80:] *= np.linspace(1, 0, 80)
+        write("Radio"+name, y)
+
+    edit("Received", (0, pip(1580, 77, .19), 1), (7, air(16, 122), .14))
+    edit("Refused", (0, key(0, 57, .72), .22), (1, pip(514, 210), 1), (14, air(8, 197, .61), .065))
+    # A short triple warning or a falling pair. Loss of a town drops
+    # another register and ends with a separate key release.
+    edit("UnderFire", (0, pip(1840, 55), .84), (84, pip(2050, 55), .91),
+         (168, pip(2290, 70), 1), (0, air(14, 135), .056))
+    edit("ManDown", (0, pip(1640, 102), 1), (146, pip(1090, 118), .9), (12, air(8, 115), .08))
+    # Keep the upper resonance of the low pair audible over a running engine.
+    edit("TownLost", (0, pip(795, 220, -.09), 1), (0, pip(1590, 220, -.09), .79),
+         (280, pip(550, 282, -.12), 1), (280, pip(1100, 282, -.12), .79),
+         (275, air(10, 256, .55), .11), (590, key(0, 62, .74), .52))
+    edit("TownTaken", (0, pip(1280, 154), .81), (204, pip(1980, 218), 1), (200, air(40, 130), .06))
+    edit("Built", (0, key(0, 26, .84), .68), (43, key(2, 27), .6), (93, key(1, 48, .9), 1))
+
+
+def sample_rate(name):
+    if name.startswith(("Armour", "Clank", "Collapse", "Masonry", "Beam", "SheetSlide", "SheetScatter", "Eject")):
+        return RATE//3
+    # Save the full rate for gear and the direct attack.
+    if name.startswith("Engine") and DRIVES[name][1] < 10000:
+        return RATE//2
+    return RATE//2 if name.startswith(("RotorSlap", "RotorBlades", "RocketHitFar", "RocketFar", "CrushFar", "LauncherFar", "Pressure",
+                                      "Shutter", "Sheet", "Bark")) else RATE
+
+
 def write(name, x):
+    rate = sample_rate(name)
+    if rate != RATE:
+        x = signal.resample_poly(x, rate, RATE, padtype="wrap" if name in LOOPS else "constant")
+        if name not in LOOPS:
+            x[-1] = 0
     if not np.isfinite(x).all() or not .1 < np.max(np.abs(x)) < 1:
         raise ValueError(f"Invalid level: {name}")
-    wavfile.write(OUT/f"{name}.wav", RATE, (np.clip(x, -1, 1)*32767).astype(np.int16))
+    wavfile.write(OUT/f"{name}.wav", rate, (np.clip(x, -1, 1)*32767).astype(np.int16))
 
 
 # Loops. Everything below is built on a circle of `n` samples: noise is
@@ -623,118 +679,6 @@ def level(x, rms=10**(-16/20), peak=10**(-2/20)):
     return x*min(1, peak/np.max(np.abs(x)))
 
 
-def diesel(seed, seconds, firing, bright, decay, chug, clatter, rumble_cut, whine):
-    """A diesel at cruise: a combustion knock per firing, every other one
-    stronger and each bank a little different, the exhaust's chugging rumble,
-    valve and gear clatter, and a faint whine. Runtime pitch makes it idle or
-    labour."""
-    rng = np.random.default_rng(seed)
-    n = int(seconds*RATE)
-    loop = np.zeros(n)
-    count = int(round(firing*seconds))
-    size = int(.03*RATE)
-    for k in range(count):
-        weight = 1+.2*(1 if k % 2 else -1)+.12*np.sin(2*np.pi*k/6)+.08*rng.standard_normal()
-        at = int((k/firing+rng.normal(0, .00025))*RATE)
-        strike(loop, at, weight*knock(rng, size, 60, bright, decay))
-    t = times(n)
-    beat = 1+chug*np.cos(2*np.pi*firing/2*t)
-    exhaust = circular(rng.standard_normal(n), "lowpass", rumble_cut, 4)*beat
-    mechanical = circular(rng.standard_normal(n), "bandpass", (900, 3600))*(.7+.3*np.cos(2*np.pi*firing/2*t))
-    for _ in range(int(clatter*seconds)):
-        strike(loop, int(rng.uniform(0, n)), rng.uniform(.1, .3)*knock(rng, int(.004*RATE), 1800, 6500, .0008))
-    # The turbocharger's whine sits high above the firing rate.
-    hum = whine*tone(n, round(firing*15*seconds)/seconds, 1, .004)
-    x = loop/np.std(loop)+.55*exhaust/np.std(exhaust)+.12*mechanical/np.std(mechanical)+hum
-    return level(circular(x, "lowpass", 4200))
-
-
-def turbine(seed):
-    """Compressor whine over broadband intake and exhaust. Track clatter is independent."""
-    rng = np.random.default_rng(seed)
-    n = RATE*4
-    exhaust = circular(rng.standard_normal(n), "bandpass", (46, 280))
-    intake = circular(rng.standard_normal(n), "bandpass", (640, 2300))
-    spool = .19*tone(n, 813, 2, .005)+.09*tone(n, 1626, 2, .005)+.11*tone(n, 372, 3, .003)
-    return level(exhaust/np.std(exhaust)+(.31*intake/np.std(intake)+spool)*(1+.08*drift(rng,n,3)))
-
-
-def tracked(seed):
-    """Low, uneven paired pulses under the rougher engine and transmission.
-    Cyclic pitch drift avoids a stationary buzz when the vehicle is stopped."""
-    rng = np.random.default_rng(seed)
-    dry = diesel(seed, 4, 94, 860, .005, .62, 16, 155, .026)
-    n = len(dry)
-    growl = np.zeros(n)
-    for k in range(188):
-        at = int((k/47+rng.normal(0, .00047))*RATE)
-        pulse = pressure(int(.085*RATE), rng.uniform(71, 90), .013)
-        strike(growl, at, pulse*(.8 if k % 2 else 1.2))
-    throb = .48*tone(n, 47, 3, .013)+.32*tone(n, 94, 3, .013)+.2*tone(n, 141, 3, .013)
-    power = growl/np.std(growl)+throb
-    return level(dry/np.std(dry)+.77*power*(1+.13*drift(rng, n, 2)))
-
-
-def tracks(seed, seconds=4.0, links=19):
-    """Track links slapping the sprocket and road wheels: a clank per link at a
-    not-quite-even rate, a heavier knock as the sprocket takes every fourth, the
-    rolling rumble, and every so often a dry metal squeal."""
-    rng = np.random.default_rng(seed)
-    n = int(seconds*RATE)
-    loop = np.zeros(n)
-    count = int(round(links*seconds))
-    for k in range(count):
-        at = int((k/links+rng.normal(0, .003))*RATE) % n
-        size = int(.07*RATE)
-        clank = np.zeros(size)
-        for partial in (640, 1180, 2050):
-            freq = partial*rng.uniform(.85, 1.15)
-            clank += rng.uniform(.4, 1)*np.sin(2*np.pi*freq*times(size)+rng.uniform(0, 6.3))*np.exp(-times(size)/rng.uniform(.005, .012))
-        clank += 1.5*knock(rng, size, 1000, 7000, .001)
-        if k % 4 == 0:
-            clank += 2*knock(rng, size, 40, 260, .012)
-        strike(loop, at, rng.uniform(.55, 1)*clank)
-        # A lower, loose second rattle, never perfectly in step.
-        strike(loop, at+int(rng.uniform(.009, .024)*RATE), .55*plate(rng, size, .51)*fade(size, .013))
-    rumble = circular(rng.standard_normal(n), "lowpass", 120, 4)
-    shriek = np.clip(drift(rng, n, 1.5)-1.1, 0, None)**1.5
-    squeal = (ring(rng.standard_normal(n), 1700, 25)+.7*ring(rng.standard_normal(n), 2600, 35))*shriek
-    x = loop/np.std(loop)+.8*rumble/np.std(rumble)+.24*squeal/np.std(squeal)
-    return level(x)
-
-
-def rail(seed=6250):
-    """Civilian train reference for the art collection, outside the field sound bank."""
-    rng = np.random.default_rng(seed)
-    n = 4*RATE
-    rumble = circular(rng.standard_normal(n), "bandpass", (65, 430))
-    impacts = np.zeros(n)
-    size = int(.085*RATE)
-    for joint in range(5):
-        for axle in (0, .09, .36, .45):
-            at = int((joint*.8+axle)*RATE)
-            hit = knock(rng, size, 110, 500, .017)+.32*plate(rng, size, .51)*fade(size, .022)
-            strike(impacts, at, rng.uniform(.7, 1)*hit)
-    return level(rumble/np.std(rumble)+.82*impacts/np.std(impacts))
-
-
-def tyres(seed, seconds=2.0):
-    """Heavy tyres on a dirt road: a low rolling rumble, the hiss of the tread
-    with its pattern, and gravel crunching now and then."""
-    rng = np.random.default_rng(seed)
-    n = int(seconds*RATE)
-    t = times(n)
-    rumble = circular(rng.standard_normal(n), "lowpass", 220)
-    tread = circular(rng.standard_normal(n), "bandpass", (250, 1800))*(1+.25*np.cos(2*np.pi*9*t))
-    crunch = np.zeros(n)
-    for _ in range(int(14*seconds)):
-        size = int(rng.uniform(.002, .005)*RATE)
-        crunch_at = int(rng.uniform(0, n))
-        strike(crunch, crunch_at, rng.lognormal(0, .5)*knock(rng, size, 1500, 6000, size/RATE/4))
-    x = rumble/np.std(rumble)+.45*tread/np.std(tread)+.5*crunch/np.std(crunch)
-    return level(x)
-
-
 def turret(seed, seconds=1.5):
     """A turret traversing: the electric drive's whine, the hum of its motor and
     the gears grinding at the mesh."""
@@ -783,49 +727,664 @@ def fire(seed, seconds=4.0):
     return level(x)
 
 
+@lru_cache(maxsize=1)
+def street():
+    """Mono, 44.1 kHz licensed location edits. See Sound credits.txt."""
+    rate, pcm = wavfile.read(Path(__file__).with_name("Street.wav"))
+    assert rate == RATE
+    start, clips = 0, {}
+    with Path(__file__).with_name("Street.tsv").open() as table:
+        for row in csv.DictReader(table, delimiter="\t"):
+            key = row["cue"]
+            end = start+int(row["frames"])
+            assert end > start and key not in clips, key
+            clips[key] = pcm[start:end]/32768.
+            start = end
+    assert len(pcm) == start
+    return clips
+
+
+def drive(name, low, high):
+    x = filtered(street()[name], "bandpass", (low, high), 3)
+    n = RATE//2
+    phase = np.linspace(0, np.pi/2, n)
+    loop = x[n:].copy()
+    loop[-n:] = x[-n:]*np.cos(phase)+x[:n]*np.sin(phase)
+    return level(loop)
+
+
+def held(x, low, high):
+    """The same sound with its colour held still. A camera that moves lets echoes sweep
+    through a recording. Every sixth of an octave is brought to its own usual level."""
+    size, hop = 4096, 512
+    f, _, z = signal.stft(x, RATE, nperseg=size, noverlap=size-hop)
+    centres = np.geomspace(low, high, round(6*np.log2(high/low)))
+    power = np.abs(z)**2
+    bands = np.array([power[(f >= c/1.07) & (f <= c*1.07)].mean(0) for c in centres])
+    smooth = np.hanning(round(.7*RATE/hop))
+    bands = np.array([np.convolve(np.pad(b, len(smooth)//2, "reflect"), smooth, "valid")[:z.shape[1]] for b in bands])
+    gain = np.clip(np.sqrt(np.median(bands, 1, keepdims=True)/bands), .25, 4)
+    grid = np.log(np.maximum(f, 1))
+    z = z*np.array([np.interp(grid, np.log(centres), g) for g in gain.T]).T
+    return signal.istft(z, RATE, nperseg=size, noverlap=size-hop)[1][:len(x)]
+
+
+def rotor(name, beats, seen, hz, seed):
+    """A filmed rotor that goes on turning. Nobody films one standing still for ten
+    seconds, so runs of its blade passages follow one another in an order that never comes
+    round, each joined in the quiet between two slaps, then brought from the beat `seen` to
+    `hz`. A camera leaves out what lies under 100 Hz, where a blade thumps. Each slap gives
+    its own pulse back."""
+    rng = np.random.default_rng(seed)
+    x = held(filtered(street()[name], "bandpass", (90, 6000), 4), 100, 5000)
+    beat = RATE/seen
+    slaps = filtered(np.abs(signal.hilbert(filtered(x, "bandpass", (150, 1500)))), "lowpass", 45)
+    phase = np.angle(np.sum(slaps*np.exp(-2j*np.pi*np.arange(len(x))/beat)))
+    first = (-phase/(2*np.pi) % 1)*beat
+    seenbeats = np.arange(first, len(x)-beat/2, beat)
+    marks = np.array([m+np.argmax(slaps[max(0, int(m-.2*beat)):int(m+.2*beat)])-min(m, .2*beat) for m in seenbeats])
+    n = round(beats*beat)
+    loop = np.zeros(n)
+    last = np.full(len(marks), -10**6)
+    done = 0
+    while done < beats:
+        run = min(int(rng.integers(6, 12)), beats-done)
+        run = beats-done if beats-done-run < 5 else run
+        starts = np.arange(1, len(marks)-run-1)
+        rest = np.array([(done-last[k:k+run]).min() for k in starts])
+        start = rng.choice(starts[rest >= np.quantile(rest, .75)])
+        last[start:start+run] = np.arange(done, done+run)
+        shift = np.mean(marks[start:start+run]-beat*np.arange(run))
+        fade = int(.3*beat)
+        length = round(run*beat)+fade
+        begin = round(shift-beat/2-fade/2)
+        part = x[begin:begin+length].copy() if begin >= 0 else np.pad(x[:begin+length], (-begin, 0))
+        slope = np.sin(np.linspace(0, np.pi/2, fade))
+        part[:fade] *= slope
+        part[-fade:] *= slope[::-1]
+        strike(loop, round(done*beat-beat/2-fade/2) % n, part)
+        done += run
+    slap = circular(np.abs(signal.hilbert(circular(loop, "bandpass", (180, 1200)))), "lowpass", 160)
+    pulse = circular(np.gradient(np.maximum(slap-np.percentile(slap, 35), 0)), "bandpass", (38, 150))
+    loop += pulse*np.std(circular(loop, "bandpass", (200, 1000), 4))/np.std(pulse)
+    return level(signal.resample(loop, round(beats/hz*RATE)))
+
+
+def steady(name, low, high, begin, end, seed, seconds=14):
+    """An engine that holds one speed for longer than anyone filmed it. Takes the spectrum
+    of the stretch where its whine stands still. Tones go on as tones and the rest as noise
+    of the same colour, so nothing slides at the seam and nothing comes round to be noticed."""
+    rng = np.random.default_rng(seed)
+    x = filtered(street()[name], "bandpass", (low, high), 3)[int(begin*RATE):int(end*RATE)]
+    f, power = signal.welch(x, RATE, "hann", 8192, 7168)
+    floor = 10**(signal.medfilt(np.log10(power), 61))
+    n = int(seconds*RATE)
+    tones = np.zeros(n)
+    for peak in signal.find_peaks(power/floor, 8, distance=8)[0]:
+        if f[peak] < 800:
+            continue
+        line = slice(peak-4, peak+5)
+        loud = np.sqrt(2*np.sum(power[line]-floor[line])*f[1])
+        tones += loud*(1+.15*drift(rng, n, .8))*tone(n, round(f[peak]*seconds)/seconds, 9, .0015)
+        power[line] = floor[line]
+    noise = np.sqrt(np.interp(np.fft.rfftfreq(n, 1/RATE), f, power))*np.exp(2j*np.pi*rng.random(n//2+1))
+    noise = np.fft.irfft(noise, n)*n*np.sqrt(RATE/n/2)
+    return level(noise*(1+.1*drift(rng, n, .8))+tones)
+
+
+DRIVES = {
+    "EngineTrack": (42, 670), "EngineTrackPull": (56, 1700),
+    "EngineTurbine": (70, 2650), "EngineTurbinePull": (95, 6150),
+    # The blades have their own loops, so a helicopter's engine starts above their thump.
+    "EngineHawk": (200, 9500), "EngineHip": (200, 9500), "EngineGazelle": (200, 9500), "EngineHuey": (200, 9500),
+    "EnginePetrol": (75, 2400),
+    "EngineBlower": (65, 1430), "EngineBlowerPull": (95, 3300),
+    "EngineTruck": (40, 750), "EngineTruckPull": (42, 1830),
+    "EngineWheels": (65, 1490), "EngineWheelsPull": (58, 2700),
+    "Tracks": (620, 9300), "Tyres": (335, 6100),
+    "RollingRoad": (580, 7300), "RollingStone": (360, 9600),
+    "Rotor": (145, 9600)
+}
+
 LOOPS = {
-    "EngineTrack": lambda: tracked(6000),
-    "EngineTurbine": lambda: turbine(6001),
-    "EngineCrawler": lambda: diesel(6002, 4, 54, 1100, .004, .45, 24, 190, .031),
-    "EnginePetrol": lambda: diesel(6003, 4, 82, 1020, .002, .17, 9, 300, 0),
-    "EngineBlower": lambda: diesel(6004, 4, 132, 1150, .003, .37, 30, 290, .14),
-    # A wheeled truck or armoured car: lighter and rattlier, about 70 firings a second.
-    "EngineTruck": lambda: diesel(6100, 3.0, 70, 1500, .003, .35, 55, 220, .05),
-    "Tracks": lambda: tracks(6200),
-    "Tyres": lambda: tyres(6300),
+    **{name: lambda k=name: drive(k, *DRIVES[k]) for name in DRIVES},
+    "EngineTurbinePull": lambda: steady("EngineTurbinePull", *DRIVES["EngineTurbinePull"], 1.2, 3, 6900),
+    "EngineHawk": lambda: steady("EngineHawk", *DRIVES["EngineHawk"], .1, 4.2, 6910),
+    "EngineHip": lambda: steady("EngineHip", *DRIVES["EngineHip"], .1, 6.4, 6920),
+    "EngineGazelle": lambda: steady("EngineGazelle", *DRIVES["EngineGazelle"], .1, 4.5, 6930),
+    "EngineHuey": lambda: steady("EngineHuey", *DRIVES["EngineHuey"], .1, 4.6, 6940),
     "Turret": lambda: turret(6600),
     "Hydraulic": lambda: hydraulic(6700),
     "Fire": lambda: fire(6800),
+    # FieldAudio plays both by the real beat, from 10.8 and 19 blade passages a second.
+    "RotorSlap": lambda: rotor("RotorSlap", 120, 10.643, 10.8, 7000),
+    "RotorBlades": lambda: rotor("RotorBlades", 292, 19.12, 19, 7100),
 }
+
+
+def body(x, duration, source, rate, weight, delay, band):
+    """Return an independent recorded pressure wave behind the direct sound."""
+    n = max(len(x), round(duration*RATE))
+    t = times(n)-delay
+    take = street()[source]
+    y = np.interp(t*RATE*rate, np.arange(len(take)), take, left=0, right=0)
+    y = filtered(y, "bandpass", band)
+    end = min(duration-delay, len(take)/(rate*RATE))
+    y *= np.clip(t/.015, 0, 1)*np.clip((end-t)/min(.37, end*.25), 0, 1)
+    return finish(np.pad(x, (0, n-len(x)))+y*weight/np.max(abs(y)))
+
+
+def report_roll(x, family, i, far=False):
+    # The recorded source carries changes of pressure and terrain well past
+    # the first reflection. Use only the bottom of the autocannon return.
+    auto = family == "Autocannon"
+    # The Bradley source ends before the next round in its burst.
+    source = "Bushmaster" if auto else "Valley" if far else "AP"
+    speed = (.94+.033*(i%5))*(.82 if far else 1)
+    duration = 1.52 if auto else 3.14
+    y = body(x, duration, source, speed, .39 if auto else .55, .025,
+             (43, 143) if auto else (28, 255))
+    return body(y, duration, "AP" if auto or far else "Valley", .78+.04*(i%7),
+                .081 if auto else .195, .16+.037*(i%6), (35, 740 if far else 1450))
+
+
+MATERIALS = ("Thud", "Chip", "Plate", "Brick", "Timber", "Pane", "Loose")
+
+
+def contact(name, i):
+    x = street()[name+str(i)]
+    # Keep the actual strike and trim the pre-roll ahead of each impact.
+    t = np.flatnonzero(abs(x)>.21*np.max(abs(x)))[0]
+    x = filtered(x[max(0, t-9):], "highpass", 67)
+    x[:8] *= np.linspace(0, 1, 8)
+    return finish(x*fade(len(x), .112 if name in ("Plate", "Pane") else .052), .84)
+
+
+def smoke_tubes():
+    # The propelling charge alone, without the motor that follows on the range tape.
+    for i in range(6):
+        pop = filtered(street()[f"Tube{i}"][:RATE//6], "bandpass", (92, 1250))
+        first = np.flatnonzero(abs(pop)>.2*np.max(abs(pop)))[0]
+        pop = pop[max(0, first-32):][:RATE//8]
+        write(f"Eject{i}", finish(pop*np.minimum(1, times(len(pop))/.001)*fade(len(pop), .02)))
+
+
+def rockets():
+    for i in range(12):
+        for far, key in enumerate(("Rocket", "RocketFar")):
+            x = street()[key+str(i)]
+            y = filtered(x, "bandpass", (35, 2100 if far else 9500))
+            y *= np.clip(times(len(y))/.001, 0, 1)
+            y = body(finish(y), 2.05, "Motor", .92+i*.019, .47, .026, (44, 1600 if far else 5200))
+            write(key+str(i), body(y, 2.51, "Valley", .7+i*.03, .14, .158+.012*i, (30, 700)))
+            # Direct fire has a short launch charge and a second motor catching.
+            # Pair different tube recordings at opposite ends of the blend.
+            tube = street()["Tube"+str((i+3*far)%6)]
+            opening = filtered(x, "highpass", 220)*fade(len(x), .035)
+            charge = np.pad(opening, (0, len(tube)-len(opening)))+.86*tube
+            charge = filtered(charge, "bandpass", (65, 1460 if far else 11500))
+            charge *= np.clip(times(len(charge))/.001, 0, 1)*fade(len(charge), .56+.08*(i%4))
+            shot = body(finish(charge), 1.92, "Valley", .89+.012*i, .18, .085+.017*i, (55, 780))
+            write(("LauncherFar" if far else "Launcher")+str(i), shot)
+        # Build the blast from a distinct witnessed explosive impact and
+        # return. The warning still ends exactly at the simulation contact.
+        for far, key in enumerate(("RocketHit", "RocketHitFar")):
+            family = "MortarBlast" if i < 6 else "Burst"
+            _, raw = wavfile.read(OUT/f"{family}{'Far' if far else ''}{i%6}.wav")
+            wave = body(raw/32768., 3.1, "GroundFall" if far else "Clods",
+                        .75+.035*i, .29, .061, (32, 475))
+            write(key+str(i), finish(filtered(wave, "lowpass", 710, 4)) if far else wave)
+            if i < 6:
+                # Hull contact supplies its own metal onset before this blast.
+                hit = body(raw/32768., 2.3, "Brash", .63+.03*i, .34, .042, (70, 1870))
+                write(("CrushFar" if far else "Crush")+str(i),
+                      finish(filtered(hit, "lowpass", 920 if far else 3800)))
+
+
+def plate_ring(i, rapid):
+    """Free vibration after the recorded strike. Thin local modes die before the whole plate."""
+    rng = np.random.default_rng(24711+i)
+    t = times(round(RATE*(.46 if rapid else 1.52)))
+    wave = np.zeros_like(t)
+    for hz, level, decay in ((374, 1, .61), (537, .79, .55), (813, .70, .45),
+                             (1095, .64, .39), (1513, .56, .32), (1859, .48, .27), (2393, .38, .23)):
+        frequency = hz*rng.uniform(.958, 1.042)
+        phase = rng.uniform(0, 2*np.pi)
+        fall = decay*rng.uniform(.96, 1.04)*(.22 if rapid else 1)
+        wave += level*rng.uniform(.87, 1.13)*np.sin(2*np.pi*frequency*t+phase)*10**(-t/fall)
+    return finish(wave*(1-np.exp(-t/.002))*np.clip((t[-1]-t)/.3, 0, 1))
+
+
+def falling_houses():
+    """A sliding front and separate loose pieces. The view times the heavy landings."""
+    def add(x, source, at, speed, strength):
+        start = round(at*RATE)
+        n = min(len(x)-start, int(len(source)/speed))
+        if n>0:
+            x[start:start+n] += strength*np.interp(np.arange(n)*speed, np.arange(len(source)), source)
+
+    def contour(x, marks, levels):
+        window = signal.windows.hann(round(.16*RATE))
+        power = signal.fftconvolve(x*x, window/window.sum(), mode="same")
+        t = times(len(x))
+        gain = 10**(np.interp(t, marks, levels)/20)
+        return finish(x*gain*np.clip(t/.025, 0, 1)/np.sqrt(np.maximum(power, .003*power.max())))
+
+    def bending(wave, material, i):
+        rng = np.random.default_rng(5914+i)
+        if material=="Beam":
+            for k, (start, length) in enumerate(((.025, .31), (.43, .22), (.74, .42))):
+                at = start
+                while at<start+length:
+                    t = times(round(.074*RATE))
+                    hz = rng.uniform(200, 410)
+                    knock = np.sin(2*np.pi*hz*t)+.51*np.sin(2*np.pi*rng.uniform(630, 960)*t)
+                    knock *= (1-np.exp(-t/.0007))*np.exp(-t/rng.uniform(.007, .015))
+                    add(wave, knock, at, 1, rng.uniform(4, 8))
+                    add(wave, contact("Timber", rng.integers(8)), at, rng.uniform(.74, 1.3), 3)
+                    u = (at-start)/length
+                    at += rng.uniform(.013, .021)+.039*(2*u-1)**2
+                add(wave, contact("Timber", i+k), start+length, .79, 17)
+        else:
+            for k, hz in enumerate((425, 775, 312, 512)):
+                at = .285*k+rng.uniform(0, .06)
+                t = times(round(RATE*rng.uniform(.26, .53)))
+                bend = hz*(1+.034*wander(rng, len(t), 21))
+                strain = np.sin(2*np.pi*np.cumsum(bend)/RATE)
+                strain *= np.clip(.65+.55*wander(rng, len(t), 53), 0, 1.4)
+                strain *= np.clip(np.minimum(t, t[-1]-t)/.024, 0, 1)
+                add(wave, strain, at, rng.uniform(.94, 1.06), 3)
+                add(wave, contact("Plate", i+k), at+len(t)/RATE, rng.uniform(.58, 1.16), 12)
+
+    for i, source in enumerate(("GroundFall", "Slip", "Clods")):
+        # The field recording contains a second distant fall. Give the first
+        # one the descending pressure of the pile as it comes to rest.
+        fall = filtered(street()[source], "lowpass", 490)
+        # Stretch only the settling earth, keeping the slab and first aftershocks intact.
+        t = times(round(5.35*RATE))
+        samples = np.interp(t, [0, 2.5, t[-1]], [0, 2.5*RATE, len(fall)-1])
+        fall = np.interp(samples, np.arange(len(fall)), fall)
+        write(f"Collapse{i}", contour(fall, [0, .1, .5, 1.5, 2.34, 5.15, 5.35], [0, 0, -5, -12.5, -16.25, -43.5, -51]))
+
+        for j, (material, hit) in enumerate((("Masonry", "Brick"), ("Beam", "Timber"), ("Sheet", "Plate"))):
+            rng = np.random.default_rng(31103+i*3+j)
+            t = times(round(RATE*1.64))
+            rub = filtered(street()[source][:len(t)], "bandpass", (80, 1350))
+            wave = rub/np.std(rub)
+            if material=="Masonry":
+                for k in range(52):
+                    add(wave, contact("Loose", k%8), rng.uniform(.02, 1.28), rng.uniform(.56, 1.34), 4)
+            else:
+                bending(wave, material, i)
+            for k, at in enumerate((.12, .43, .64, .91)):
+                add(wave, contact(hit, (i+k)%8), at+rng.uniform(-.04, .04), rng.uniform(.48, .83), 9+k)
+            write(f"{material}Slide{i}", contour(wave, [0, 1.13, 1.25, 1.64], [-14.8, 0, 0, -36]))
+
+            debris = np.zeros(round(RATE*3.86))
+            count = 23+i
+            for k in range(count):
+                u = k/(count-1)
+                at = .04+3.46*(.34*u+.66*u*u)+rng.uniform(-.013, .013)
+                kind = "Loose" if material=="Masonry" and k%3 else hit
+                add(debris, contact(kind, k%8), at, rng.uniform(.76, 1.26), (1-.76*u)*rng.uniform(.69, 1))
+            if material=="Sheet":
+                sheet = street()["Sheet"+str(i)]
+                add(debris, finish(sheet*fade(len(sheet), .47)), 0, .78, .46)
+            write(f"{material}Scatter{i}", finish(debris))
+
+
+def street_effects():
+    smoke_tubes()
+    for name in ("Shutter", "Sheet", "Bark"):
+        for i in range(3):
+            key = name+str(i)
+            x = filtered(street()[key], "bandpass", (110, 3100 if name=="Bark" else 7800))
+            if name=="Bark":
+                # The pair by the fence gets a single, more distant answer.
+                other = street()[f"Bark{(i+1)%3}"][int(.49*RATE):int(.75*RATE)]
+                answer = filtered(signal.resample_poly(other, 8, 7), "lowpass", 1380)
+                answer *= signal.windows.tukey(len(answer), .32)
+                x = np.r_[finish(x), np.zeros(i*RATE//10), finish(answer, .38)]
+            write(key, finish(x*np.clip(times(len(x))/.025, 0, 1)))
+    rockets()
+    for i in range(8):
+        write(f"Armour{i}", plate_ring(i, False))
+        write(f"Clank{i}", plate_ring(i, True))
+    for i in range(12):
+        # Reuse the tank's recorded low pulse under the observed blast.
+        _, raw = wavfile.read(OUT/f"Cannon{i}.wav")
+        pulse = filtered(raw[:RATE//2]/32768., "bandpass", (34, 258))
+        write(f"Pressure{i}", finish(pulse*fade(len(pulse), .134)))
+    for name in MATERIALS:
+        for i in range(12 if name=="Plate" else 8):
+            write(name+str(i), contact(name, i))
+    for i in range(8):
+        # A short metal strike followed by the recorded downrange pass.
+        snap = wavfile.read(OUT/f"Snap{i}.wav")[1]/32768.
+        at = round((.01+i*.003)*RATE)
+        y = np.pad(contact("Plate", i), (0, len(snap)))
+        y[at:at+len(snap)] += snap*.52
+        write(f"Ricochet{i}", finish(y))
+    falling_houses()
+    for i in range(3):
+        for name, key in (("Crash", "Brash"), ("Shatter", "Shards"), ("Brake", "DriveBrake")):
+            take = street()[key]
+            part = take[i*len(take)//3:(i+1)*len(take)//3]
+            x = filtered(part, "bandpass", (94, 3200 if name=="Brake" else 8900))
+            write(name+str(i), finish(x*np.clip(times(len(x))/.003, 0, 1)))
+
+
+def building_reports(names=MUZZLES):
+    """Bake the muzzle and its surroundings together, one mixer voice per launch."""
+    for name in names:
+        # Keep the take number through changes of scenery or microphone.
+        for path in sorted(OUT.glob(name+"[0-9]*.wav")):
+            i = int(path.stem[len(name):])
+            _, pcm = wavfile.read(path)
+            shot = pcm/32767.
+            attack = shot[:RATE//25]*fade(RATE//25, .013)
+            rng = np.random.default_rng(514+i+sum(map(ord, name)))
+            for space, index, onset, length in (("Street", i%2, .069, 1.95),
+                                                 ("Court", 2, .036, 1.24),
+                                                 ("Room", 3, .012, .87)):
+                t = times(round(RATE*length))
+                ir = responses()[index]
+                # Remove the measurement's direct impulse. Preserve the alley's
+                # individual reflections as the pressure wave travels up the block.
+                u = t/rng.uniform(1.32, 1.7)
+                wet = np.interp(u*RATE, np.arange(len(ir)), ir, right=0)
+                wet *= np.clip((u-onset)/.004, 0, 1)
+                wet = signal.fftconvolve(wet, attack)[:len(t)]
+                wet = filtered(wet, "bandpass", (125, 8200))
+                # Recover the later returns without lifting the recording floor.
+                wet *= np.exp(np.minimum(t*(1.17 if space=="Street" else 3.2), 2.3))
+                wet *= np.clip((length-t)/(.36*length), 0, 1)
+                dry = np.pad(shot, (0, max(0, len(t)-len(shot))))[:len(t)]
+                if space == "Room":
+                    wet *= rng.uniform(.47, .64)/np.max(abs(wet))
+                    dry *= np.exp(-np.maximum(0, t-.042)*16)
+                    result = finish(dry+wet)
+                else:
+                    # Isolate the strongest facade. Leave the direct sound
+                    # intact and let the rest of the block answer quietly.
+                    start, end = round(.08*RATE), round(.205*RATE)
+                    slap = start+np.argmax(abs(wet[start:end]))
+                    wet *= .055+.945*np.exp(-((t-t[slap])/.009)**2)
+                    wet *= np.clip((t-.060)/.014, 0, 1)
+                    wet *= rng.uniform(.105, .168)/np.max(abs(wet))
+                    dry *= np.exp(-np.maximum(0, t-.060)*24)
+                    result = dry+wet
+                    result[-round(.04*RATE):] *= np.linspace(1, 0, round(.04*RATE))
+                if name in ("Cannon", "Autocannon", "Launcher") and space != "Room":
+                    # Keep the low roll behind the street slap, not the room.
+                    after = np.clip((times(len(shot))-.08)/.095, 0, 1)
+                    roll = filtered(shot, "lowpass", 435)*after
+                    result = np.pad(result, (0, max(0, len(shot)-len(result))))
+                    result[:len(roll)] += .81*roll
+                write(f"{name}{space}{i}", result)
+
+
+def heavy_reports():
+    # Balance the first pressure wave against the body a small speaker can play.
+    # Use the dry take for every street variant so their first 60 ms still agree.
+    for family in ("Cannon", "CannonRoom", "MortarBlast", "Burst", "RocketHit"):
+        for far in ("", "Far"):
+            for path in OUT.glob(f"{family}{far}[0-9]*.wav"):
+                rate, raw = wavfile.read(path)
+                direct = raw[:round(.35*rate)]/32768.
+                mid = signal.sosfilt(signal.butter(3, (150, 500), "bandpass", fs=rate, output="sos"), direct)
+                bass = signal.butter(2, (65, 95), "bandpass", fs=rate, output="sos")
+                pulse = signal.sosfilt(bass, direct)
+                gain = 1.25*np.std(mid)/np.std(pulse)
+                level = .24/np.std(direct+gain*pulse)
+                spaces = ("", "Street", "Court") if family=="Cannon" and not far else ("",)
+                for space in spaces:
+                    take = path.with_name(path.name.replace(family, family+space))
+                    _, raw = wavfile.read(take)
+                    x = raw/32768.
+                    y = level*(x+gain*signal.sosfilt(bass, x))
+                    # Only round overshoots. Preserve the attack and the quiet returns.
+                    over = np.maximum(0, np.abs(y)-.67)
+                    y -= np.sign(y)*over**2/(.31+over)
+                    y[-round(.005*rate):] *= np.linspace(1, 0, round(.005*rate))
+                    wavfile.write(take, rate, (32767*y).astype(np.int16))
+
+
+def report_body(x, rate, bank):
+    """Keep the take's spectrum and the outdoor return. The game supplies the wave."""
+    from scipy.ndimage import uniform_filter1d, maximum_filter1d
+    n = min(len(x), rate//2)
+    t = np.arange(n)/rate
+
+    def rms(y):
+        return np.sqrt(np.mean(y[:rate//20]**2))
+
+    # Only split off the pressure band. The residual carries the original
+    # harmonics, grit and air all the way to the recording's Nyquist limit.
+    def settle(y):
+        energy = uniform_filter1d(y*y, rate//25)
+        return y/np.sqrt(energy+np.max(energy)*.0001)
+
+    # Acoustical sizes of the recording families, not damage or charge data.
+    # Inverse bore puts the fundamental at 70 Hz on the field gun. The octave
+    # above it retains the size cue on small speakers.
+    bore = {"Autocannon": 30, "Cannon": 120, "Howitzer": 155, "Launcher": 85,
+            "MortarLaunch": 60, "MortarLight": 82, "Burst": 120, "BurstEarth": 30,
+            "BurstArmour": 85, "MortarBlast": 155, "Rocket": 122, "RocketHit": 122}
+    centre = 70*155/bore[bank]
+
+    def band(y, lo, hi):
+        return signal.sosfiltfilt(signal.butter(2, (lo, hi), fs=rate, btype="bandpass", output="sos"), y)
+
+    # Let the material filter the recording all the way through the tail.
+    # Soil absorbs the edge. Plate preserves the bright fracture. A launcher's
+    # exhaust outlasts its pressure front.
+    if bank == "BurstEarth":
+        x = band(x, 125, 1170)
+    elif bank == "BurstArmour":
+        x = band(x, 80, 12000)+2.4*band(x, 2500, 7600)
+    elif bank in ("Launcher", "Rocket"):
+        x += 2*band(x, 2000, 8200)*np.clip((np.arange(len(x))/rate-.04)/.18, 0, 1)
+    low = settle(band(x[:n], .82*centre, 1.23*centre))
+    upper = settle(band(x[:n], 1.8*centre, 3.4*centre))
+    colour = settle(x[:n]-signal.sosfiltfilt(signal.butter(2, 560, fs=rate, output="sos"), x[:n]))
+    # Weight the pressure band and its overtones separately from the grit.
+    if bank == "Cannon":
+        upper *= 2.04
+        colour = .60*colour+.75*settle(band(x[:n], 2400, 6300))
+    elif bank == "Howitzer":
+        colour = .82*settle(band(x[:n], 900, 1890))+.40*colour
+        upper *= .64
+    elif bank == "Burst":
+        colour = .55*colour+.76*settle(band(x[:n], 840, 1630))
+    elif bank == "MortarBlast":
+        upper *= .54
+        colour = .72*colour+.54*settle(band(x[:n], 2150, 4700))
+    if centre>120:
+        # Pressure below the bore resonance, quieter on the smaller rounds. Laws.Loudness
+        # puts a mortar bomb's burst 3 dB under the field gun's down here, not 11.
+        low += (.9 if bank=="MortarLight" else .28)*settle(band(x[:n], 50, 92))
+    body = (low+.56*upper+colour)*np.clip((t-.003)/.004, 0, 1)
+    for _ in range(5):
+        height = maximum_filter1d(abs(body), rate//750)
+        body /= uniform_filter1d(np.maximum(1, height/(1.36*rms(body))), rate//1300)
+    # Tame isolated recorded peaks before they can mask the leading wave.
+    for _ in range(3):
+        peak = maximum_filter1d(abs(body), rate//2400)
+        body /= uniform_filter1d(np.maximum(1, peak/(1.35*rms(body))), rate//3000)
+    body *= np.exp(-6.91*np.maximum(0, t-.008))
+    # Keep the recorded spectrum. Carry the same RMS reference through the
+    # handoff so a late reflection in a take cannot become a second attack.
+    head = .27
+    if bank in ("MortarBlast", "MortarLight", "MortarLaunch"):
+        head = .07
+    if bank.startswith("Burst"):
+        head = .118
+    # After the initial crack, only the lighter fragments and exhaust
+    # carry much treble. Keep a field gun's long push below the tank's bark.
+    top = {"Howitzer": 1500, "MortarBlast": 325, "Cannon": 5350,
+           "Burst": 765, "MortarLight": 3100, "Autocannon": 6000}.get(bank)
+    if top:
+        def roll_off(y):
+            soft = band(y, centre*.62, top)
+            return y+(soft-y)*np.clip((np.arange(len(y))/rate-.06)/.16, 0, .98)
+        body = roll_off(body)
+        x = roll_off(x)
+        if bank in ("Autocannon", "Burst"):
+            x += (band(x, 2.25*centre, top)-x)*np.clip((np.arange(len(x))/rate-.19)/.12, 0, .98)
+    elif bank in ("Launcher", "Rocket", "BurstArmour", "BurstEarth"):
+        bottom = 1950 if bank=="BurstArmour" else 350 if bank=="BurstEarth" else 750
+        x += (band(x, bottom, min(9800, rate*.45))-x)*np.clip((np.arange(len(x))/rate-.16)/.15, 0, .98)
+    power = uniform_filter1d(body*body, rate//20)
+    roll = rms(body)*np.exp(-6.91*(t-.025))/np.sqrt(np.maximum(power, 1e-10))
+    body *= 1+(np.clip(roll, .5, 2)-1)*np.clip((t-.038)/.042, 0, 1)
+    if bank == "Howitzer":
+        # Wind buffeting the range microphone would otherwise set the level
+        # of the whole return, leaving a gap when the gust subsides.
+        roll = signal.sosfilt(signal.butter(3, 65, "highpass", fs=rate, output="sos"), x)
+        x += (roll-x)*np.clip((np.arange(len(x))/rate-.20)/.08, 0, 1)
+    # First quarter-second carries the measured pressure envelope. Beyond
+    # that, store the return at 1/t so ordinary playback also decays.
+    time = np.arange(len(x))/rate
+    x[:n] += (body*(head/rms(body))-x[:n])*np.clip((.32-t)/.07, 0, 1)
+    for _ in range(2):
+        energy = uniform_filter1d(x*x, rate//30)
+        level = np.sqrt(np.maximum(energy, 1e-10))
+        target = head/np.maximum(1, 20*time)
+        x *= 1 + (np.minimum(target/level, 8)-1)*np.clip((time-.25)/.025, 0, 1)
+    x *= np.clip((time[-1]-time)/.16, 0, 1)
+    return x
+
+
+def match_attacks():
+    """Keep the report's colour and decay. Match its leading edge and pressure separately."""
+    def peak(x, length):
+        energy = np.cumsum(np.pad(x*x, [(0, 0)]*(x.ndim-1)+[(1, 0)]), axis=-1)
+        return np.sqrt(np.max(energy[..., length:]-energy[..., :-length], axis=-1)/length)
+
+    # Match in the mixer's half-second reference level. This is done on
+    # the original WAVs, before they are imported and compressed by Unity.
+    reports = ("Autocannon", "Cannon", "Howitzer", "Rocket", "Launcher", "MortarLaunch",
+               "MortarBlast", "Burst", "RocketHit")
+    variants = {"Burst": ("BurstEarth", "BurstArmour"), "MortarBlast": ("MortarLight",)}
+    for bank in (*reports, "Pressure", "Collapse", "Thud", "Chip"):
+        for space in ("", "Street", "Court", "Room", "Far"):
+            files = sorted(OUT.glob(bank+space+"[0-9]*.wav"))
+            if not files:
+                continue
+            takes = []
+            for path in files:
+                rate, pcm = wavfile.read(path)
+                assert rate == sample_rate(path.stem) and pcm.ndim == 1
+                y = pcm/32768.
+                y *= min(3.6, .15/peak(y, min(len(y), rate//2)))
+                takes.append(y)
+
+            # Choose bands from other recordings of this same action if a
+            # correction would cost more than six decibels. Keep the original tail.
+            n = min(rate//4, min(map(len, takes)))
+            t = np.arange(n)/rate
+            onset = np.stack([x[:n] for x in takes])
+            cuts = [np.zeros_like(onset)]
+            for hz in (145, 380, 930, 2300):
+                sos = signal.butter(3, hz, fs=rate, output="sos")
+                cuts.append(signal.sosfiltfilt(sos, onset, padtype="even"))
+            bands = np.diff(np.stack(cuts+[onset]), axis=0)
+            level = peak(bands, min(n, rate//20))
+            target = np.median(level, axis=1)
+            db = 20*np.log10(target[:, None]/np.maximum(level, 1e-9))
+            for j, band in enumerate(bands):
+                good = np.flatnonzero(abs(db[j]) <= 6)
+                if len(good) == 0:
+                    raise ValueError(f"No usable recording for {bank}{space}, band {j}")
+                for i in np.flatnonzero(abs(db[j]) > 6):
+                    donor = good[(i+j)%len(good)]
+                    band[i] = band[donor]
+                    db[j, i] = db[j, donor]
+            # The mixer supplies the common pressure front. Keep the phase
+            # of each gun recording instead of printing one shot onto every take.
+            mixed = bands*10**(db[:, :, None]/20)
+            if bank not in reports:
+                centre = np.argmin(np.sum(abs(db), axis=0))
+                anchor = mixed[:, centre:centre+1]
+                mixed = anchor+np.array([.07, .12, .20, .38, .75])[:, None,None]*(mixed-anchor)
+            levels = peak(mixed, min(n, rate//20))
+            fixed = np.sum(mixed*(target[:, None]/levels)[:, :, None], axis=0)
+            end = min(.226, t[-1])
+            fade = np.clip((end-t)/(.48*end), 0, 1)
+            for i, (x, path) in enumerate(zip(takes, files)):
+                # The launcher has a separate backblast. Keep its bass out of
+                # the return so the two pressure waves cannot cancel each other.
+                tail = x.copy()
+                tail[:n] *= 1-fade
+                if bank == "Launcher":
+                    cut = signal.butter(3, 175, "highpass", fs=rate, output="sos")
+                    tail = signal.sosfilt(cut, tail)
+                    if peak(tail, min(len(x), rate//2)) < .052:
+                        other = takes[(i+1)%len(files)]
+                        tail = np.interp(np.arange(len(x)), np.arange(len(other)), other, right=0)
+                        tail[:n] *= 1-fade
+                        tail = signal.sosfilt(cut, tail)
+                wave = np.zeros_like(tail)
+                wave[:n] = fixed[i]*fade
+                # Fit the return to the available energy without shifting the attack.
+                x = tail+wave
+                gain = 1
+                for _ in range(3):
+                    level = peak(x, min(len(x), rate//2))
+                    gain = np.clip(gain*(.15/level)**1.5, .502, 1.995)
+                    x = wave+gain*tail
+                # Reuse the source, never a second runtime voice or filter.
+                for name in (bank, *variants.get(bank, ())):
+                    y = report_body(x.copy(), rate, name) if bank in reports else x
+                    dest = path.with_name(name+path.name[len(bank):])
+                    y[:8] *= np.linspace(0, 1, 8)
+                    y[-128:] *= np.linspace(1, 0, 128)
+                    if not np.isfinite(y).all() or not np.any(y):
+                        raise ValueError(f"Invalid pressure wave in {dest.name}")
+                    y *= .94/np.max(abs(y))
+                    wavfile.write(dest, rate, np.round(y*32767).astype(np.int16))
+
+
+def flare():
+    """The low rush of a wreck catching fire, before the sustained burn."""
+    x = filtered(fire(6800, 3), "bandpass", (43, 235), 5)
+    blocks = x.reshape(30, -1)
+    rms = np.sqrt(np.mean(blocks**2, axis=1))
+    t = times(len(x))
+    x /= np.interp(t, .05+.1*np.arange(len(rms)), rms)
+    # Wind the fuel roar up beneath the initial impact, then let it die away.
+    envelope = np.minimum(1, t/.50)**.62 * np.exp(-np.maximum(0, t-.56)*.78)
+    x *= envelope * np.clip((3-t)*3, 0, 1)
+    return .8*x/np.max(np.abs(x))
 
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
+    for key, samples in range_takes():
+        x = range_report(key, samples)
+        prefix = key.rstrip("0123456789")
+        family = prefix.removesuffix("Far")
+        if family in ("Cannon", "Autocannon"):
+            x = report_roll(x, family, int(key[len(prefix):]), prefix.endswith("Far"))
+        write(key, x)
     for name, (edits, *_) in REPORTS.items():
         for take in range(len(edits)):
             write(f"{name}{take}", report(name, take, False))
             write(f"{name}Far{take}", report(name, take, True))
     for take in range(3):
-        for i, name in enumerate(("Cannon", "Autocannon", "Launcher", "Burst", "Crush")):
-            seed = 3000+500*i+take
-            write(f"{name}{take}", heavy(seed, False, name))
-            write(f"{name}Far{take}", heavy(seed if name not in ("Burst", "Crush") else seed+250, True, name))
-        write(f"Snap{take}", flyby(take, False))
-        write(f"SniperPass{take}", flyby(take, True))
+        write(f"SniperPass{take}", sniper_pass(take))
         for i, name in enumerate(("Rush", "Trail"), start=1):
             write(f"{name}{take}", passing(7000+i*100+take, name))
-        for i, name in enumerate(("Thud", "Chip", "Plate", "Ricochet")):
-            write(f"{name}{take}", impact(8000+i*100+take, name))
-        write(f"Collapse{take}", collapse(9800+take))
-        write(f"Radio{take}", radio(9900+take))
-        write(f"Grenade{take}", grenade(9000+take, False))
-        write(f"GrenadeFar{take}", grenade(9500+take, True))
-        write(f"MortarLaunch{take}", mortar_launch(10000+take, False))
-        write(f"MortarBlast{take}", mortar_blast(11000+take, False))
+    signals()
+    desk()
     for take in range(2):
-        write(f"MortarLaunchFar{take}", mortar_launch(10000+take, True))
         write(f"MortarIncoming{take}", mortar_incoming(10500+take))
-        write(f"MortarBlastFar{take}", mortar_blast(11250+take, True))
+    street_effects()
+    building_reports()
+    heavy_reports()
+    write("Flare0", flare())
+    match_attacks()
     for name, make in LOOPS.items():
         write(name, make())
     print("Sounds:", ", ".join(sorted(p.stem for p in OUT.glob("*.wav"))))

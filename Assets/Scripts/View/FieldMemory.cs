@@ -5,11 +5,10 @@ namespace Siltline
 {
     public sealed partial class FieldEffects
     {
-        // Reserve the tail of the existing track mesh. Each compressed patch
-        // is four soft-edged quads, independent of the short-lived print ring.
+        // Each compressed patch is four soft-edged quads.
         const int Buckets=256, Ways=4, PatchSize=16;
         const int Patches=Buckets*Ways, Wrappers=24, WrapperSize=20;
-        const int WrapperStart=Count*4+PatchSize*Patches;
+        const int WrapperStart=PatchSize*Patches;
         const int TrackVertices=WrapperStart+WrapperSize*Wrappers;
         readonly Patch[] paths=new Patch[Patches];
         // Four-metre bins link directly into the pressure table. A tuft only
@@ -23,8 +22,108 @@ namespace Siltline
         CraterBed trackBed;
         float trackTime,nextWeather,trackLight;
         bool wrappersChanged,hasPaths;
-        readonly ScarBlock[] scarBlocks=new ScarBlock[ScarCount/ScarBlock.Size];
-        readonly ScarBlock[] printBlocks=new ScarBlock[Count/ScarBlock.Size];
+
+        // Quads that lie on the map until newer ones take their place: corners in one stream and byte colours in
+        // another, so a mark rewrites only its own entries. The first of them form rings, watched in blocks for digging.
+        internal readonly struct Sheet
+        {
+            internal readonly Mesh Mesh;
+            internal readonly ScarBlock[] Blocks;
+            readonly Vector3[] points;
+            readonly Color32[] tints;
+
+            internal Sheet(Mesh mesh,Vector3[] points,Color32[] tints,int ringed) =>
+                (Mesh,this.points,this.tints,Blocks)=(mesh,points,tints,new ScarBlock[ringed/ScarBlock.Size]);
+
+            internal void Open(Bounds map,bool newestFirst=false)
+            {
+                Mesh.SetVertexBufferParams(points.Length,
+                    new VertexAttributeDescriptor(VertexAttribute.Position,VertexAttributeFormat.Float32,3,0),
+                    new VertexAttributeDescriptor(VertexAttribute.Color,VertexAttributeFormat.UNorm8,4,1));
+                Mesh.SetVertexBufferData(points,0,0,points.Length);
+                Mesh.SetVertexBufferData(tints,0,0,tints.Length,1);
+                QuadIndices(Mesh,points.Length,newestFirst);
+                Mesh.bounds=map;
+            }
+
+            // Returns the first of the four corners. The caller paints them.
+            internal int Lay(int slot,Vector3 a,Vector3 b,Vector3 c,Vector3 d,bool ground)
+            {
+                int n=slot*4;
+                points[n]=a; points[n+1]=b; points[n+2]=c; points[n+3]=d;
+                Blocks[slot/ScarBlock.Size].Write(points,n,ground);
+                return n;
+            }
+
+            // Whether that one still lies there, with these two opposite corners to within 3 cm.
+            internal bool Lies(int slot,Vector3 a,Vector3 c) =>
+                (points[slot*4]-a).sqrMagnitude<.0009f && (points[slot*4+2]-c).sqrMagnitude<.0009f;
+
+            internal void Send(int start,int length,bool shape=true,bool colour=true)
+            {
+                const MeshUpdateFlags keep=MeshUpdateFlags.DontRecalculateBounds;
+                if (shape) Mesh.SetVertexBufferData(points,start,start,length,0,keep);
+                if (colour) Mesh.SetVertexBufferData(tints,start,start,length,1,keep);
+            }
+
+            // Take away the prints whose ground was dug from under them.
+            internal void Lift(Battlefield map,int cuts,int holes,bool reset)
+            {
+                for (int block=0;block<Blocks.Length;block++)
+                {
+                    if (!reset && !Blocks[block].Near(map,cuts,holes)) continue;
+                    int start=block*ScarBlock.Size*4;
+                    bool changed=false;
+                    for (int n=start;n<start+ScarBlock.Size*4;n+=4)
+                    {
+                        if (points[n]==default || !Displaced(map,points,n,reset,print:true)) continue;
+                        System.Array.Clear(points,n,4);
+                        changed=true;
+                    }
+                    if (changed) Send(start,ScarBlock.Size*4,colour:false);
+                }
+            }
+        }
+
+        internal struct ScarRing
+        {
+            readonly int offset,count;
+            int cursor;
+            internal int Pending { get; private set; }
+            internal int Written { get; private set; }
+
+            internal ScarRing(int offset,int count) : this() => (this.offset,this.count)=(offset,count);
+
+            internal int Next()
+            {
+                Written++;
+                int slot=offset+cursor;
+                if (++cursor==count) cursor=0;
+                if (Pending<count) Pending++;
+                return slot;
+            }
+
+            // Send what was written since the last time, in two parts only where it crosses the end of the ring.
+            internal void Upload(in Sheet sheet)
+            {
+                if (Pending==0) return;
+                int start=Pending==count ? 0 : (cursor+count-Pending)%count, first=Mathf.Min(Pending,count-start);
+                sheet.Send((offset+start)*4,first*4);
+                if (Pending>first) sheet.Send(offset*4,(Pending-first)*4);
+                Pending=0;
+            }
+        }
+
+        void UploadMarks(float time)
+        {
+            steps.Upload(soles);
+            ruts.Upload(wheels);
+            pocks.Upload(scars);
+            craters.Upload(scars);
+            foreach (var (start,end) in scarTints) scars.Send(start,end-start);
+            scarTints.Clear();
+            lastUpload=time;
+        }
 
         internal struct ScarBlock
         {
@@ -71,10 +170,8 @@ namespace Siltline
             {
                 var min=Vector2.Min(a,b)-Vector2.one*reach;
                 var max=Vector2.Max(a,b)+Vector2.one*reach;
-                return occupied && Overlap(low,high) || writing && Overlap(nextLow,nextHigh);
-
-                bool Overlap(Vector2 lo,Vector2 hi) =>
-                    lo.x<=max.x && lo.y<=max.y && hi.x>=min.x && hi.y>=min.y;
+                return occupied && Battlefield.Overlap(low,high,min,max) ||
+                    writing && Battlefield.Overlap(nextLow,nextHigh,min,max);
             }
         }
 
@@ -219,7 +316,7 @@ namespace Siltline
                 while (link!=slot+1) link=ref paths[link-1].Next;
                 link=patch.Next;
                 // Road prints still weather, but no tuft needs to search empty bins.
-                if (--pastureCount==0) landscape.Traffic=null;
+                if (--pastureCount==0 && burnt.Count==0) landscape.Traffic=null;
             }
             patch=default;
         }
@@ -241,6 +338,9 @@ namespace Siltline
                 sum+=patch.Lay(now)*weight;
                 total+=weight;
             }
+
+            // What fire has eaten doesn't lie down to any side.
+            public void Shorten(float share) => Pressure+=(1-Pressure)*share;
         }
 
         internal GrassBend GrassPressure(Vector2 root,float now)
@@ -259,6 +359,7 @@ namespace Siltline
                 link=patch.Next;
                 bend.Add(patch,root,now);
             }
+            foreach (var patch in charred) bend.Shorten(Eaten(patch,root));
             return bend;
         }
 
@@ -300,22 +401,11 @@ namespace Siltline
 
         void ExcavateScars(bool reset)
         {
-            for (int block=0;block<printBlocks.Length;block++)
+            wheels.Lift(map,trackCuts,trackHoles,reset);
+            soles.Lift(map,trackCuts,trackHoles,reset);
+            for (int block=0;block<scars.Blocks.Length;block++)
             {
-                if (!reset && !printBlocks[block].Near(map,trackCuts,trackHoles)) continue;
-                int start=block*ScarBlock.Size*4;
-                bool changed=false;
-                for (int n=start;n<start+ScarBlock.Size*4;n+=4)
-                {
-                    if (imprints[n]==default || !Displaced(map,imprints,n,reset,print:true)) continue;
-                    System.Array.Clear(imprints,n,4);
-                    changed=true;
-                }
-                if (changed) tracks.SetVertexBufferData(imprints,start,start,ScarBlock.Size*4,0,MeshUpdateFlags.DontRecalculateBounds);
-            }
-            for (int block=0;block<scarBlocks.Length;block++)
-            {
-                if (!reset && !scarBlocks[block].Near(map,trackCuts,trackHoles)) continue;
+                if (!reset && !scars.Blocks[block].Near(map,trackCuts,trackHoles)) continue;
                 int start=block*ScarBlock.Size;
                 for (int i=start;i<start+ScarBlock.Size;i++)
                 {
@@ -358,7 +448,7 @@ namespace Siltline
                     }
             }
             if (!wrappersChanged) return;
-            Publish(WrapperStart,WrapperSize*Wrappers,true);
+            tracks.Send(WrapperStart,WrapperSize*Wrappers);
             wrappersChanged=false;
         }
 
@@ -388,7 +478,7 @@ namespace Siltline
                     else hasPaths=true;
                     continue;
                 }
-                int offset=Count*4+PatchSize*i;
+                int offset=PatchSize*i;
                 hasPaths|=strength>0;
                 bool road=!patch.Pasture && map.OnRoad(p);
                 byte alpha=patch.Opacity(strength,road);
@@ -414,14 +504,7 @@ namespace Siltline
                 if (strength==0) RetirePath(i);
             }
             Debug.Assert(pastureCount>=0 && (hasPaths || pastureCount==0));
-            if (end>first) Publish(Count*4+first*PatchSize,(end-first)*PatchSize,geometry);
-        }
-
-        void Publish(int start,int length,bool geometry)
-        {
-            const MeshUpdateFlags keep=MeshUpdateFlags.DontRecalculateBounds;
-            if (geometry) tracks.SetVertexBufferData(imprints,start,start,length,0,keep);
-            tracks.SetVertexBufferData(trackTint,start,start,length,1,keep);
+            if (end>first) tracks.Send(first*PatchSize,(end-first)*PatchSize,geometry);
         }
 
         Vector3 Grass(Vector2 p,float offset) => p.World(map.Elevation(p)+offset);

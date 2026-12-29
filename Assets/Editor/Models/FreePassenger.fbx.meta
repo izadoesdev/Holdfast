@@ -7,7 +7,7 @@ ModelImporter:
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule
-      name: Field colors
+      name: Field colors.001
     second: {fileID: 2100000, guid: 58dd62fc0b7c64773a1e5fffb68beeff, type: 2}
   - first:
       type: UnityEngine:Material

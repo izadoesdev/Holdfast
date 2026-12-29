@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
 
 namespace Siltline.Editor
@@ -30,7 +31,8 @@ namespace Siltline.Editor
                 }
                 FieldEffects.Upload(mesh,points,indices);
                 FieldEffects.Upload(smoke,clouds,indices);
-                Check(mesh.vertexCount==8192 && smoke.vertexCount==8192 &&
+                const int reserve=4*FieldEffects.WorkingQuads;
+                Check(mesh.vertexCount==reserve && smoke.vertexCount==reserve &&
                     mesh.GetIndexCount(0)==0 && smoke.GetIndexCount(0)==0,"effect layers drew their reserve on load");
                 // Grow across a buffer boundary, shrink to one quad, clear,
                 // then repopulate on the opposite side of the field.
@@ -94,11 +96,9 @@ namespace Siltline.Editor
             var pending=new Shell(Vector3.up,Vector3.zero,1,end-40,40,true,false,false);
             var visible=pending.Seen(true);
             var instant=new Shell(Vector3.zero,Vector3.zero,1,end,0,false,true,false);
-            var strike=new FieldEffects.Wave(instant.Landing,end,FieldEffects.ShellSize(instant),FieldEffects.BurstMedium.Hard);
-            var tank=new FieldEffects.Wave(instant.Landing,end,BlastCharge.Tank.Scale,FieldEffects.BurstMedium.Hard);
-            Check(strike.Sample(end+20,out _,out float sweep) && tank.Sample(end+20,out _,out float shellSweep) &&
-                sweep>shellSweep && strike.FlashRadius(0)>tank.FlashRadius(0) && FieldEffects.ShellSize(visible)==BlastCharge.Mortar.Scale,
-                "the Reaper lost its wider flash or dust front, or changed a mortar burst");
+            Check(FieldEffects.BurstScale(FieldEffects.ShellSize(instant),true)>FieldEffects.BurstScale(BlastCharge.Tank.Scale,true) &&
+                FieldEffects.BurstScale(1,true)>FieldEffects.BurstScale(1,false) && FieldEffects.ShellSize(visible)==BlastCharge.Mortar.Scale,
+                "the Reaper lost its larger burst, a hand grenade grew to a shell or a mortar burst changed");
             foreach (var role in new[] { Role.Branik,Role.Katyusha })
             {
                 var muzzle=new Vector3(90,6,85);
@@ -113,7 +113,7 @@ namespace Siltline.Editor
                     !FieldEffects.ShellTrace(flash,end) && !FieldEffects.ShellTrace(blast,end),
                     role+" exhaust missed the rails or the trail revealed an unreported flight");
             }
-            var reported=new Grenade(Vector3.zero,Vector3.zero,0,end-Grenade.Fuse);
+            var reported=new Grenade(Vector3.zero,Vector3.zero,0,end-Grenade.Life);
             static FieldEffects.FrameEvents Between(int previous,float from,int now,float to) =>
                 new(previous,previous+from,now,now+to);
 
@@ -145,32 +145,6 @@ namespace Siltline.Editor
                 "catch-up lost the published burst, repeated a landing or emitted a future event");
         }
 
-        static void CollapseReuse(in FieldEffects.TumblingPiece piece)
-        {
-            var slots=new FieldEffects.CollapseSlots();
-            var house=new Structure(0,"PostOffice","Watch",new Vector2(40,40),31,4,new Routes());
-            house.BreakOrigin=house.Corner(0);
-            for (int i=0;i<16;i++) slots.Add(Vector3.right*i,i,house);
-            var front=slots[0].front;
-            Check((front[0].Ground()-house.BreakOrigin).sqrMagnitude<.0001f && front[0].y==0 &&
-                front[5].y>front[1].y,"collapse dust missed its origin or reached the opposite wall immediately");
-            var first=slots[0].pieces;
-            var middle=slots[7].pieces;
-            first[0]=middle[9]=piece;
-            slots.RemoveAt(7);
-            slots.Add(Vector3.left,16,house);
-            Check(slots[7].tick==8 && slots[15].pieces==middle && middle[9].Flight.Hit==0 &&
-                first[0].Flight.Hit>0,"expiry retained a fragment or cleared a surviving collapse");
-            var live=new FieldEffects.TumblingPiece[slots.Count][];
-            for (int i=0;i<live.Length;i++) live[i]=slots[i].pieces;
-            slots.Add(Vector3.up,17,house);
-            Check(slots.Count==17 && slots[0].front==front && first[0].Flight.Hit>0 &&
-                slots[16].origin==Vector3.up && slots[16].pieces[0].Flight.Hit==0,
-                "a new collapse displaced live debris or inherited an old flight");
-            for (int i=0;i<live.Length;i++)
-                Check(slots[i].pieces==live[i] && slots[16].pieces!=live[i],"growth recycled a live flight buffer");
-        }
-
         static void Excavation(Battlefield map,LandingSurface surface)
         {
             var work=new Assignment { Type=Works.Trench, Side=2, LastWorkTick=103 };
@@ -184,7 +158,7 @@ namespace Siltline.Editor
             var bank=FieldEffects.GroundPoint(map,new Vector2(46,145.45f));
             var toss=FieldEffects.BankThrow(start,bank,.56f);
             var arc=new FieldEffects.Debris(map,surface,start,toss,9.8f,.025f,1);
-            Check(!arc.Wet && arc.Hit<1 && arc.Contact.z>145 &&
+            Check(arc.Hit<1 && arc.Contact.z>145 &&
                 arc.Where(start,toss,9.8f,.32f).y>bank.y,"soil failed to clear the excavation and land on the parapet");
         }
 
@@ -203,11 +177,41 @@ namespace Siltline.Editor
                 if (FieldEffects.TracerRound(round)) mounted++;
                 Check(round.Travelling && !FieldEffects.HeavyRound(round),"Roof gun produced a shell blast");
                 Check(Lit(Weapon.Rifle,i)==Lit(Weapon.Rifle,i+5,19) &&
-                    Lit(Weapon.Machinegun,i)==Lit(Weapon.Machinegun,i+3,19) && Lit(Weapon.Autocannon,i),
+                    Lit(Weapon.Machinegun,i)==Lit(Weapon.Machinegun,i+5,19) && Lit(Weapon.Autocannon,i),
                     "a replay handle changed the tracer interval or hid a heavy round");
             }
-            Check(rifle==3 && gun==5 && mounted==3 && FieldEffects.Tracer(1)!=FieldEffects.Tracer(2) &&
-                FieldEffects.Tracer(-1)!=FieldEffects.Tracer(-2),"small arms lost their cadence or shared team colours");
+            Check(rifle==3 && gun==3 && mounted==3 && !Lit(Weapon.Marksman,0),"small arms lost their cadence, or a marksman fired tracer");
+            foreach (Faction army in System.Enum.GetValues(typeof(Faction)))
+            {
+                var hot=FieldEffects.Tracer(army);
+                Check(hot.r>hot.g==(army==Faction.Union),army+" fires another army's tracer");
+            }
+            Shot Missile(LauncherSpec launcher) => new(muzzle,muzzle+Vector3.forward*150,1,101,true,true,Weapon.Launcher,Strike.Armor,
+                3,slot:2,missileTicksAt150:launcher.TicksAt150,launcher:launcher);
+            var javelin=Missile(LauncherSpec.Javelin);
+            var kornet=Missile(LauncherSpec.Kornet);
+            var grenade=Missile(LauncherSpec.RPG7);
+            float lights=FieldEffects.Lights(javelin);
+            Check(lights>javelin.LaunchTime && lights<javelin.LandingTick && FieldEffects.Lights(kornet)==kornet.LaunchTime &&
+                FieldEffects.Lights(grenade)>grenade.LaunchTime && !FieldEffects.SoftLaunch(grenade),
+                "the wrong launchers push their missile out before its motor lights");
+            var hidden=new Shot(javelin);
+            Check(FieldEffects.SoftLaunch(new Shot(javelin,Vector3.zero)) && hidden.Launcher==null &&
+                !FieldEffects.SoftLaunch(hidden) && FieldEffects.Lights(hidden)==hidden.LaunchTime,
+                "a launch seen without its target changed its launcher, or a hidden one gave it away");
+            // Picture and sound read one clock, for every tube a man can carry.
+            foreach (Faction army in System.Enum.GetValues(typeof(Faction)))
+            {
+                var kit=InfantryKit.For(army);
+                foreach (var launcher in new[]{kit.Launcher,kit.LightLauncher,kit.IssuedLauncher(Role.AirDefense)})
+                {
+                    var shot=Missile(launcher);
+                    var sound=FieldAudio.Report(shot,army);
+                    float seen=(FieldEffects.Lights(shot)-shot.LaunchTime)*Skirmish.Step;
+                    Check((sound.Action=="Rocket")==seen>0 && Mathf.Abs(sound.Lag-seen)<.001f,
+                        launcher.Name+" is heard to light at another moment than it is seen to");
+                }
+            }
         }
 
         static void BlastPersistence()
@@ -222,8 +226,8 @@ namespace Siltline.Editor
             Check(distinct && craters%FieldEffects.CraterQuads==0 && craters/FieldEffects.CraterQuads>=200 &&
                 ground.Pending==craters && small.Pending==pocks && ground.Next()==first,
                 "bullet hits evicted a shell crater or a wrapped blast left a partial rim");
-            Check(FieldEffects.WreckHeat(.5f,0)==1 && FieldEffects.WreckHeat(3,0)==0 &&
-                FieldEffects.WreckHeat(3,1)>0 && FieldEffects.WreckHeat(10,1)==0,
+            Check(Laws.WreckHeat(.5f,0)==1 && Laws.WreckHeat(12,0)==0 &&
+                Laws.WreckHeat(40,1)>0 && Laws.WreckHeat(FieldEffects.SmokeSeconds,1)==0,
                 "a dry wreck lost its initial flash or kept burning like a full fuel tank");
         }
 
@@ -287,66 +291,47 @@ namespace Siltline.Editor
                 FieldEffects.ShakeStrength(.25f,mortar*2,1,mortar)==0 &&
                 FieldEffects.ShakeStrength(0,mortar*2,1,grenade)==1,
                 "camera shake escaped the pressure front or lost its centre kick at map zoom");
-            var at=new Vector3(28,2,144);
-            var earth=new FieldEffects.Wave(at,500,1,FieldEffects.BurstMedium.Soil);
-            var road=new FieldEffects.Wave(at,500,1,FieldEffects.BurstMedium.Hard);
-            var bomb=new FieldEffects.Wave(at,500,BlastCharge.Mortar.Scale,FieldEffects.BurstMedium.Soil);
-            var tank=new FieldEffects.Wave(at,500,BlastCharge.Tank.Scale,FieldEffects.BurstMedium.Hard);
-            var wall=new FieldEffects.Wave(at,500,1,FieldEffects.BurstMedium.Elevated,Vector3.right);
-            var wake=new FieldEffects.Wave(at,500,1);
-            Check(earth.Loose && bomb.Loose && !road.Loose && !wall.Loose &&
-                !wall.Sample(503,out _,out _) && wall.ColumnLife>0 &&
-                wake.Sample(503,out _,out _) && wake.ColumnLife==0,
-                "an elevated burst displaced the ground or a vehicle wake doubled its smoke");
-
-            var fan=earth.Fan(0);
-            var next=earth.Fan(1);
-            Check(fan.y!=next.y && fan.Ground().sqrMagnitude!=next.Ground().sqrMagnitude,
-                "all the earth reached the same height or radius");
-            Check(!bomb.Sample(564,out _,out _) && bomb.ColumnLife>64*Skirmish.Step,
-                "the pressure front should settle while its smoke still drifts");
-            tank.Column(5*Skirmish.Step,out float roadRise,out _);
-            Check(tank.Sample(505,out _,out float front),"hard road lost the leading dust front");
-            for (int i=0;i<8;i++)
-            {
-                var head=tank.Head(tank.Fan(i),5*Skirmish.Step,roadRise);
-                Check((head-at).Ground().magnitude<front && wall.Fan(i).x>=0,
-                    "road smoke overtook the dust front or a facade vented inwards");
-            }
-            // The pitched underside of a roof can turn an otherwise clear jet
-            // back into the room when the upright and low fans split.
+            // The pitched underside of a roof can turn an otherwise clear jet back into the room.
             var normal=new Vector3(.8f,-.6f,0);
-            var eave=new FieldEffects.Wave(at,500,1,FieldEffects.BurstMedium.Elevated,normal);
-            eave.Column(.1f,out float liftOff,out _);
+            bool uneven=false;
             for (int i=0;i<16;i++)
             {
-                var ray=eave.Fan(i);
-                var thrown=FieldEffects.Wave.FragmentVelocity(ray,5)-normal*2;
+                var ray=FieldEffects.Fan(.37f,i,normal);
+                var thrown=FieldEffects.FragmentVelocity(ray,5)-normal*2;
                 var chip=FieldEffects.Outward(thrown,normal);
-                Check(Vector3.Dot(chip,normal)>=-.0001f && Mathf.Abs(thrown.magnitude-chip.magnitude)<.0001f &&
-                    Vector3.Dot(eave.Jet(ray,liftOff,true)-at,normal)>=-.0001f &&
-                    Vector3.Dot(eave.Jet(ray,liftOff,false)-at,normal)>=-.0001f &&
-                    Vector3.Dot(eave.Head(ray,.1f,liftOff)-at,normal)>=-.0001f,
-                    "smoke, fast spray or a returning chip started behind the eave");
+                Check(Vector3.Dot(ray,normal)>=-.0001f && Vector3.Dot(chip,normal)>=-.0001f &&
+                    Mathf.Abs(thrown.magnitude-chip.magnitude)<.0001f,"a jet of earth or a returning chip started behind the eave");
+                var free=FieldEffects.Fan(.37f,i,default);
+                var next=FieldEffects.Fan(.37f,i+1,default);
+                uneven|=free.y!=next.y && free.Ground().sqrMagnitude!=next.Ground().sqrMagnitude;
             }
-            tank.Column(3.2f,out _,out float crown);
-            Check(tank.GroundDust(3.2f)<.1f && crown>.5f &&
-                FieldEffects.BlastEnergy(tank.Scale,0)>FieldEffects.BlastEnergy(bomb.Scale,0) &&
-                FieldEffects.BlastEnergy(tank.Scale,3.2f)==0,
-                "road impact hid its scar, lost its crown or kept lighting the street");
-            Vector3 Head(int tick,out float fade)
+            Check(uneven,"all the earth reached the same height or radius");
+            float Light(float size,float seconds) => FieldEffects.BurstCandela(FieldEffects.FireRadius(size),seconds);
+            float radius=FieldEffects.FireRadius(BlastCharge.Mortar.Scale);
+            Check(Mathf.Approximately(Laws.FlameCandela(2*radius,.5f),2*Laws.FlameCandela(radius,1)) &&
+                Laws.FlameCandela(radius,0)==0,"flame light did not follow the bright area or go out with the fire");
+            Check(Laws.CoreCandela(1,0,102000)>1000*Laws.FlameCandela(1,1) && Laws.CoreCandela(1,.1f,102000)<.1f*Laws.CoreCandela(1,0,102000) &&
+                Mathf.Approximately(Laws.CoreCandela(1,0,51000),.5f*Laws.CoreCandela(1,0,102000)) && Laws.CoreCandela(1,-.01f,102000)==0,
+                "the core of a hit did not outshine flames, die within three pictures or follow the light of the hour");
+            Check(Mathf.Approximately(Laws.MoltenLight(0,.02f),1) && Laws.MoltenLight(.033f,.02f)<.01f && Laws.MoltenLight(.033f,1)>.5f,
+                "fine drops of steel did not start white and go dark before coarse ones");
+            foreach (float lux in new[] { Laws.Moon,10,Laws.Noon })
+            foreach (var land in new[] { District.RedSalt,District.Foundry })
             {
-                float seconds=(tick-earth.Born)*Skirmish.Step;
-                earth.Column(seconds,out float rise,out fade);
-                return earth.Head(fan,seconds,rise);
+                // Sand under 20 lux of fire at night: as much darker than the flame as the cube root of their luminances.
+                float kept=Laws.Kept(Land.Of(land).GroundShare);
+                float all=Laws.FireLens(lux,1e6f,kept), some=Laws.FireLens(lux,2,kept), sand=Laws.GivenBack*Laws.Lamplit(lux,kept)*Mathf.Pow(2,all)*Mathf.Pow(20/lux,1/3f);
+                Check(all<=some && some<=0 && Laws.FireLens(lux,1,kept)==0 && (lux<Laws.Noon ? all<0 : all==0),"the lens opened for a fire, or closed for one by day");
+                Check(lux==Laws.Noon || Mathf.Abs(Mathf.Pow(Laws.FlameDrawn/sand,3)-648*Mathf.PI/(Laws.GivenBack*20))<5,"ground beside a fire is not drawn as an eye held by the flame sees it");
             }
-            var early=Head(502,out _);
-            var high=Head(509,out float dense);
-            earth.Column(2*Skirmish.Step,out float push,out _);
-            var jet=earth.Jet(fan,push,false);
-            var side=earth.Jet(fan,push,true);
-            var plume=jet-at;
-            var axis=plume.normalized;
+            float near=FieldEffects.LightRank(100,1,2,0,24,10000);
+            Check(near>FieldEffects.LightRank(1000,1,2,900,24,100000) &&
+                near<FieldEffects.LightRank(1000,1,2,0,24,100000),"a distant flash displaced stronger light in the picture");
+            Check(FieldEffects.LightRank(100,1,2,81,24,100)>0 && FieldEffects.LightRank(100,1,2,100,24,100)==0,
+                "a flash disappeared just outside the picture or lit it from beyond its reach");
+            Check(Light(BlastCharge.Tank.Scale,0)>Light(BlastCharge.Mortar.Scale,0) && Light(1,0)>Light(1,.1f) && Light(1,.1f)>0 &&
+                Light(1,1)==0 && FieldEffects.ImpactHeat(-.05f)==0,"a burst lit the street before contact, or kept lighting it");
+            var axis=new Vector3(.3f,.9f,.2f).normalized;
             var across=Vector3.Cross(axis,Vector3.right).normalized;
             float depth=FieldEffects.FlashDepth(across,axis*.1f,.5f);
             Check(depth>0 && depth==FieldEffects.FlashDepth(axis*.1f,across,.5f) &&
@@ -354,59 +339,59 @@ namespace Siltline.Editor
                 FieldEffects.FlashDepth(across*.1f,axis*.1f,.5f)==0 &&
                 FieldEffects.FlashDepth(across*12,axis,.5f)<1,
                 "a wide flash clipped, faded through cover or requested depth on the flat particle path");
-            var broad=FieldEffects.SprayEdge(plume,across,.2f);
-            var end=FieldEffects.SprayEdge(plume,axis,.2f);
-            var tilt=FieldEffects.SprayEdge(plume,(axis+.01f*across).normalized,.2f);
-            Check(end.magnitude<.0001f && tilt.magnitude>end.magnitude && tilt.magnitude<.03f &&
-                broad.magnitude>.17f && Mathf.Abs(Vector3.Dot(plume,broad))<.0001f,
-                "a foreshortened jet drew a wide sliver or lost its side profile");
-            Check(FieldEffects.SprayDensity(plume,tilt)<FieldEffects.SprayDensity(plume,broad) &&
-                FieldEffects.SprayDensity(plume,broad*.4f)<FieldEffects.SprayDensity(plume,broad) &&
-                FieldEffects.SprayDensity(plume,across*plume.magnitude*.2f)==1,
-                "a narrow jet stayed opaque or a broad clump lost density");
             for (int i=0;i<16;i++)
             {
                 var spin=Quaternion.AngleAxis(i*22.5f,Vector3.forward)*Vector3.right;
                 var edge=FieldEffects.ClodEdge(Vector3.forward,spin*.09f,.1f,spin.x);
                 Check(edge.magnitude>.05f && edge.magnitude<.1f && Mathf.Abs(Vector3.Dot(spin,edge))<.0001f,
                     "a tumbling chunk lost its thickness or skewed across its path");
-                float t=i*.25f;
-                Check(FieldEffects.Wave.CurlOffset(fan,t+.25f,.9f).y>=FieldEffects.Wave.CurlOffset(fan,t,.9f).y,
-                    "a plume fold rolled back under the smoke as it dispersed");
             }
-            float Opacity(int count) => 1-Mathf.Pow(1-FieldEffects.Wave.Spray(2*Skirmish.Step,count,1.4f).root,count);
-            Check(Mathf.Abs(Opacity(4)-Opacity(14))<.0001f,"damp soil thickened when the jet count changed");
-            var first=FieldEffects.Wave.Spray(1f/30,14);
-            var fanOut=FieldEffects.Wave.Spray(2*Skirmish.Step,14);
-            var low=FieldEffects.Wave.Spray(2*Skirmish.Step,4);
-            Check(first.stem>=fanOut.stem && first.tip<.05f && first.root<fanOut.root &&
-                Mathf.Abs(Mathf.Pow(1-low.root,4)-Mathf.Pow(1-fanOut.root,14))<.001f,
-                "the jet roots covered the opening flash or darkened with particle detail");
-            Check(jet.y>early.y && jet.y<high.y && side.y<jet.y &&
-                (side-at).Ground().sqrMagnitude>(jet-at).Ground().sqrMagnitude &&
-                fanOut.tip>fanOut.root && FieldEffects.Wave.Spray(9*Skirmish.Step,14).tip==0,
-                "the fast spray lost its low fan or still covered the smoke after it rose");
-            var drift=Head(545,out float thinning);
-            var tail=Head(590,out float faint);
-            float Heat(int tick) => FieldEffects.ImpactHeat((tick-earth.Born)*Skirmish.Step);
-            float ember=Heat(504);
-            Check(Heat(499)==0 && Heat(500)>Heat(502) && Heat(502)>ember && ember>0 &&
-                Heat(506)==0 && Heat(504)==ember && early.y>at.y,
-                "the flash must start at contact, cool as the spray rises and leave the column unlit on replay");
-            Check(high.y>early.y && dense>thinning && thinning>faint && faint>0 &&
-                Vector3.Dot(tail-drift,Battlefield.Breeze)>0 && !earth.Sample(545,out _,out _),
-                "smoke must rise, separate from the ground and thin downwind");
-            float age=9*Skirmish.Step;
-            earth.Column(age,out float lift,out _);
-            float radius=earth.FlashRadius(lift);
-            Check(earth.FlashRadius(0)>earth.FlashRadius(push) &&
-                bomb.FlashRadius(lift)>radius && bomb.FlashRadius(lift)<radius*bomb.Scale &&
-                earth.GroundDust(age)>earth.GroundDust(2) && earth.GroundDust(2)>0 &&
-                earth.GroundDust(3)==0 && earth.ColumnLife>3,
-                "oversized flash or low dust persisted with the rising column");
-            Check(road.Head(fan,age,lift).y<high.y && bomb.Head(fan,age,lift).y>high.y &&
-                Head(509,out float replay)==high && replay==dense,
-                "material, scale or replay changed the motion unexpectedly");
+        }
+
+        // A reel hands each moment to two neighbouring pictures, ends when its cloud has gone and
+        // starts over only if it was made to.
+        static void BurstPictures()
+        {
+            var reel=new FieldEffects.Reel { columns=2, times=new[]{0,.1f,.4f,1}, spans=new[]{1f,2,3,4} };
+            (int picture,float blend) Moment(float seconds) => reel.At(seconds,out int n,out float blend) ? (n,blend) : (-1,0);
+            var half=Moment(.25f);
+            var last=Moment(.9999f);
+            Check(Moment(0)==(0,0) && half.picture==1 && Mathf.Abs(half.blend-.5f)<.001f &&
+                last.picture==2 && last.blend<1 && Moment(1).picture<0,
+                "a burst skipped a picture, blended into the next one's number or outlived its last");
+            reel.loop=true;
+            var again=Moment(1.25f);
+            Check(again.picture==1 && Mathf.Abs(again.blend-half.blend)<.001f && Moment(40).picture>=0,
+                "a burning wreck went out at the end of its reel");
+            // The sheets are gathered into one array each, so they must share a format. Unity leaves one with
+            // smaller copies uncompressed unless both of its sides are powers of two.
+            foreach (string kind in new[]{"Light","Body","Drift"})
+            {
+                var formats=new HashSet<GraphicsFormat>();
+                using var lights=kind=="Light" ? new FieldEffects.LightSheets() : null;
+                string folder=lights==null ? null : Resources.Load<TextAsset>("Field/Bursts/Lights").text;
+                foreach (string film in Enum.GetNames(typeof(FieldEffects.Film)))
+                {
+                    string name=film+kind;
+                    var sheet=lights==null ? Resources.Load<Texture2D>("Field/Bursts/"+name) : lights.Read(name);
+                    formats.Add(sheet.graphicsFormat);
+                    if (lights==null) continue;
+                    var source=UnityEditor.AssetDatabase.LoadAssetAtPath<Texture2D>(folder+"/"+name+".png");
+                    Check(sheet.width==source.width && sheet.height==source.height && sheet.graphicsFormat==source.graphicsFormat &&
+                        sheet.mipmapCount==source.mipmapCount &&
+                        sheet.GetRawTextureData<byte>().AsReadOnlySpan().SequenceEqual(source.GetRawTextureData<byte>().AsReadOnlySpan()),
+                        name+" changed in storage");
+                }
+                foreach (var format in formats)
+                    Check(formats.Count==1 && GraphicsFormatUtility.IsCompressedFormat(format),
+                        "the "+kind+" sheets of the clouds came out as "+string.Join(" and ",formats));
+            }
+            // The vertex shader splits each number back into three bytes.
+            int packed=(int)FieldEffects.Packed(new Color(1,.5f,0));
+            Check((packed>>16,packed>>8&255,packed&255)==(255,128,0),"a cloud changed colour on the way to the graphics card");
+            Check(FieldEffects.BlowStrength(1.45f,5.7f)>1.5f*FieldEffects.BlowStrength(.56f,1.3f) &&
+                FieldEffects.BlowStrength(1.45f,3)>FieldEffects.BlowStrength(1.45f,5.7f),
+                "launch dust ignored the charge or the height of the muzzle");
         }
 
         static void ContactShade(Battlefield map)
@@ -493,13 +478,35 @@ namespace Siltline.Editor
             }
         }
 
+        // The ring of dust a heavy gun throws up is there after its fire has gone.
+        static void LaunchDust()
+        {
+            var game=new Skirmish(CheckTerrain.Flat(),new MatchRules(BattleMode.Conquest,versus:true,alderFaction:Profile.BatteryFaction(Role.Sokol)));
+            var spot=new Vector2(210,211);
+            var gun=game.StageCheck(1,Role.Sokol,spot);
+            gun.Leader.Facing=Vector2.left;
+            Check(game.FireMission(game.Groups[gun.Id],spot+Vector2.right*300)==null,"howitzer refused its mission");
+            for (int i=0;i<2000 && (gun.LaidAt<0 || game.Ticks<gun.LaidAt-2);i++) game.Tick();
+            using var stage=new CheckView(game,spot.World(game.Map.Natural(spot)),42);
+            stage.Frame();
+            int calm=stage.View.EffectSprites, fired=0;
+            for (int i=0;i<200 && fired==0;i++)
+            {
+                stage.Frame();
+                foreach (var shell in game.Shells) if (shell.Launch && shell.Source==Role.Sokol) fired=shell.Tick;
+            }
+            Check(fired>0,"howitzer never fired");
+            while (game.Ticks<fired+40) stage.Frame();
+            Check(stage.View.EffectSprites>calm,"nothing was left two seconds after a howitzer fired");
+        }
+
         static void VehicleContact()
         {
             var model=Profile.Roster[(int)Role.Hauler];
             var copy=UnityEngine.Object.Instantiate(Resources.Load<GameObject>("Field/Models/"+model.FreeModel));
             try
             {
-                var rig=new FieldView.VehicleRig(copy.transform,model.Model,model.FreeModel);
+                var rig=new FieldView.VehicleRig(copy.transform,model,Faction.FreeTowns);
                 var corner=rig.Axles[0];
                 var turn=Quaternion.Euler(0,45,0);
                 rig.FacingStep=(turn*Vector3.back-Vector3.back).Ground();
@@ -507,12 +514,15 @@ namespace Siltline.Editor
                     "a pivot left the contact at the previous corner");
                 rig.FacingStep=Vector2.zero;
                 Check(!rig.Rolling && rig.PatchStep(corner.x,corner.z)==Vector2.zero,"a stopped wheel still swept the ground");
-                float street=FieldEffects.TrackDust(1,6,true,Color.clear);
-                Check(street>FieldEffects.TrackDust(1,1,true,Color.clear) &&
-                    street==FieldEffects.TrackDust(1,-6,true,Color.clear) &&
-                    street<FieldEffects.TrackDust(1,6,false,Color.clear) &&
-                    FieldEffects.TrackDust(1,6,true,Color.green)==0 && FieldEffects.TrackDust(0,6,false,Color.clear)==0,
-                    "dust ignored the road, wet ground, reversing or a stopped wheel");
+                Check(Mathf.Abs(Laws.PackedEarth.DustTorn(62,10.7f)-4.39f)<.02f && Mathf.Abs(Laws.PackedEarth.DustTorn(2.5f,10.7f)-1.04f)<.02f &&
+                    Laws.Pavement.DustTorn(62,10.7f)<.2f && Laws.Field.DustTorn(62,0)==0,
+                    "a tank, a pickup, a paved street or a stopped wheel raised another weight of dust than was measured");
+                Check(Laws.SnowThrown(1.2f,2.7f)==0 && Laws.SnowThrown(1.2f,4.2f)>0 && Laws.SnowThrown(1.2f,8.3f)>2*Laws.SnowThrown(1.2f,4.2f),
+                    "a wheel in snow threw it up at a walk, or no more of it the faster it went");
+                Check(Laws.Breath(30).Gone==0 && Laws.Breath(-15).Gone>4*Laws.Breath(12).Gone &&
+                    Laws.Idling("EngineTruck",246,-15).Fumes.Gone>0 && Laws.Idling("EngineTruck",246,12).Fumes.Gone==0 &&
+                    Laws.Idling("EngineTurbine",1119,-15).Fumes.Gone==0,
+                    "breath or exhaust showed in the heat, or not in a frost");
             }
             finally { UnityEngine.Object.DestroyImmediate(copy); }
         }
@@ -555,35 +565,45 @@ namespace Siltline.Editor
             game.Sites[0].Ammo=720;
             var site=game.Prebuild(Works.ForwardBase);
             Check(site!=null,"no yard pickup for the paused road");
-            var run=site.Run;
-            for (int i=0;i<6*Production.TicksPerSecond && (run.Cargo==0 || run.HandlingLeft>1.5f);i++) game.Tick();
+            var truck=game.OwnTruck(site);
             var pickup=new FieldView.FreightStop();
-            pickup.Sample(game,run,1);
+            void Look() => pickup.Serve(new Motion(truck.Leader,1,game.Ticks,forView:true,friendly:true),truck,game.Ticks+1);
+            Check(game.Wait(()=>
+            {
+                Look();
+                return pickup.Handling && pickup.Pose.Weight is >0 and <1;
+            },120),"no skid between the lift and the bed");
             float weight=pickup.Pose.Weight;
-            game.SetPriority(site,Urgency.Paused);
-            var revisit=new FieldView.FreightStop();
-            revisit.Sample(game,run,1);
-            Check(!run.Decided && weight is >0 and <1 && revisit.Handling && revisit.Pose.Weight==weight,
-                "road priority change dropped a reserved skid on camera re-entry");
-            game.Tick();
-            revisit.Sample(game,run,1);
-            Check(run.Cargo==0 && !revisit.Active,"cancelled pickup left a phantom cart");
+            Look();
+            Check(pickup.Handling && pickup.Pose.Weight==weight,"a second look at the same moment moved the skid");
+            // The road is called off. The skid stands whole for half a second and fades over the next one.
+            game.CancelSupply(game.Groups[truck.Id]);
+            site.TruckDue=int.MaxValue;
+            site.Truck=null;
+            Look();
+            Check(pickup.Active && pickup.Pose.CartFade==0,"a called-off pickup vanished at once");
+            for (int i=0;i<14;i++) { game.Tick(); Look(); }
+            Check(pickup.Active && pickup.Pose.CartFade is >0 and <1,"a called-off pickup never faded");
+            for (int i=0;i<16;i++) { game.Tick(); Look(); }
+            Check(!pickup.Active,"cancelled pickup left a phantom cart");
 
+            // The first delivery from the edge of the map, a moment before it is handed over.
+            game=new Skirmish(Vale.Load(District.RedSalt));
             var stop=new FieldView.FreightStop();
-            for (int i=game.Ticks;i<DeliverySchedule.First*Production.TicksPerSecond-10;i++) game.Tick();
-            stop.Sample(game,null,1);
+            for (int i=0;i<DeliverySchedule.First*Production.TicksPerSecond-10;i++) game.Tick();
+            stop.Arrival(game,game.Own,1);
             var held=stop.Pose;
             game.Sites[0].Lost=true;
             game.Tick();
-            stop.Sample(game,null,.5f);
+            stop.Arrival(game,game.Own,.5f);
             Check(!stop.Handling && !stop.Received && stop.Active && held.FrontAcross is >0 and <1 &&
                 held.FrontAcross==stop.Pose.FrontAcross && held.Weight==stop.Pose.Weight,
                 "blocked handover reloaded the truck or dropped the lift");
             game.Sites[0].Lost=false;
             game.Tick();
-            stop.Sample(game,null,0);
+            stop.Arrival(game,game.Own,0);
             Check(stop.Handling && held.FrontAcross==stop.Pose.FrontAcross,"resumed handover skipped a skid position");
-            stop.Sample(game,null,1);
+            stop.Arrival(game,game.Own,1);
             Check(stop.Pose.FrontAcross>held.FrontAcross,"resumed handover never advanced");
         }
 
@@ -592,18 +612,12 @@ namespace Siltline.Editor
             WallOpacity();
             FrameEvents();
             BurstMotion();
+            BurstPictures();
             TracerCadence();
             BlastPersistence();
             SmokeRelief();
             SmokeOrder();
             SpriteLayers();
-            var wave=new FieldEffects.Wave(Vector3.zero,500,1);
-            Check(!wave.Sample(499,out _,out _) && wave.Sample(500,out _,out float origin) &&
-                wave.Sample(503,out _,out float first) && wave.Sample(506,out _,out float last) &&
-                wave.Sample(506,out _,out float paused) && paused==last && last>first &&
-                last-first<first-origin && wave.Sample(523,out _,out float lingering) && lingering>last &&
-                !wave.Sample(534,out _,out _),
-                "shock front must begin at impact, slow, pause and disperse");
             var near=Vector2.right;
             Check(Landscape.Deflection(near,.13f,5).x>0 && Landscape.Deflection(near*4,.13f,5)==Vector2.zero &&
                 Landscape.Deflection(near,.44f,5).x<0 && Landscape.Deflection(near,.7f,5)==Vector2.zero,
@@ -620,7 +634,7 @@ namespace Siltline.Editor
             // A flat apron, an uphill grade and a second flat for a fresh cut.
             for (int z=137;z<=151;z++)
             for (int x=20;x<=53;x++)
-                layout.levels[z*stride+x]=150+25*Mathf.Clamp(x-33,0,8);
+                layout.levels[z*stride+x]=checked((short)(150+25*Mathf.Clamp(x-33,0,8)));
             for (int z=142;z<=146;z++)
             for (int x=58;x<=62;x++) layout.levels[z*stride+x]=-50;
             var map=new Battlefield(layout);
@@ -640,21 +654,18 @@ namespace Siltline.Editor
                 new(map,surface,at,velocity,g,r,life);
 
             var impact=new Vector3(23,1.73f,144);
-            var burst=new FieldEffects.Wave(impact,500,1,FieldEffects.BurstMedium.Soil);
-            var shallow=new Vector3(.85f,.55f,0);
-            var launch=FieldEffects.Wave.FragmentVelocity(shallow,6);
+            var launch=FieldEffects.FragmentVelocity(new Vector3(.85f,.55f,0),6);
             var clod=Drop(impact,launch);
             const float clear=.45f;
-            burst.Column(clear,out float rise,out _);
-            Check(clod.Hit>clear && clod.Where(impact,launch,g,clear).x>burst.Jet(shallow,rise,true).x,
-                "low debris landed or stayed inside the spray as the smoke rose");
+            Check(clod.Hit>clear && clod.Where(impact,launch,g,clear).x>impact.x+3,
+                "low debris landed or stayed inside the cloud as it rose");
 
             var start=new Vector3(23,3.55f,144);
             var speed=Vector3.right*3;
             var dry=Drop(start,speed);
             Vector3 Dry(float age) => dry.Where(start,speed,g,age);
             float t=Mathf.Sqrt(4/g);
-            Check(Mathf.Abs(dry.Hit-t)<.002f && dry.Stop>dry.Hit && !dry.Wet,
+            Check(Mathf.Abs(dry.Hit-t)<.002f && dry.Stop>dry.Hit,
                 "missed the apron or failed to rebound");
             var settled=Dry(dry.Stop);
             var midpoint=Dry((dry.Hit+dry.Stop)*.5f);
@@ -672,7 +683,6 @@ namespace Siltline.Editor
 
             var metal=new FieldEffects.TumblingPiece(map,surface,start,speed,.64f);
             var rubber=new FieldEffects.TumblingPiece(map,surface,start,speed,1.8f);
-            CollapseReuse(metal);
             float touch=metal.Flight.Hit;
             Check(metal.At(touch)==rubber.At(touch) && metal.At(touch)==metal.Flight.Contact &&
                 rubber.At(metal.Flight.Stop).y>metal.At(metal.Flight.Stop).y+.1f &&
@@ -695,19 +705,6 @@ namespace Siltline.Editor
             var downhill=frame*Vector3.right;
             Check(downhill.x<0 && downhill.y<0 && Vector3.Dot(frame*Vector3.back,slope.Normal)>.999f,
                 "a vertical drop ignored the downhill skip or rolled into the grade");
-            foreach (var phase in new[]{-1f,0,1f})
-            {
-                var rim=new FieldEffects.ClodRim(end-slope.Normal*r,downhill*.1f,frame*Vector3.up*.07f,phase);
-                var corners=new[]{rim.A,rim.B,rim.C,rim.D,rim.E,rim.F};
-                for (int i=0;i<corners.Length;++i)
-                {
-                    var a=corners[i];
-                    var b=corners[(i+1)%corners.Length];
-                    Check(Mathf.Abs(a.y-map.Bed(a.Ground()))<.002f &&
-                        Vector3.Dot(Vector3.Cross(a-end,b-end),slope.Normal)>.001f,
-                        "a settled clod lost a face or left the ground");
-                }
-            }
             var rebound=Drop(start,Vector3.zero,(slope.Hit+slope.Stop)*.5f);
             surface.Support(rebound.Contact,r,out var normal);
             Check(rebound.Hit<slope.Stop && float.IsPositiveInfinity(rebound.Stop) && rebound.Normal==normal,
@@ -718,27 +715,22 @@ namespace Siltline.Editor
 
             var road=new Vector3(29.5f,3.55f,144.5f);
             var hard=Drop(road,Vector3.zero);
-            Check(!hard.Wet && hard.Stop-hard.Hit>dry.Stop-dry.Hit &&
+            Check(hard.Stop-hard.Hit>dry.Stop-dry.Hit &&
                 Vector3.Dot(hard.RestingFrame(Vector3.zero,g)*Vector3.back,Vector3.up)>.999f &&
                 Mathf.Abs(hard.Where(road,Vector3.zero,g,4).y-1.55f)<.002f,
                 "road failed to return a harder bounce than loose soil");
             var low=new Vector3(60,1,144);
             var basin=Drop(low,Vector3.zero);
-            Check(!basin.Wet && basin.Stop>basin.Hit && Mathf.Abs(basin.Contact.y+.5f-r)<.001f,
+            Check(basin.Stop>basin.Hit && Mathf.Abs(basin.Contact.y+.5f-r)<.001f,
                 "a dry depression swallowed debris at the waterline");
 
             var over=new Vector3(46,4,144);
-            Check(FieldEffects.MuzzlePatch(map,over,Vector3.right,out var muzzleDust) && muzzleDust.x>over.x &&
-                !FieldEffects.MuzzlePatch(map,over+Vector3.up,Vector3.right,out _),
-                "a low muzzle missed its dust patch or a standing rifle lifted soil");
+            Check(FieldEffects.BlowStrength(.065f,.3f)>FieldEffects.LeastBlow && FieldEffects.BlowStrength(.065f,1.4f)<FieldEffects.LeastBlow,
+                "a rifle fired lying down raised no dust, or one fired standing did");
             var before=Drop(over,Vector3.zero);
             Check(!before.GroundMoved(map,surface,r),"a settled chip lost its untouched backing");
             map.Excavate(new Vector2(43,144),new Vector2(50,144));
             Excavation(map,surface);
-            Vector3 LowDust(float x,float z) => new(x,map.ImpactFloor(new Vector2(x,z))+.05f,z);
-            var trench=new FieldEffects.Wave(LowDust(46,144),500,1,FieldEffects.BurstMedium.Soil);
-            Check(trench.DustReaches(map,LowDust(48,144)) && !trench.DustReaches(map,LowDust(46,149)),
-                "the dust front crossed the trench bank or vanished along the floor");
             var after=Drop(over,Vector3.zero);
             Check(before.GroundMoved(map,surface,r) && !after.GroundMoved(map,surface,r) &&
                 !after.Settled(before.Stop,out _) && after.Settled(after.Stop,out _),
@@ -755,7 +747,7 @@ namespace Siltline.Editor
             var lip=edge-Vector2.up*.25f;
             pose.Sample(map,edge.World(0),false,map.CutWeight(edge),true);
             surface.SampleImpact(map,edge,map.CutWeight(edge));
-            float expected=Landscape.DugHeight(map,lip);
+            float expected=map.DugHeight(lip,true);
             Check(map.CutWeight(edge)==0 && Mathf.Abs(pose.Floor(lip.World(0))-expected)<.0001f &&
                 Mathf.Abs(surface.Floor(lip.World(0))-expected)<.0001f,"contact patch lost the outer trench bank");
             foreach (float x in new[]{37f,41f,43f,46f})
@@ -782,10 +774,8 @@ namespace Siltline.Editor
             Check(scene.Near(at,false,1).Radius==0 && scene.Near(at,true,1).Radius==0,
                 "an empty wall segment became scenery");
             var face=(at-Vector2.right*Battlefield.BagHalfWidth).World(map.Natural(at)+.12f);
-            var dust=new FieldEffects.Wave(face,500,1);
             float Skim() => .04f*ShotPath.Remaining(map,face-Vector3.right,face+Vector3.right,false,0,0).Time;
             Check(Skim()==.04f,"an empty wall shortened a reflected streak");
-            Check(dust.DustReaches(map,face+Vector3.right),"empty sandbags stopped the ground wave");
             float floor=map.ImpactFloor(at);
             var truck=at.World(floor+2.4f);
             Check(FieldEffects.LiftsDust(map,truck,floor,true) && !FieldEffects.LiftsDust(map,truck,floor,false) &&
@@ -796,9 +786,8 @@ namespace Siltline.Editor
             Check(Mathf.Abs(Skim()*50-1)<.002f,"a reflected streak missed the near face of completed sandbags");
             Check(scene.Near(at,true,1).Radius>0 && scene.Near(at,false,1).Radius==0,
                 "a real wall after an empty segment should support a vault without making people duck");
-            Check(dust.DustReaches(map,face-Vector3.right) && !dust.DustReaches(map,face+Vector3.right) &&
-                !dust.DustReaches(map,Vector3.left),"the ground wave crossed the bags, vanished on impact or left the map");
             VehicleBed(map);
+            LaunchDust();
         }
     }
 }

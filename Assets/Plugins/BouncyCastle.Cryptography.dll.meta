@@ -1,0 +1,18 @@
+fileFormatVersion: 2
+guid: e93c0fe675a54964afd2acbee3296087
+PluginImporter:
+  serializedVersion: 2
+  isExplicitlyReferenced: 0
+  validateReferences: 1
+  platformData:
+  - first:
+      Any:
+    second:
+      enabled: 1
+      settings:
+        Exclude WebGL: 1
+  - first:
+      WebGL: WebGL
+    second:
+      enabled: 0
+      settings: {}

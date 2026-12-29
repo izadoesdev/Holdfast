@@ -1,0 +1,3113 @@
+man	SquadA	Squad
+man	SquadB	Squad
+man	SquadC	Squad
+man	SquadD	Squad
+man	SquadE	Squad
+man	Command	Command
+man	GunnerA	Gunner
+man	GunnerB	Gunner
+man	Medic	Medic
+man	Tank	Tank
+man	Vehicle	Vehicle
+man	TruckA	Truck
+man	TruckB	Truck
+word	WestWells	West Wells
+word	Quarry	the Quarry
+word	SaltMarket	the Salt Market
+word	Kilns	the Kilns
+word	EastGate	East Gate
+word	SouthWorks	the South Works
+word	NorthPark	North Park
+word	UnionSquare	Union Square
+word	RailYard	the Rail Yard
+word	Heights	the Heights
+word	Base	base
+word	infantry	soldiers
+word	tank	tank
+word	armour	armored car
+word	truck	truck
+line	Name	0	calm		{unit}.	{unit}.
+line	Name	1	calm		{unit}.	{unit}.
+line	Name	2	calm		{unit}.	{unit}.
+line	Name	6	contact		{unit}!	{unit}!
+line	Name	7	contact		{unit}!	{unit}!
+line	Name	8	contact		{unit}!	{unit}!
+line	Name	12	desperate		{unit}!	{unit}!
+line	Name	13	desperate		{unit}!	{unit}!
+line	Name	14	desperate		{unit}!	{unit}!
+line	Name	18	command		{unit}.	{unit}.
+line	Name	19	command_urgent		{unit}!	{unit}!
+line	Name	20	calm		{unit}.	{unit}.
+line	Name	21	contact		{unit}!	{unit}!
+line	Name	23	calm		{unit}.	{unit}.
+line	Name	24	calm		{unit}.	{unit}.
+line	Name	25	calm		{unit}.	{unit}.
+line	Name	27	calm		{unit}.	{unit}.
+line	Name	28	calm		{unit}.	{unit}.
+line	Name	29	contact		{unit}!	{unit}!
+line	Name	30	contact		{unit}!	{unit}!
+line	Name	31	contact		{unit}!	{unit}!
+line	Name	32	contact		{unit}!	{unit}!
+line	Name	33	contact		{unit}!	{unit}!
+line	Name	34	contact		{unit}!	{unit}!
+line	Name	35	contact		{unit}!	{unit}!
+line	Name	36	contact		{unit}!	{unit}!
+line	Name	38	desperate		{unit}!	{unit}!
+line	Name	39	desperate		{unit}!	{unit}!
+line	Name	40	desperate		{unit}!	{unit}!
+line	Name	42	desperate		{unit}!	{unit}!
+line	Name	44	command		{unit}.	{unit}.
+line	Name	45	command		{unit}.	{unit}.
+line	Name	46	command		{unit}.	{unit}.
+line	Name	47	command_urgent		{unit}!	{unit}!
+line	Name	48	command_urgent		{unit}!	{unit}!
+line	Name	49	calm		{unit}.	{unit}.
+line	Name	51	contact		{unit}!	{unit}!
+line	Name	52	contact		{unit}!	{unit}!
+line	ContactInfantry	0	contact		Soldiers, I see! Soldiers!	I see soldiers! Soldiers!
+line	ContactInfantry	1	contact		That are soldiers! Not ours!	Those are soldiers! Not ours!
+line	ContactInfantry	2	contact		Bak, bak! Soldier there is!	Look, look! There are soldiers!
+line	ContactInfantry	3	calm		Soldiers there. Not ours.	Soldiers there. Not ours.
+line	ContactInfantry	4	calm		Nobody speaks. There is soldiers.	Nobody talk. There are soldiers.
+line	ContactInfantry	5	calm		Some people there. With gun.	There are some people there. With guns.
+line	ContactInfantry	6	contact		Dzmao! Is soldiers there!	Brother! There are soldiers there!
+line	ContactInfantry	7	contact		Pazi! Soldiers, there!	Look out! Soldiers, there!
+line	ContactInfantry	8	contact		Eyvah, they here! Soldiers!	Oh no, they're here! Soldiers!
+line	ContactInfantry	10	contact		Enemy! On foot!	Enemy! On foot!
+line	ContactInfantry	11	contact		Soldier there! This not our people!	Soldiers there! Those aren't our people!
+line	ContactInfantry	13	contact	untidy	That is our... no. No, that are soldiers!	That's one of ours... no. No, those are soldiers!
+line	ContactInfantry	14	calm	untidy	Abi, look... there... how you say... soldier.	Brother, look... there... what's the word... soldiers.
+line	ContactInfantry	15	calm	untidy	Who is... wait, wait. Vaime. Is not our people.	Who is... wait, wait. Oh no. That's not our people.
+line	ContactInfantry	16	contact	untidy	Pst! ...Enemy.	Shh! ...Enemy.
+line	ContactInfantry	19	contact		Contact! Infantry, not ours!	Contact! Infantry, and not ours!
+line	ContactInfantry	20	calm		I see people with weapons. Not from us.	I see people with weapons. They aren't ours.
+line	ContactTank	0	contact		Tank! Is tank there!	Tank! There's a tank there!
+line	ContactTank	1	contact		Tank! They have tank!	Tank! They've got a tank!
+line	ContactTank	2	contact		Dur! Tank, tank!	Stop! A tank, a tank!
+line	ContactTank	3	contact		Vaime, tank!	Oh no, a tank!
+line	ContactTank	5	contact		Eyvah! Tank there is!	Oh no! There's a tank!
+line	ContactTank	6	calm		Tank. Is big. I see him.	Tank. It's big. I can see it.
+line	ContactTank	7	calm		This tank is not from us.	That tank isn't ours.
+line	ContactTank	8	calm		Yavaş, yavaş... tank.	Slowly, slowly... tank.
+line	ContactTank	10	contact		Dole, dole! There, tank!	Down, down! There, a tank!
+line	ContactTank	11	contact		Tank here! Tank here!	There's a tank here! A tank!
+line	ContactTank	14	calm	untidy	Listen... that is... majko. That is tank.	Listen... that's... oh, mother. That's a tank.
+line	ContactTank	18	contact		Achtung! Tank! Tank!	Achtung! Tank! Tank!
+line	ContactArmour	0	contact		Armour! Look, armour!	Armor! Look, armor!
+line	ContactArmour	1	contact		They have here armour!	They've got armor here!
+line	ContactArmour	2	contact		Car with gun! Big gun!	A car with a gun! A big gun!
+line	ContactArmour	3	contact		Not car, not car! Armour!	That's no car! It's armor!
+line	ContactArmour	5	contact		Armour! Has big gun!	Armor! It's got a big gun!
+line	ContactArmour	6	calm		Something with armour. There.	Something armored. Over there.
+line	ContactArmour	7	calm		That armour is not from us.	That armor isn't ours.
+line	ContactArmour	8	calm		There, car with armour. I looking.	There, an armored car. I'm looking at it.
+line	ContactArmour	9	contact		Careful! This one, has armour!	Careful! This one's got armor!
+line	ContactArmour	10	contact		Dole! Armoured car!	Down! An armored car!
+line	ContactArmour	12	contact	untidy	Ar- armour!	Armor!
+line	ContactArmour	16	calm	untidy	Uh... something. With armour, something.	Something. Something with armor.
+line	ContactArmour	18	contact		Achtung, armour! With gun!	Achtung, armor! It's got a gun!
+line	ContactTruck	0	contact		Truck! Is their truck!	Truck! It's their truck!
+line	ContactTruck	1	contact		Truck, truck! That is not our!	Truck, truck! It's not ours!
+line	ContactTruck	2	contact		Bak, truck! Enemy truck!	Look, a truck! An enemy truck!
+line	ContactTruck	3	calm		I see truck. Is from them.	I see a truck. It's theirs.
+line	ContactTruck	4	calm		There is truck. Theirs.	There's a truck. Theirs.
+line	ContactTruck	5	calm		There, truck. Enemy truck.	A truck there. An enemy truck.
+line	ContactTruck	6	contact		Truck! Enemy truck, there!	A truck! An enemy truck, there!
+line	ContactTruck	7	calm	we	A truck. He belongs not to us.	A truck. It doesn't belong to us.
+line	VehicleContact	0	contact		Stop, stop! {target}!	Stop, stop! {target}!
+line	VehicleContact	1	contact		{target}! Gunner, {target}!	{target}! Gunner, {target}!
+line	VehicleContact	3	calm		In my glass is {target}.	In my sights, {target}.
+line	VehicleContact	4	contact		In front of gun! {target}!	Right in front of the gun! {target}!
+line	VehicleContact	6	contact		There, there! {target}! Turn gun!	There, there! {target}! Turn the gun!
+line	Where	0	contact		{dir}! {range}!	{dir}! {range}!
+line	Where	2	contact		{range}! {dir} side!	{range}! {dir} side!
+line	Where	4	contact		{dir} side, {range}!	{dir} side, {range}!
+line	Where	6	calm	we	{range}. {dir} from us.	{range}. {dir} of us.
+line	Where	7	calm	we	{range} from us, on {dir}.	{range} from us, to the {dir}.
+line	Where	8	calm		There, {dir} side. {range}.	There, {dir} side. {range}.
+line	From	0	contact		From {dir}!	From the {dir}!
+line	From	1	contact		Look, {dir}! {dir}!	Look, {dir}! {dir}!
+line	From	2	contact		{dir}! {dir} side!	{dir}! {dir} side!
+line	From	3	contact		There, from {dir}!	There, from the {dir}!
+line	From	4	contact		From {dir} side, there!	From the {dir} side, there!
+line	From	5	contact		They on {dir}! {dir}!	They're to the {dir}! {dir}!
+line	From	7	contact		{dir}! On {dir} side!	{dir}! On the {dir} side!
+line	WhereClose	0	desperate		Vaime, close! Very close they are!	Oh no, close! They're very close!
+line	WhereClose	1	desperate		Here! Ljudi, they are here!	Here! People, they're here!
+line	WhereClose	2	desperate		Eyvah, I can touch them!	Oh no, I could touch them!
+line	WhereClose	3	contact	we	Here, near us they are! Near!	Right here, they're right by us! Close!
+line	WhereClose	4	contact		On {dir}, so close!	To the {dir}, so close!
+line	WhereClose	5	contact		They very near! {dir}!	They're very near! {dir}!
+line	WhereClose	6	contact	we	Here! Directly before us!	Here! Right in front of us!
+line	SeeThem	0	calm		I see also, dzmao.	I see them too, brother.
+line	SeeThem	1	calm	we	Dobro, we see them also.	Good, we see them too.
+line	SeeThem	2	calm		Yes, yes. I see too.	Yes, yes. I can see them too.
+line	SeeThem	3	contact		Yes! I see! I see!	Yes! I see them! I see them!
+line	SeeThem	4	contact	we	Same here! We see same!	Same here! We see the same!
+line	SeeThem	5	contact		Tamam, I see now!	Okay, I see them now!
+line	TakingFire	0	contact	we	They shoot us! From {dir}!	They're shooting at us! From the {dir}!
+line	TakingFire	2	contact	we	{dir} side! They shooting to us!	{dir} side! They're shooting at us!
+line	TakingFire	3	contact	we	Dole! From {dir}! Get down, all!	Down! From the {dir}! Get down, all of you!
+line	TakingFire	9	contact		From {dir}! Anam, too much fire!	From the {dir}! Oh mother, too much fire!
+line	TakingFire	18	contact	we	We become fire! {dir}! From {dir}!	We're taking fire! {dir}! From the {dir}!
+line	TakingFireUnknown	0	contact		They shoot! From where? From where?	They're shooting! From where? From where?
+line	TakingFireUnknown	1	contact	we	Somebody shoots on us! I don't see nobody!	Somebody's shooting at us! I don't see anybody!
+line	TakingFireUnknown	3	contact		I no see him! I no see!	I can't see him! I can't see!
+line	TakingFireUnknown	4	contact		Who shoots? Ljudi, who sees him?	Who's shooting? People, who can see him?
+line	TakingFireUnknown	6	contact	we	Which side? Bichebo, which side?	Which side? Boys, which side?
+line	TakingFireUnknown	8	contact		Somebody shooting! From where, I not know!	Somebody's shooting! From where, I don't know!
+line	TakingFireUnknown	9	contact		Show me him! Show me!	Show me where he is! Show me!
+line	TakingFireUnknown	10	pinned		I look, I look, there is nothing!	I look and look, there's nothing!
+line	TakingFireUnknown	11	pinned		Hayır, I can't look! I can't!	No, I can't look! I can't!
+line	TakingFireUnknown	17	pinned	untidy	I look, I look... nothing there! But they shooting!	I'm looking, I'm looking... there's nothing there! But they're shooting!
+line	TakingFireUnknown	18	contact		Fire! From where? From where?	Fire! From where? From where?
+line	TakingFireUnknown	21	contact		Somebody shoot! Where is he? Where?	Somebody's shooting! Where is he? Where?
+line	Pinned	0	pinned	we	We no move! We can't!	We can't move! We can't!
+line	Pinned	2	pinned	we	We stuck! No move, no move!	We're stuck! We can't move, we can't move!
+line	Pinned	3	pinned	we	Vaime... all on ground! All!	Oh no... we're all on the ground! All of us!
+line	Pinned	4	pinned		I can't lift head, brate!	I can't lift my head, brother!
+line	Pinned	5	pinned		I move, they shooting! I move, they shooting!	Every time I move, they shoot! I move, they shoot!
+line	Pinned	6	pinned	we	We no can stand! Nobody!	We can't stand up! Nobody can!
+line	Pinned	7	pinned	we	They hold us on ground! Majko!	They're holding us on the ground! Oh, mother!
+line	Pinned	10	pinned	we	Not one step! Not one step we can!	Not one step! We can't take one step!
+line	Pinned	18	pinned	we	We lie here fixed! We come not forward!	We're pinned here! We can't get forward!
+line	Pinned	19	pinned		Head up is not possible! No chance!	I can't get my head up! No chance!
+line	Pinned	21	pinned		I no can get up! I no can!	I can't get up! I can't!
+line	Flanked	0	desperate		They are here, and there! Two sides!	They're here, and there! On two sides!
+line	Flanked	1	desperate		From side! They are on side!	From the side! They're on the side!
+line	Flanked	2	desperate		Two side! From two side!	Two sides! From two sides!
+line	Flanked	3	desperate	we	Side, bichebo! Watch side!	The side, boys! Watch the side!
+line	Flanked	4	desperate		From two side! Here, and here!	From two sides! Here, and here!
+line	Flanked	5	desperate	we	They hit us from side! From side, bak!	They're hitting us from the side! From the side, look!
+line	Flanked	6	desperate		They come from the side! The side!	They're coming from the side! The side!
+line	Surrounded	0	desperate	we	Around us, all around! Ghmerto!	All around us, all around! God!
+line	Surrounded	1	desperate		Everywhere! Everywhere I look, they are!	Everywhere! Everywhere I look, there they are!
+line	Surrounded	2	desperate		Road yok! No road out!	No road! No way out!
+line	Surrounded	3	desperate		From every side! Teacher, every side!	From every side! Teacher, from every side!
+line	Surrounded	4	desperate	we	They closed us! Bože, they closed us!	They've closed us in! God, they've closed us in!
+line	Surrounded	5	desperate	we	They all sides! We can't go!	They're on all sides! We can't get out!
+line	Surrounded	6	desperate	we	They are all around! We are closed in!	They're all around! We're closed in!
+line	Surrounded	7	desperate		They are on all sides! I come not out!	They're on all sides! I can't get out!
+line	Swarmed	0	desperate		They are many! So many!	There are so many! So many!
+line	Swarmed	1	desperate	we	They are on us! Upomoć!	They're on top of us! Help!
+line	Swarmed	2	desperate		Too many! Anam, too many!	Too many! Oh mother, too many!
+line	Swarmed	3	desperate		Modian! They come, they come!	Here they come! They're coming, they're coming!
+line	Swarmed	4	desperate	we	Nothing stops them! We can't nothing!	Nothing stops them! There's nothing we can do!
+line	Swarmed	5	desperate		They here! They here now!	They're here! They're here now!
+line	Swarmed	6	desperate		Too many! It are too many!	Too many! There are too many!
+line	Swarmed	7	desperate		They are everywhere! Upomoć!	They're everywhere! Help!
+line	Incoming	0	hit		Chqara, down! Shells!	Quick, down! Shells!
+line	Incoming	1	hit	we	It falls on us! Lezi!	It's falling on us! Get down!
+line	Incoming	2	hit		Bomb! Bomb! Get down! Yat!	Bombs! Bombs! Get down! Lie down!
+line	Incoming	3	hit	we	On ground! All, on ground!	On the ground! Everybody, on the ground!
+line	Incoming	4	hit		Bože, it comes! It comes!	God, it's coming! It's coming!
+line	Incoming	5	hit		Çabuk, down! Down!	Quick, get down! Down!
+line	Incoming	6	hit	we	Achtung! Achtung! Everybody down!	Achtung! Achtung! Everybody down!
+line	Incoming	7	hit		Achtung, shells! Runter, runter!	Achtung, shells! Down, down!
+line	Incoming	8	hit		Shells! Shells! Lie down!	Shells! Shells! Lie down!
+line	Incoming	9	hit		Shells! Drži se! Hold!	Shells! Hold on! Hold on!
+line	Incoming	10	hit		Shells come! Hold, hold!	Shells coming! Hold on, hold on!
+line	Incoming	11	hit		Bomb comes! Tutun, tutun!	Bombs coming! Hold on, hold on!
+line	Incoming	12	hit	we	Down, down! They bomb us! Head down!	Down, down! They're bombing us! Heads down!
+line	ManDown	0	hit		Vaime, he is hit! He is hit!	Oh no, he's hit! He's hit!
+line	ManDown	2	hit		Man hit! One man hit! İmdat!	Man hit! One man's hit! Help!
+line	ManDown	3	hit		Dzmao, hold on! He is hit!	Brother, hold on! He's hit!
+line	ManDown	5	hit		My friend... he wounded!	My friend... he's wounded!
+line	ManDown	6	hit		He fall! Is alive, he is alive!	He's down! He's alive, he's alive!
+line	ManDown	10	hit	we	We have one wounded! One!	We've got one wounded! One!
+line	ManDown	12	hit	untidy	He is... hit.	He's... hit.
+line	ManDown	15	hit	untidy we	My coat, give... press here! We have one wounded!	My coat, give me... press here! We've got one wounded!
+line	ManDown	18	hit	we	Man down! One of us, he is hit!	Man down! One of us, he's hit!
+line	ManDown	19	hit		Mensch... he is wounded! He is wounded!	Oh man... he's wounded! He's wounded!
+line	Wounded	0	hit		Vaime! {count} wounded! {count}!	Oh no! {count} wounded! {count}!
+line	Wounded	2	hit		{count} wounded! There is {count} wounded!	{count} wounded! There's {count} wounded!
+line	Wounded	3	hit		Here is {count} wounded! {count}!	There are {count} wounded here! {count}!
+line	Wounded	5	hit	we	Eyvah, {count}! {count} of us, hit!	Oh no, {count}! {count} of us hit!
+line	Wounded	6	hit		{count} my people, wounded! {count}!	{count} of my people, wounded! {count}!
+line	Wounded	8	hit		{count} person wounded! {count}!	{count} people wounded! {count}!
+line	Wounded	10	hit		{count} wounded, Teacher! {count}!	{count} wounded, Teacher! {count}!
+line	Wounded	13	hit	untidy	One... no, not one, {count}! {count} are hit!	One... no, not one, {count}! {count} are hit!
+line	Wounded	16	hit	untidy	I count {count}, uh... {count}. Wounded.	I count {count}... {count}. Wounded.
+line	Wounded	18	hit		{count} wounded! {count}!	{count} wounded! {count}!
+line	Wounded	19	hit	we	We have {count} wounded! We need help here!	We've got {count} wounded! We need help here!
+line	SelfHit	0	hit		Vaime, me! They hit me! Send doctor!	Oh no, me! They hit me! Send a doctor!
+line	SelfHit	1	hit		They hit me! Čuješ? Medic, brzo!	They hit me! You hear? A medic, quick!
+line	SelfHit	2	hit		Ah! They shoot me! Abi, send doctor!	Ah! They shot me! Brother, send a doctor!
+line	SelfHit	3	hit		Ah! They have me! I am hit! Medic!	Ah! They got me! I'm hit! Medic!
+line	SelfHit	4	hit		Is me. ...I am hit. Somebody come.	It's me. ...I'm hit. Somebody come.
+line	SelfHit	5	hit		Ah... I am wounded. Me. Send medic.	Ah... I'm wounded. Me. Send a medic.
+line	SelfHit	6	hit	untidy	I am... eyvah. I am hit. Doctor.	I'm... oh no. I'm hit. A doctor.
+line	Killed	0	grief		He is dead, dzmao.	He's dead, brother.
+line	Killed	1	grief		He don't wake up.	He won't wake up.
+line	Killed	2	grief		My friend... he dead.	My friend... he's dead.
+line	Killed	3	grief	we	We lost one man. ...One.	We lost one man. ...One.
+line	Killed	4	grief		Gotovo. He is gone.	It's over. He's gone.
+line	Killed	5	grief	we	One of us, dead.	One of us is dead.
+line	Killed	6	grief		He is dead. ...Ja. He is dead.	He's dead. ...Yes. He's dead.
+line	KilledMore	0	grief	we	We have dead.	We've got dead.
+line	KilledMore	1	grief	we	They killed ours.	They killed our people.
+line	KilledMore	3	grief		I lose people here.	I'm losing people here.
+line	KilledMore	4	grief		There is dead. ...Ours.	There are dead. ...Ours.
+line	KilledMore	5	grief		My friends... they not getting up.	My friends... they're not getting up.
+line	KilledMore	6	grief		They are dead. I can do nothing.	They're dead. There's nothing I can do.
+line	Losses	0	desperate	we	Half of us down! Half! Vaime!	Half of us are down! Half! Oh no!
+line	Losses	1	desperate		I lost half! Half of people!	I've lost half! Half my people!
+line	Losses	3	grief	we	We were more. ...Now half.	There were more of us. ...Now half.
+line	Losses	4	desperate		Every second man! Every second, down!	Every second man! Every second one's down!
+line	Losses	5	grief	we	I look, I count. ...Half.	I look, I count. ...Half of us.
+line	Losses	6	desperate	we	Half of us is finished! Half!	Half of us are finished! Half!
+line	Losses	7	desperate	we	Half is down! Half of my men!	Half of us are down! Half of my men!
+line	Losses	8	desperate		Half the group is away! Half!	Half the group is gone! Half!
+line	LastMen	0	desperate	we	We are last! Last ones!	We're the last! The last ones!
+line	LastMen	1	desperate	we	Nobody left, bože! Only we!	There's nobody left, God! Only us!
+line	LastMen	2	desperate	we	Others yok! Only us!	The others are gone! Only us!
+line	LastMen	3	grief		Is nobody more. ...Nobody.	There's nobody left. ...Nobody.
+line	LastMen	4	grief		Others... all are down. All.	The others... they're all down. All of them.
+line	LastMen	5	grief	we	Before, we many. ...Look now.	Before, there were many of us. ...Look now.
+line	LastMen	6	desperate	we	Only us! There is only us!	Only us! There's only us left!
+line	LastMen	7	desperate	we	Only two of us! Only two! Vaime!	Only two of us left! Only two! Oh no!
+line	LastMen	8	desperate	we	All others down! We are last!	All the others are down! We're the last!
+line	LastMen	9	desperate	we	Only few of us! Only few!	Only a few of us left! Only a few!
+line	LastMen	10	desperate	we	We last ones, abi! Last ones!	We're the last ones, brother! The last ones!
+line	LastMen	11	desperate	we	We are the last! Nobody else there!	We're the last ones! There's nobody else!
+line	LastMen	13	desperate	we	Only we are left! Only we!	Only we're left! Only us!
+line	LastMan	0	desperate		I am one! Only one, vaime!	I'm alone! The only one, oh no!
+line	LastMan	1	desperate		Nobody is with me! Nobody!	There's nobody with me! Nobody!
+line	LastMan	2	grief		They all down, dzmao. ...Only I.	They're all down, brother. ...Only me.
+line	LastMan	3	grief		Is only me now. ...Only me.	It's only me now. ...Only me.
+line	LastMan	4	desperate		I am alone! Čoveče, alone!	I'm alone! Man, I'm alone!
+line	LastMan	5	desperate		Only I am left! All others down!	I'm the only one left! All the others are down!
+line	LastMan	6	grief		Nobody more. ...Only I, bože.	There's nobody left. ...Only me, God.
+line	LastMan	7	desperate		One man! Here is only one man!	One man! There's only one man here!
+line	LastMan	8	desperate		Only me, abi! Only me is left!	Only me, brother! I'm the only one left!
+line	LastMan	9	desperate		I am alone! Alone, you hear me?	I'm alone! Alone, do you hear me?
+line	LastMan	10	grief		All my friends down. ...Only me.	All my friends are down. ...Only me.
+line	LastMan	11	grief		Nobody, abi. ...Only me.	Nobody, brother. ...Only me.
+line	LastMan	12	desperate		I am alone! I am the last one!	I'm alone! I'm the last one!
+line	LastMan	13	grief		The others are all down. ...Only I am still here.	The others are all down. ...Only I'm still here.
+line	MedicHere	0	calm		Rescue here. Tie, very tight.	Rescue here. Tie it off, very tight.
+line	MedicHere	3	calm		First stop blood. Only this.	First stop the blood. Just that.
+line	MedicHere	6	calm		I listen to you. Hands on wound.	I'm listening. Hands on the wound.
+line	MedicHere	7	calm		Good. Now press hard. Press.	Good. Now press hard. Press.
+line	VehicleHit	0	hit	we holds	They hit us! Alive, we are alive!	They hit us! We're alive, we're alive!
+line	VehicleHit	1	hit	we	Something hit in us! Ljudi, all alive?	Something hit us! People, everyone alive?
+line	VehicleHit	2	hit	holds	They hit car! Still working, working!	They hit the car! It's still running, running!
+line	VehicleHit	3	hit	we	Vaime, this was us! They hit us!	Oh no, that was us! They hit us!
+line	VehicleHit	4	hit	we holds	Hit we are, but we are here!	We're hit, but we're still here!
+line	VehicleHit	6	hit	holds	Something hit! ...Dobro, it still drives!	Something hit! ...Good, it still drives!
+line	VehicleHit	7	hit	holds	Vaime, direct hit! ...Motor still works!	Oh no, direct hit! ...The engine still works!
+line	VehicleHit	8	hit		They hit ambulance! Ambulance!	They hit the ambulance! The ambulance!
+line	VehicleBurning	0	desperate		Smoke! Inside is smoke!	Smoke! There's smoke inside!
+line	VehicleBurning	1	desperate		One more, and gotovo!	One more, and that's it!
+line	VehicleBurning	2	desperate		Too much smoke! Too much!	Too much smoke! Too much!
+line	VehicleBurning	3	desperate	we	She die, she die on us!	She's dying, she's dying on us!
+line	VehicleBurning	4	desperate		It smokes! It smokes, very bad!	It's smoking! It's smoking, really bad!
+line	AmmoLow	0	calm	we	We have not much bullets.	We don't have many bullets.
+line	AmmoLow	1	contact		Ammunition is little! Very little!	There's little ammunition left! Very little!
+line	AmmoLow	2	contact	we	Shoot less! Bullet is few!	Shoot less! We're low on bullets!
+line	AmmoLow	3	calm		Little ammunition, Teacher. Very little.	There's little ammunition left, Teacher. Very little.
+line	AmmoLow	4	calm	we	Soon we don't have nothing.	Soon we'll have nothing.
+line	AmmoLow	5	calm		Not much left. I counting them.	Not much left. I'm counting them.
+line	AmmoLow	7	contact		Shoot slower! Not much left!	Slow your fire! There's not much left!
+line	AmmoOut	0	desperate		With what I shoot? Tell me, with what!	What do I shoot with? Tell me, with what!
+line	AmmoOut	1	desperate	we	Bullets! We need bullets, brzo!	Bullets! We need bullets, fast!
+line	AmmoOut	2	desperate		Abi, bullet! Bring bullet!	Brother, bullets! Bring bullets!
+line	AmmoOut	3	contact		Ammunition! Vaime, ammunition!	Ammunition! Oh no, ammunition!
+line	AmmoOut	4	contact		Who has bullets? Brate, who?	Who's got bullets? Brother, who?
+line	AmmoOut	5	contact		Bullet! Somebody, bring bullet!	Bullets! Somebody, bring bullets!
+line	AmmoOut	6	contact		I need ammunition! Quickly!	I need ammunition! Quickly!
+line	Spent	0	tired	we	We tired. Very, very tired.	We're tired. Very, very tired.
+line	Spent	1	tired		Legs don't want more.	My legs won't go anymore.
+line	Spent	2	tired		One minute. ...One minute, abi.	One minute. ...One minute, brother.
+line	Spent	3	tired		Wait. ...Give little air.	Wait. ...A little air.
+line	Spent	4	tired	squad	They can't more.	They can't go on.
+line	Spent	5	tired		I am finished. No strength, abi.	I'm finished. No strength left, brother.
+line	Spent	6	tired		Five minutes. My legs make not more with.	Five minutes. My legs won't go any more.
+line	FallBack	0	running	we	Back! Go back, bichebo!	Back! Go back, boys!
+line	FallBack	2	running	we	Hadi, hadi! Everybody back!	Come on, come on! Everybody back!
+line	FallBack	3	running	we	Chqara! We go back!	Quick! We're going back!
+line	FallBack	5	running		Leave it! Koş, run!	Leave it! Run, run!
+line	FallBack	6	running		Away from here! Chqara, away!	Away from here! Quick, away!
+line	FallBack	7	running	we	We go back! We go back!	We're going back! We're going back!
+line	FallBack	10	running		Beži, beži! Don't stop!	Run, run! Don't stop!
+line	FallBack	18	running	we	Back! Everybody back! Los, los!	Back! Everybody back! Go, go!
+line	FallBack	20	running	untidy	Leave it lie! ...Leave it! Los, back!	Leave it there! ...Leave it! Go, back!
+line	Quiet	0	relief		Is quiet. ...Now is quiet.	It's quiet. ...It's quiet now.
+line	Quiet	1	relief		They stopped to shoot. ...I think.	They've stopped shooting. ...I think.
+line	Quiet	2	calm		Now nobody shooting. Nobody.	Nobody's shooting now. Nobody.
+line	Quiet	3	calm	we	Quiet here. We watch.	It's quiet here. We're watching.
+line	Quiet	4	relief		Listen. ...I don't hear nothing.	Listen. ...I don't hear anything.
+line	Quiet	5	relief		Tamam, now quiet. Very quiet.	Okay, it's quiet now. Very quiet.
+line	Quiet	12	calm		I think it is over. Nobody shoots.	I think it's over. Nobody's shooting.
+line	Home	0	relief	we	We are home. ...Ghmerto, home.	We're home. ...God, home.
+line	Home	1	relief	we	We came back inside.	We're back inside.
+line	Home	2	relief	we	We at home, Teacher.	We're home, Teacher.
+line	Home	3	relief		Kargi. Here is home.	Good. This is home.
+line	Home	4	relief	we	We are by our people.	We're back with our people.
+line	Home	5	relief	we	We came back. We came back.	We came back. We came back.
+line	Home	6	relief	we	We are back. Has somebody coffee?	We're back. Has anybody got coffee?
+line	Back	0	relief	we	Teacher, you hear us?	Teacher, do you hear us?
+line	Back	1	relief		Radio works! It works!	The radio works! It works!
+line	Back	2	relief	we	Hello? Hello, we here.	Hello? Hello, we're here.
+line	Back	3	relief	we	Still here we are, Teacher!	We're still here, Teacher!
+line	Back	4	relief	we	Here we are! You hear?	Here we are! Do you hear?
+line	Back	5	relief	we	We not gone. Still here.	We're not gone. We're still here.
+line	Back	6	relief	we	We live still. Write it down.	We're still alive. Write it down.
+line	NeedMedic	0	hit	we	Doctor! We need doctor!	A doctor! We need a doctor!
+line	NeedMedic	1	hit		Medic! Bože, medic!	Medic! God, a medic!
+line	NeedMedic	2	hit		Where is doctor? Doctor!	Where's the doctor? Doctor!
+line	NeedMedic	3	hit		Chqara, doctor! Doctor!	Quick, a doctor! A doctor!
+line	NeedMedic	4	hit		Send medic! He needs medic!	Send a medic! He needs a medic!
+line	NeedMedic	5	hit		Who knows wounds? Somebody, come!	Who knows about wounds? Somebody, come!
+line	NeedMedic	6	hit	we	Medic! We need the medic, quick!	Medic! We need the medic, quick!
+line	NeedMedic	7	hit		Who can make bandage? Come here, schnell!	Who can bandage? Come here, quick!
+line	NeedSmoke	0	pinned		Smoke! Give smoke, dzmao! Smoke!	Smoke! Give me smoke, brother! Smoke!
+line	NeedSmoke	1	pinned	we	Smoke we need! Brzo, smoke!	We need smoke! Quick, smoke!
+line	NeedSmoke	2	pinned		Make smoke! Hadi, smoke!	Make some smoke! Come on, smoke!
+line	NeedSmoke	3	pinned		Throw smoke, somebody!	Somebody, throw some smoke!
+line	NeedSmoke	4	pinned	we	Hide us! Give smoke!	Hide us! Give us some smoke!
+line	NeedSmoke	5	pinned	we	Smoke! They seeing us! Smoke!	Smoke! They can see us! Smoke!
+line	NeedSmoke	6	pinned	we	Smoke! Give us smoke, then can we out!	Smoke! Give us smoke, then we can get out!
+line	NeedFire	0	pinned		Shoot them, bichebo! Shoot them!	Shoot them, boys! Shoot them!
+line	NeedFire	1	pinned		Teacher, shoot on them!	Teacher, shoot at them!
+line	NeedFire	2	pinned		There, shoot there! Hadi, shoot!	There, shoot there! Come on, shoot!
+line	NeedFire	3	pinned	we	Big guns! We need big guns!	The big guns! We need the big guns!
+line	NeedFire	4	pinned		Put on them fire! Ajde!	Put fire on them! Come on!
+line	NeedFire	5	pinned		Stop them, abi! Somebody, stop them!	Stop them, brother! Somebody, stop them!
+line	NeedFire	6	pinned		Hold their heads down! Somebody, shoot there!	Keep their heads down! Somebody, shoot over there!
+line	NeedHelp	0	desperate	we	Mishvelet! Help us!	Help! Help us!
+line	NeedHelp	1	desperate		Upomoć! Somebody come!	Help! Somebody come!
+line	NeedHelp	2	desperate		Somebody near? Help! Help!	Is somebody near? Help! Help!
+line	NeedHelp	3	desperate	we	Brothers, help! We can't alone!	Brothers, help! We can't do it alone!
+line	NeedHelp	4	desperate		Teacher! Send somebody! Brzo!	Teacher! Send somebody! Quick!
+line	NeedHelp	5	desperate	we	Kardeşim, help us! Alone is not possible!	My brother, help us! We can't do it alone!
+line	NeedHelp	6	desperate	we	We need help! Alone we make it not!	We need help! We won't make it alone!
+line	AckMove	0	calm	we	Kargi, we go.	Good, we're going.
+line	AckMove	1	calm	we	Dobro, we go there.	Good, we're going there.
+line	AckMove	2	calm	we	Tamam, we going.	Okay, we're going.
+line	AckMove	3	calm	we	We go to {place}.	We're going to {place}.
+line	AckMove	4	calm		On {place}, okay.	To {place}, okay.
+line	AckMove	5	moving	we	We going {place}.	We're off to {place}.
+line	AckMove	6	moving	we	Aba, up, up. We go now.	Right, up, up. We're going now.
+line	AckMove	7	moving	we	Ajde, people. We go.	Come on, people. We're going.
+line	AckMove	8	moving	we	Hadi, everybody up.	Come on, everybody up.
+line	AckMove	9	calm	we	Yes, Teacher, we go.	Yes, Teacher, we're going.
+line	AckMove	10	moving	we	We are on road to {place}.	We're on the way to {place}.
+line	AckMove	11	calm	we	Understood. We moving.	Understood. We're moving.
+line	AckMove	12	calm	untidy	Yes, yes.	Yes, yes.
+line	AckMove	13	calm	untidy	Okay, uh... where? On {place}? Okay.	Okay... where? To {place}? Okay.
+line	AckMove	14	moving	untidy we	Tamam... hadi, who is still sitting? We going.	Okay... come on, who's still sitting? We're going.
+line	AckMove	15	moving	untidy we	We go, we go. Moment, my bag... okay.	We're going, we're going. One moment, my bag... okay.
+line	AckMove	16	calm	untidy	Mhm. Going.	Mhm. Going.
+line	AckMove	17	calm	untidy we	{place}... {place}... I know. We going.	{place}... {place}... I know it. We're going.
+line	AckMove	18	calm	we	Ja. We go.	Yes. We're going.
+line	AckMove	21	moving		Understood. Is on the way.	Understood. On the way.
+line	AckMove	24	calm		Tamam, I going.	Okay, I'm going.
+line	AckRun	0	running	we	We run! We run!	We're running! We're running!
+line	AckRun	1	running	we	Ajde, run! Run!	Come on, run! Run!
+line	AckRun	2	running		Çabuk, çabuk! Run!	Quick, quick! Run!
+line	AckRun	3	running		Run! To {place}!	Run to {place}!
+line	AckRun	4	running	we	Okay, we run! Brzo!	Okay, we're running! Quick!
+line	AckRun	5	running		Run! Behind me, run!	Run! After me, run!
+line	AckRun	6	running		Los, los! Run!	Go, go! Run!
+line	AckRun	7	running		Okay, I run! Brzo!	Okay, I'm running! Quick!
+line	AckRun	8	running		Okay, I run! Chqara, chqara!	Okay, I'm running! Quick, quick!
+line	AckHold	0	calm	we	Kargi. We stay here.	Good. We're staying here.
+line	AckHold	1	calm	we	Okay, we stop.	Okay, we're stopping.
+line	AckHold	2	calm	we	Tamam, we waiting.	Okay, we're waiting.
+line	AckHold	3	calm	we	Good. Nobody move.	Good. Nobody moves.
+line	AckHold	4	calm	we	We don't go nowhere, Teacher.	We're not going anywhere, Teacher.
+line	AckHold	5	calm	we	We here. We not move.	We're here. We're not moving.
+line	AckHold	6	calm	we	We stay. Nobody goes away from here.	We're staying. Nobody leaves this spot.
+line	AckHold	7	calm		Kargi. I stay here.	Good. I'm staying here.
+line	AckHold	8	calm		Okay, here I stop.	Okay, I'm stopping here.
+line	AckHold	9	calm		Tamam, I waiting.	Okay, I'm waiting.
+line	AckHold	10	calm		Good. I stay.	Good. I'm staying.
+line	AckHold	11	calm		Here I park. Okay.	I'm parking here. Okay.
+line	AckHold	12	calm		Okay, car stays.	Okay, the car stays.
+line	AckBuilding	0	moving	we	We go inside.	We're going inside.
+line	AckBuilding	1	moving	we	Okay, we go in house.	Okay, we're going in the house.
+line	AckBuilding	2	moving	we	Inside, everybody, inside.	Inside, everybody, inside.
+line	AckBuilding	3	moving	squad we	We take this house.	We're taking this house.
+line	AckBuilding	4	moving		Polako, one by one.	Easy, one by one.
+line	AckBuilding	5	moving	we	We going in. Yavaş, yavaş.	We're going in. Slowly, slowly.
+line	AckBuilding	6	moving		In the house. Careful.	Into the house. Careful.
+line	AckBuilding	7	moving		Kargi. I go inside.	Good. I'm going inside.
+line	AckBuilding	8	moving		Going in. Yavaş, yavaş.	Going in. Slowly, slowly.
+line	AckWork	0	calm	we	We make it. Is no problem.	We'll get it done. It's no problem.
+line	AckWork	1	calm		Dobro, I go to work.	Good, I'll get to work.
+line	AckWork	2	calm	we	Okay, we starting.	Okay, we're starting.
+line	AckWork	3	calm	we	Yes, now we do.	Yes, we'll do it now.
+line	AckWork	4	calm	we	Leave that on us, Teacher.	Leave it to us, Teacher.
+line	AckWork	5	calm	we	Tamam, work. We start now.	Okay, to work. We'll start now.
+line	AckWork	6	calm	we	Good. We begin.	Good. We're starting.
+line	AckWork	7	calm		Yes, now I do it.	Yes, I'll do it now.
+line	AckWork	8	calm		This I know. I start.	This, I know. I'll start.
+line	AckWork	9	calm		Good. I begin.	Good. I'm starting.
+line	AckWork	10	calm		Tamam. Everybody go little back.	Okay. Everybody step back a little.
+line	AckWork	11	calm		Okay, now I work. Move away.	Okay, I'm starting now. Stand clear.
+line	AckTrench	0	calm	we	We go in trench.	We're going in the trench.
+line	AckTrench	1	moving	we	Okay, we go down.	Okay, we're going down.
+line	AckTrench	2	moving		Down, in trench.	Down, into the trench.
+line	AckTrench	3	calm	we	Trench, yes. We go.	The trench, yes. We're going.
+line	AckTrench	4	calm		In trench, dobro.	In the trench, good.
+line	AckTrench	5	moving		Down, down. Watch foot.	Down, down. Watch your feet.
+line	AckTrench	6	moving		In the trench. Head down.	Into the trench. Heads down.
+line	AckTrench	7	calm		Yes, trench. I go there.	Yes, the trench. I'm going there.
+line	AckFire	0	calm	we	We have place. Wait.	We've got the place. Wait.
+line	AckFire	1	calm	we	Okay, we prepare.	Okay, we're preparing.
+line	AckFire	3	moving	we	Yes. Give us moment.	Yes. Give us a moment.
+line	AckFire	4	calm		I see where. Wait little.	I see where. Wait a little.
+line	AckFire	6	moving		Yes. Give me moment.	Yes. Give me a moment.
+line	AckFire	7	calm		Tamam, I see it. One minute.	Okay, I see it. One minute.
+line	VehicleAckMove	0	driving	we drives	Okay, we drive.	Okay, we're driving.
+line	VehicleAckMove	2	driving	we	Hold on, we going.	Hold on, we're going.
+line	VehicleAckMove	4	driving		Motor running. Going now.	Engine's running. Going now.
+line	VehicleAckMove	6	driving		Tamam, driving.	Okay, driving.
+line	VehicleAckMove	7	driving		Coming, abi, coming.	Coming, brother, coming.
+line	VehicleAckMove	10	driving		Motor is warm. Going.	The engine's warm. Going.
+line	VehicleAckMove	11	driving	untidy	Yes, abi, yes... one second... going.	Yes, brother, yes... one second... going.
+line	VehicleAckMove	12	driving		Dobro, dobro. I am moving.	Good, good. I'm moving.
+line	VehicleAckMove	14	driving		To {place}. Okay.	To {place}. Okay.
+line	VehicleAckMove	15	driving	we	Hold for something. We go.	Hold on to something. We're going.
+line	VehicleAckMove	16	driving		Already, already. Going.	Already on it. Going.
+line	VehicleAckMove	17	driving	untidy we	Polako... polako... okay. We go.	Easy... easy... okay. We're going.
+line	VehicleAckMove	18	driving		Aba, forward.	Right, forward.
+line	VehicleAckMove	19	driving		Go, go, my old one.	Go on, go, old girl.
+line	VehicleAckMove	20	driving	we	Kargi, slowly we go.	Good, we're going, slowly.
+line	VehicleAckMove	21	driving		Okay, okay. I drive.	Okay, okay. I'm driving.
+line	VehicleAckMove	22	driving		Tamam, tamam. I go.	Okay, okay. I'm going.
+line	VehicleAckMove	23	driving		On road now, abi.	On the road now, brother.
+line	VehicleAckMove	24	driving		Engine is good. I go now.	The engine's good. I'm going now.
+line	VehicleAckMove	25	driving		Evo, moving now.	There, moving now.
+line	VehicleAckMove	26	driving	we	Yes, yes. We go now.	Yes, yes. We're going now.
+line	VehicleAckMove	27	driving	drives	Good, good. Driver, we go.	Good, good. Driver, let's go.
+line	VehicleAckMove	28	driving	we	Dobro. We move.	Good. We're moving.
+line	VehicleAckMove	29	driving		Driver, forward. Slowly.	Driver, forward. Slowly.
+line	VehicleAckMove	30	driving		Okay, I am driving.	Okay, I'm driving.
+line	Unable	0	calm		Is not possible, Teacher.	It's not possible, Teacher.
+line	Unable	1	calm		No, it doesn't go.	No, it won't work.
+line	Unable	2	calm	we	This, we can't do. Sorry.	This, we can't do. Sorry.
+line	Unable	3	calm	we	We can't from here.	We can't do it from here.
+line	Unable	4	tired		From here it can't.	It can't be done from here.
+line	Unable	5	calm		From here, hayır. Not possible.	From here, no. It's not possible.
+line	Unable	6	calm		That goes not from here.	That can't be done from here.
+line	Paused	0	contact	we	We stopped work. We hide.	We've stopped work. We're hiding.
+line	Paused	1	contact		Here is not for work! Too dangerous!	You can't work here! Too dangerous!
+line	Paused	2	contact	we	Work waiting. We waiting.	The work's waiting. We're waiting.
+line	Paused	3	contact	we	Like this we no work! We can't!	We can't work like this! We can't!
+line	Paused	4	contact	we	We must leave it there.	We had to leave it there.
+line	Paused	5	contact	we	They not letting us work!	They're not letting us work!
+line	Paused	6	contact		The work must wait. They shoot.	The work has to wait. They're shooting.
+line	Paused	7	contact		Work stop. Too much fire here.	Work's stopped. Too much fire here.
+line	InPosition	0	calm	we	We came. We are here.	We've arrived. We're here.
+line	InPosition	3	calm	we	Here we stay.	We're staying here.
+line	InPosition	5	calm	we	We ready here. We watching.	We're ready here. We're watching.
+line	InPosition	7	relief	we	We arrived, Teacher.	We've arrived, Teacher.
+line	InPosition	8	calm	we	Tamam, we here.	Okay, we're here.
+line	InPosition	9	calm	untidy	Here.	Here.
+line	InPosition	15	calm	we	We are there. We watch.	We're there. We're watching.
+line	VehicleInPosition	0	calm	we	We stopped. Is good place.	We've stopped. It's a good place.
+line	VehicleInPosition	3	calm	we drives	We stand here now.	We're standing here now.
+line	VehicleInPosition	4	calm	we	Stop, stop. ...We are here.	Stop, stop. ...We're here.
+line	VehicleInPosition	5	calm		At {place}. Motor working.	At {place}. Engine's running.
+line	VehicleInPosition	6	calm		Dobro. Here I stop.	Good. I'm stopping here.
+line	VehicleInPosition	7	calm		I stop here. Doors are open.	I'm stopping here. The doors are open.
+line	VehicleInPosition	8	calm		Tamam, I here. Motor is open.	Okay, I'm here. The engine's running.
+line	VehicleInPosition	9	calm		I stop here, abi. Waiting.	I'm stopping here, brother. Waiting.
+line	VehicleInPosition	10	calm		I am here. Here I am.	I'm here. Here I am.
+line	VehicleInPosition	11	calm		Evo me. Engine works.	Here I am. The engine's running.
+line	VehicleInPosition	12	calm		I am here. Car is good.	I'm here. The car's good.
+line	VehicleInPosition	13	calm		Here I wait. Okay.	I'm waiting here. Okay.
+line	VehicleInPosition	14	calm		I came. Who is for me?	I'm here. Who's coming with me?
+line	VehicleInPosition	15	calm	we	We are here. Bring them, bring them.	We're here. Bring them, bring them.
+line	VehicleInPosition	16	calm	drives	Stopped. Motor works.	Stopped. The engine's running.
+line	VehicleInPosition	17	calm	we	Dobro. We stand. We watch.	Good. Stopped. We're watching.
+line	VehicleInPosition	18	calm		Here I stand. Cannon is ready.	I'm standing here. The gun's ready.
+line	JointFire	1	contact		They shoot on everybody!	They're shooting at everybody!
+line	JointFire	3	contact		They shoot us all! All of us!	They're shooting at all of us! All of us!
+line	JointFire	5	contact		Everybody here, under fire!	Everybody here's under fire!
+line	JointFire	6	contact		Not only we! They shoot at all of us!	It's not just us! They're shooting at all of us!
+line	JointStuck	0	pinned		All of us, stuck here!	We're all stuck here!
+line	JointStuck	1	pinned		Nobody of us can't go!	None of us can go!
+line	JointStuck	2	pinned		Eyvah, all of us on ground!	Oh no, we're all on the ground!
+line	JointStuck	3	pinned		Nobody go! Everybody is stuck!	Nobody can go! Everybody's stuck!
+line	JointStuck	4	pinned		All teams, all! We can't from here!	All the teams, all of us! We can't get out of here!
+line	JointStuck	5	pinned		Not only us! All stuck!	It's not only us! They're all stuck!
+line	JointStuck	6	pinned		Not only we! Here lie all!	It's not just us! Everyone's pinned here!
+line	Engaged	0	contact	we	We fight also!	We're fighting too!
+line	Engaged	1	contact	we	We can't, they shoot on us!	We can't, they're shooting at us!
+line	Engaged	2	contact	we	Sorry, abi, we can't!	Sorry, brother, we can't!
+line	Engaged	3	contact	we	We no come! Here is fight!	We can't come! There's a fight here!
+line	Engaged	4	contact		By us also! Same thing!	Here too! The same thing!
+line	Engaged	5	contact		Here also shooting! Can't come!	They're shooting here too! Can't come!
+line	Engaged	6	contact	we	We cannot! They shoot also at us!	We can't! They're shooting at us too!
+line	Near	0	calm	we	Dzmao, we are close.	Brother, we're close.
+line	Near	1	contact	we	We are near you. Hold yourself.	We're near you. Hold on.
+line	Near	2	calm		Kardeşim, you not alone.	My brother, you're not alone.
+line	Near	3	contact	we	We are here! Close! You hear?	We're here! Close! Do you hear?
+line	Near	4	calm	we	Polako, we are next to you.	Easy, we're next to you.
+line	Near	5	contact	we	We very near! Hold on!	We're very near! Hold on!
+line	Near	6	contact	we	We are near! Hold on!	We're close! Hold on!
+line	Distant	0	calm	we	Far we are. I am sorry, dzmao.	We're too far. I'm sorry, brother.
+line	Distant	1	grief	we	We can't arrive on time.	We can't get there in time.
+line	Distant	2	contact		Too far for me! Somebody closer, go!	It's too far for me! Somebody closer, go!
+line	Distant	3	calm	we	We hear. We are far from you.	We hear you. We're far from you.
+line	Distant	4	calm		Far, too far. Who is closer?	Far, too far. Who's closer?
+line	Distant	6	calm		Too far. I come not so quick.	Too far. I can't get there that fast.
+line	Gone	0	grief		{unit}... | they are gone. Ghmerto.	{unit}... | they're gone. God.
+line	Gone	1	grief		{unit}... | nobody don't answer.	{unit}... | nobody's answering.
+line	Gone	2	grief		{unit}... | all dead. All of them dead.	{unit}... | they're all dead. All of them are dead.
+line	Gone	3	grief		{unit}... | all. All of them.	{unit}... | all of them. All.
+line	Gone	4	grief		{unit}... | gotovo. No more.	{unit}... | it's over. No more.
+line	Gone	5	grief		{unit}... | nobody left there. Nobody.	{unit}... | there's nobody left there. Nobody.
+line	Gone	6	grief		{unit}... | They are all dead. All.	{unit}... | They're all dead. All of them.
+line	CopyUrgent	0	command_urgent		{unit}, | I am here! Hold on!	{unit}, | I'm here! Hold on!
+line	CopyUrgent	1	command_urgent		{unit}, | stay with me!	{unit}, | stay with me!
+line	CopyUrgent	2	command_urgent		{unit}, | I know where you are!	{unit}, | I know where you are!
+line	CopyUrgent	3	command_urgent		{unit}, | don't stop talking!	{unit}, | don't stop talking!
+line	CopyUrgent	4	command_urgent		{unit}, | listen my voice!	{unit}, | listen to my voice!
+line	CopyContact	0	command		{unit}, | dobro. Keep looking.	{unit}, | good. Keep looking.
+line	CopyContact	1	command		{unit}, | I put that on map.	{unit}, | I've put it on the map.
+line	CopyContact	2	command		{unit}, | watch them for me.	{unit}, | watch them for me.
+line	CopyContact	3	command_urgent		{unit}, | pazi! Careful!	{unit}, | look out! Careful!
+line	CopyContact	4	command_urgent		{unit}, | don't lose them!	{unit}, | don't lose them!
+line	CopyWounded	0	command		{unit}, | do what you can.	{unit}, | do what you can.
+line	CopyWounded	1	command		{unit}, | I wrote that. Stay by radio.	{unit}, | I've written it down. Stay by the radio.
+line	CopyWounded	2	command_urgent		{unit}, | stop blood! First, blood!	{unit}, | stop the blood! The blood first!
+line	CopyWounded	3	command_urgent		{unit}, | take them away from there!	{unit}, | get them away from there!
+line	CopyWounded	4	command_urgent		{unit}, | they must not sleep!	{unit}, | don't let them sleep!
+line	CopyWounded	5	command		{unit}, | I heard. Stay with them.	{unit}, | I heard. Stay with them.
+line	CopyWounded	6	command		{unit}, | good, keep them warm.	{unit}, | good, keep them warm.
+line	CopyWounded	7	command_urgent		{unit}, | press hard where blood is! Press!	{unit}, | press hard where the blood is! Press!
+line	CopyIncoming	0	command		{unit}, | understood, shells.	{unit}, | understood, shells.
+line	CopyIncoming	1	command_urgent		{unit}, | stay down! All, down!	{unit}, | stay down! All of you, down!
+line	CopyIncoming	2	command_urgent		{unit}, | cover head!	{unit}, | cover your heads!
+line	CopyIncoming	3	command_urgent		{unit}, | wait until it stops!	{unit}, | wait until it stops!
+line	WellDone	0	command		{unit}, | you did good.	{unit}, | you did well.
+line	WellDone	1	command		{unit}, | drink water. Rest little.	{unit}, | drink some water. Rest a little.
+line	WellDone	2	command		{unit}, | I am proud on you.	{unit}, | I'm proud of you.
+line	WellDone	3	command		{unit}, | good. Keep each other.	{unit}, | good. Take care of each other.
+line	Check	0	command		{unit}, | here is Teacher.	{unit}, | this is Teacher.
+line	Check	1	command		{unit}, | you hear me?	{unit}, | do you hear me?
+line	Check	2	command		{unit}, | you are there?	{unit}, | are you there?
+line	Check	3	command		{unit}, | tell me how are you.	{unit}, | tell me how you are.
+line	Check	4	command		{unit}, | say me something.	{unit}, | say something to me.
+line	Check	5	command		{unit}, | Teacher is calling you.	{unit}, | this is Teacher calling you.
+line	Check	6	command		{unit}, | I don't hear you.	{unit}, | I can't hear you.
+line	CheckAgain	0	command_urgent		{unit}! | Answer me, ajde!	{unit}! | Answer me, come on!
+line	CheckAgain	1	command_urgent		{unit}, | {unit}, | talk to me!	{unit}, | {unit}, | talk to me!
+line	CheckAgain	2	command_urgent		{unit}, | somebody! Anybody!	{unit}, | somebody! Anybody!
+line	CheckAgain	3	command_urgent		{unit}, | don't do me this!	{unit}, | don't do this to me!
+line	CheckAgain	4	command_urgent		{unit}, | only one word!	{unit}, | just one word!
+line	CheckAgain	5	command_urgent		{unit}... | ajde, children. Ajde.	{unit}... | come on, children. Come on.
+line	Lost	0	command		{unit}... | they don't answer.	{unit}... | they're not answering.
+line	Lost	1	command		{unit}... | we lost them.	{unit}... | we've lost them.
+line	Lost	2	command		{unit}... | I don't hear them more.	{unit}... | I can't hear them anymore.
+line	Lost	3	command		{unit}... | God keep them.	{unit}... | God keep them.
+line	WarnTank	0	command_urgent		Everybody! Tank by {place}!	Everybody! There's a tank near {place}!
+line	WarnTank	1	command_urgent		Careful, all of you! They have tank!	Careful, all of you! They've got a tank!
+line	WarnTank	3	command		Everybody, listen. There is tank.	Everybody, listen. There's a tank.
+line	WarnTank	4	command		Somebody saw tank by {place}.	Somebody saw a tank near {place}.
+line	WarnArmour	0	command_urgent		Everybody! By {place}, armour! {place}!	Everybody! Near {place}, armor! {place}!
+line	WarnArmour	1	command_urgent		Careful! Armoured car, not ours!	Careful! An armored car, not ours!
+line	WarnArmour	2	command_urgent		Listen! Armour! {place}!	Listen! Armor! {place}!
+line	WarnArmour	3	command		Everybody, listen. They have armour.	Everybody, listen. They've got armor.
+line	WarnArmour	4	command		Armour is seen by {place}.	Armor's been seen near {place}.
+line	GroupPinned	0	command_urgent		All on {place}, stay down!	Everybody at {place}, stay down!
+line	GroupPinned	1	command_urgent		I know that you can't move! Hold on!	I know you can't move! Hold on!
+line	GroupPinned	3	command		I hear all. First one, then other.	I hear you all. One, then the next.
+line	GroupLost	0	command		We lose people on {place}.	We're losing people at {place}.
+line	GroupLost	2	command_urgent		They die on {place}! They die!	They're dying at {place}! They're dying!
+line	GroupLost	3	command		We lost one more team.	We've lost another team.
+line	TownTaken	0	command		Everybody, listen. We have {place}.	Everybody, listen. We have {place}.
+line	TownTaken	1	command		{place}... it is ours. You did it.	{place}... it's ours. You did it.
+line	TownTaken	2	command_urgent		We have it! We have {place}!	We've got it! We've got {place}!
+line	TownTaken	3	command		We hold {place}. Hvala svima.	We hold {place}. Thank you, all.
+line	TownLost	0	command		Everybody... we lost {place}.	Everybody... we've lost {place}.
+line	TownLost	1	command		We don't have no more {place}.	We don't have {place} anymore.
+line	TownLost	2	command_urgent		{place} is lost! Careful, all!	{place} is lost! Careful, everybody!
+line	BattleWon	0	relief		It is over. They go. We are here.	It's over. They're leaving. We're still here.
+line	BattleWon	1	tired		People... we won. We won.	People... we won. We won.
+line	BattleWon	2	command		Gotovo. This is again ours.	It's done. This is ours again.
+line	BattleLost	0	grief		Enough. Come home, everybody.	Enough. Come home, everybody.
+line	BattleLost	1	tired		We lost it. Take wounded. Go.	We've lost it. Take the wounded. Go.
+line	BattleLost	2	command		It is finish. All go back.	It's finished. Everybody go back.
+line	TownContested	0	command_urgent		We fight for {place}! Still!	We're fighting for {place}! Still!
+line	TownContested	1	command		On {place} they fight with us.	They're fighting us at {place}.
+line	AskWhere	0	command		From where?	Where from?
+line	AskWhere	1	command		{unit}, | from which side?	{unit}, | from which side?
+line	AskWhere	2	command		{unit}, | polako. Look, then tell me.	{unit}, | easy. Look, then tell me.
+line	AskWhere	3	command		Which side do they shoot, | {unit}?	Which side are they shooting from, | {unit}?
+line	AskWhere	4	command_urgent		{unit}, | where are they? Tell me!	{unit}, | where are they? Tell me!
+line	AskWhere	5	command_urgent		{unit}, | show me side! Any side!	{unit}, | give me a side! Any side!
+line	AnswerWhere	0	contact		There! {dir}! {dir}!	There! {dir}! {dir}!
+line	AnswerWhere	1	contact		{dir}! Yes! {dir}!	{dir}! Yes! {dir}!
+line	AnswerWhere	5	contact		There he is, {dir}! {dir} side, abi!	There he is, {dir}! {dir} side, brother!
+line	AnswerWhere	6	contact		I think {dir}... ki, ki, {dir}!	I think {dir}... yes, yes, {dir}!
+line	AnswerWhere	8	contact		{dir}! {dir}, I say!	{dir}! {dir}, I'm telling you!
+line	AnswerNoIdea	0	contact		I don't see nobody! Nobody!	I can't see anybody! Nobody!
+line	AnswerNoIdea	1	contact		I don't know nothing! I don't see him!	I don't know anything! I can't see him!
+line	AnswerNoIdea	2	contact	we	Not seeing him! Nobody seeing him!	I can't see him! Nobody can see him!
+line	AnswerNoIdea	3	pinned		Vaime, I don't know! Everywhere is sound!	Oh no, I don't know! The sound's everywhere!
+line	AnswerNoIdea	4	pinned		If I lift head, I am dead!	If I lift my head, I'm dead!
+line	AnswerNoIdea	5	contact		Sound there is, man yok!	I can hear him, but there's no one there!
+line	AnswerNoIdea	6	contact		From somewhere! I can't find him!	From somewhere! I can't find him!
+line	AnswerNoIdea	7	contact		I know it not! I see nobody!	I don't know! I can't see anybody!
+line	AskAgain	0	command		Again. Slowly.	Say again. Slowly.
+line	AskAgain	1	command		{unit}, | I didn't understand. Again.	{unit}, | I didn't understand. Again.
+line	AskAgain	2	command		{unit}, | you are breaking. Say again.	{unit}, | you're breaking up. Say again.
+line	AskAgain	3	command		Who was that? Say again.	Who was that? Say again.
+line	AskAgain	4	command_urgent		{unit}, | I don't hear you good! Again!	{unit}, | I can't hear you well! Again!
+line	AskAgain	5	command_urgent		{unit}, | once more! Louder!	{unit}, | once more! Louder!
+line	AgainManDown	0	hit		I told! He is hit, he is hit!	I told you! He's hit, he's hit!
+line	AgainManDown	1	desperate		He is hit, čoveče! Hit!	He's hit, man! Hit!
+line	AgainManDown	2	hit		Wounded, wounded! You not hear?	Wounded, wounded! Can't you hear?
+line	AgainManDown	3	desperate		Man is wounded! Ghmerto, listen!	A man's wounded! God, listen!
+line	AgainManDown	4	hit		One wounded, ljudi! One!	One wounded, people! One!
+line	AgainManDown	5	desperate		My friend, hit! How I say it?	My friend's hit! How do I say it?
+line	AgainManDown	6	hit		Wounded! I say, one wounded!	Wounded! I said, one wounded!
+line	AgainPinned	0	pinned	we	We no move, I said! No move!	We can't move, I said! We can't!
+line	AgainPinned	2	pinned		Stuck, stuck! Same, nothing change!	Stuck, stuck! Same, nothing's changed!
+line	AgainPinned	3	desperate		On ground, dzmao, on ground still!	On the ground, brother, still on the ground!
+line	AgainPinned	4	desperate	we	We can't nowhere! Do you hear me?	We can't go anywhere! Do you hear me?
+line	AgainPinned	5	pinned	we	Abi, I said it! We can't go!	Brother, I said it already! We can't go!
+line	AgainPinned	7	pinned		Stuck, I said! Stuck! Not one meter!	Stuck, I said! Stuck! Not one meter!
+line	AgainFire	0	contact	we	They shoot! Still they shoot us!	They're shooting! They're still shooting at us!
+line	AgainFire	1	contact	we	On us they shoot, I said! On us!	They're shooting at us, I said! At us!
+line	AgainFire	2	contact	we	Listen, listen! ...This to us!	Listen, listen! ...That's at us!
+line	AgainFire	3	desperate		You no hear? They shoot, vaime!	Can't you hear? They're shooting, oh no!
+line	AgainFire	4	contact		Shooting! What else I can say?	Shooting! What else can I say?
+line	AgainFire	5	desperate		They shooting, shooting! Not stopping!	They're shooting and shooting! They're not stopping!
+line	AgainFire	6	contact	we	Fire! On us! Now!	We're under fire! Us! Now!
+line	AgainArmour	0	contact		Armour! I say you, armour!	Armor! I'm telling you, armor!
+line	AgainArmour	1	contact		Armour, čoveče! Not ours!	Armor, man! Not ours!
+line	AgainArmour	2	contact		Armour! I look at it now!	Armor! I'm looking at it right now!
+line	AgainArmour	4	desperate		They have armour! Write that down!	They've got armor! Write it down!
+line	AgainArmour	5	contact		Armour, abi! Heavy one!	Armor, brother! A heavy one!
+line	AgainArmour	6	contact		Armour, I said! Heavy!	Armor, I said! Heavy!
+line	AgainContact	0	contact		Enemy! I say you, enemy!	Enemy! I'm telling you, enemy!
+line	AgainContact	1	contact		They are there! With my eyes I see!	They're there! I can see them with my own eyes!
+line	AgainContact	2	contact		Enemy there is! Enemy!	There's enemy there! Enemy!
+line	AgainContact	3	calm		Again I say. They are here.	I say again. They're here.
+line	AgainContact	4	contact		They are enemy! Enemy! You understand?	They're the enemy! The enemy! Do you understand?
+line	AgainContact	5	calm		Quiet, abi. I see them. Enemy.	Quiet, brother. I see them. Enemy.
+line	AgainContact	6	contact		Enemy, I said! I see them!	Enemy, I said! I can see them!
+line	AskMove	0	command		{unit}, | can you move?	{unit}, | can you move?
+line	AskMove	1	command		Can you go from there, | {unit}?	Can you get out of there, | {unit}?
+line	AskMove	2	command		{unit}, | is there way out?	{unit}, | is there a way out?
+line	AskMove	3	command		{unit}, | try little. Can you?	{unit}, | try a little. Can you?
+line	AskMove	4	command_urgent		{unit}, | can you go back? Yes or no?	{unit}, | can you go back? Yes or no?
+line	AskMove	5	command_urgent		{unit}, | tell me that you can move!	{unit}, | tell me you can move!
+line	AnswerCant	0	pinned	we	No! No, we can't! Where to go?	No! No, we can't! Go where?
+line	AnswerCant	1	pinned		Nema šanse! Cannot move!	No way! I can't move!
+line	AnswerCant	2	pinned	we	No, abi! We move, we dead!	No, brother! If we move, we're dead!
+line	AnswerCant	3	desperate	we	Vaime, no! They kill us!	Oh no, no! They'll kill us!
+line	AnswerCant	4	desperate	we	Impossible! Nobody can't stand up!	Impossible! Nobody can stand up!
+line	AnswerCant	5	pinned		Not possible! One step, not possible!	Not possible! Not even one step!
+line	AnswerCant	7	pinned		No! Cannot! Where to go?	No! I can't! Go where?
+line	AnswerCant	8	pinned		Impossible! I can not even look up!	Impossible! I can't even look up!
+line	AskHurt	0	command		How is he?	How is he?
+line	AskHurt	1	command		{unit}, | how bad?	{unit}, | how bad?
+line	AskHurt	2	command		{unit}, | he speaks with you?	{unit}, | is he talking to you?
+line	AskHurt	3	command		Tell me how is he, | {unit}.	Tell me how he is, | {unit}.
+line	AskHurt	4	command_urgent		{unit}, | he is alive? Tell me!	{unit}, | is he alive? Tell me!
+line	AskHurt	5	command_urgent		{unit}, | talk to him! Does he hear you?	{unit}, | talk to him! Can he hear you?
+line	AnswerHurt	0	relief		He speak. ...He speak with me!	He's talking. ...He's talking to me!
+line	AnswerHurt	1	tired		He says he is not hurt. He lies.	He says he's not hurt. He's lying.
+line	AnswerHurt	3	grief		He look at me. He no speak.	He's looking at me. He won't speak.
+line	AnswerHurt	4	grief		He breathes. Polako, brate... he breathes.	He's breathing. Easy, brother... he's breathing.
+line	AnswerHurt	5	contact		Eyes open. Open, abi, open!	His eyes are open. Open, brother, open!
+line	AnswerHurt	6	contact		Is alive! Cold hands, but alive!	He's alive! His hands are cold, but he's alive!
+line	AnswerHurt	7	grief		Bad. Very bad, abi. He shaking.	Bad. Very bad, brother. He's shaking.
+line	AnswerHurt	8	relief		He speaks. That is good, or?	He's talking. That's good, isn't it?
+line	AskSelf	0	command_urgent		{unit}, | you hear me?	{unit}, | can you hear me?
+line	AskSelf	1	command		{unit}, | speak to me. You are there?	{unit}, | talk to me. Are you there?
+line	AskSelf	2	command		{unit}... | say something, sine.	{unit}... | say something, son.
+line	AnswerSelf	0	tired		I hear, I hear. ...Still here I am.	I hear you, I hear you. ...I'm still here.
+line	AnswerSelf	1	tired		I am here. ...Hurts, but I am here.	I'm here. ...It hurts, but I'm here.
+line	AnswerSelf	2	tired		Here, abi. ...Don't go away.	I'm here, brother. ...Don't go away.
+line	AnswerSelf	3	tired		Ja, ja. ...I am still here.	Yes, yes. ...I'm still here.
+line	AnswerSelf	4	tired		I can move. ...Is cold, Teacher.	I can move. ...It's cold, Teacher.
+line	AnswerSelf	5	tired		I can move. ...Only come fast.	I can move. ...Just come quickly.
+line	AnswerSelf	6	tired		I hear you. ...I am cold, Teacher.	I hear you. ...I'm cold, Teacher.
+clip	Command/AskAgain0_0	1.32
+clip	Command/AskAgain1_1	1.86
+clip	Command/AskAgain2_1	2.24
+clip	Command/AskAgain3_0	2.12
+clip	Command/AskAgain4_1	2.32
+clip	Command/AskAgain5_1	1.48
+clip	Command/AskHurt0_0	0.72
+clip	Command/AskHurt1_1	0.64
+clip	Command/AskHurt2_1	1.2
+clip	Command/AskHurt3_0	1.0
+clip	Command/AskHurt4_1	1.36
+clip	Command/AskHurt5_1	1.84
+clip	Command/AskMove0_1	0.71
+clip	Command/AskMove1_0	1.08
+clip	Command/AskMove2_1	1.0
+clip	Command/AskMove3_1	1.52
+clip	Command/AskMove4_1	1.8
+clip	Command/AskMove5_1	1.24
+clip	Command/AskSelf0_1	0.96
+clip	Command/AskSelf1_1	1.64
+clip	Command/AskSelf2_1	1.12
+clip	Command/AskWhere0_0	0.6
+clip	Command/AskWhere1_1	1.12
+clip	Command/AskWhere2_1	2.6
+clip	Command/AskWhere3_0	1.42
+clip	Command/AskWhere4_1	1.64
+clip	Command/AskWhere5_1	2.15
+clip	Command/BattleLost0_0	2.44
+clip	Command/BattleLost1_0	2.28
+clip	Command/BattleLost2_0	2.04
+clip	Command/BattleWon0_0	2.52
+clip	Command/BattleWon1_0	2.59
+clip	Command/BattleWon2_0	2.56
+clip	Command/Check0_1	1.0
+clip	Command/Check1_1	0.83
+clip	Command/Check2_1	0.76
+clip	Command/Check3_1	1.12
+clip	Command/Check4_1	0.92
+clip	Command/Check5_1	1.08
+clip	Command/Check6_1	1.12
+clip	Command/CheckAgain0_1	1.0
+clip	Command/CheckAgain1_2	0.64
+clip	Command/CheckAgain2_1	1.6
+clip	Command/CheckAgain3_1	0.88
+clip	Command/CheckAgain4_1	1.0
+clip	Command/CheckAgain5_1	1.8
+clip	Command/CopyContact0_1	1.48
+clip	Command/CopyContact1_1	1.24
+clip	Command/CopyContact2_1	1.2
+clip	Command/CopyContact3_1	1.2
+clip	Command/CopyContact4_1	1.07
+clip	Command/CopyIncoming0_1	1.28
+clip	Command/CopyIncoming1_1	1.6
+clip	Command/CopyIncoming2_1	0.68
+clip	Command/CopyIncoming3_1	1.32
+clip	Command/CopyUrgent0_1	1.48
+clip	Command/CopyUrgent1_1	0.64
+clip	Command/CopyUrgent2_1	0.96
+clip	Command/CopyUrgent3_1	1.24
+clip	Command/CopyUrgent4_1	1.04
+clip	Command/CopyWounded0_1	0.92
+clip	Command/CopyWounded1_1	2.28
+clip	Command/CopyWounded2_1	1.36
+clip	Command/CopyWounded3_1	1.12
+clip	Command/CopyWounded4_1	1.24
+clip	Command/CopyWounded5_1	2.24
+clip	Command/CopyWounded6_1	1.52
+clip	Command/CopyWounded7_1	1.84
+clip	Command/GroupLost0_0_EastGate	1.88
+clip	Command/GroupLost0_0_Heights	1.8
+clip	Command/GroupLost0_0_Kilns	1.52
+clip	Command/GroupLost0_0_NorthPark	1.96
+clip	Command/GroupLost0_0_Quarry	1.72
+clip	Command/GroupLost0_0_RailYard	1.8
+clip	Command/GroupLost0_0_SaltMarket	1.96
+clip	Command/GroupLost0_0_SouthWorks	2.04
+clip	Command/GroupLost0_0_UnionSquare	2.04
+clip	Command/GroupLost0_0_WestWells	2.0
+clip	Command/GroupLost2_0_SaltMarket	2.8
+clip	Command/GroupLost2_0_UnionSquare	2.12
+clip	Command/GroupLost3_0	1.41
+clip	Command/GroupPinned0_0_EastGate	2.03
+clip	Command/GroupPinned0_0_Heights	1.68
+clip	Command/GroupPinned0_0_Kilns	2.28
+clip	Command/GroupPinned0_0_NorthPark	2.16
+clip	Command/GroupPinned0_0_Quarry	1.52
+clip	Command/GroupPinned0_0_RailYard	3.34
+clip	Command/GroupPinned0_0_SaltMarket	2.19
+clip	Command/GroupPinned0_0_SouthWorks	2.16
+clip	Command/GroupPinned0_0_UnionSquare	2.6
+clip	Command/GroupPinned0_0_WestWells	3.46
+clip	Command/GroupPinned1_0	2.04
+clip	Command/GroupPinned3_0	2.52
+clip	Command/Lost0_1	1.04
+clip	Command/Lost1_1	0.76
+clip	Command/Lost2_1	1.24
+clip	Command/Lost3_1	0.92
+clip	Command/Name18_0_ATteam01	0.93
+clip	Command/Name18_0_ATteam02	0.8
+clip	Command/Name18_0_ATteam03	0.96
+clip	Command/Name18_0_ATteam04	1.08
+clip	Command/Name18_0_ATteam05	1.0
+clip	Command/Name18_0_Abrams02	0.8
+clip	Command/Name18_0_Abrams03	0.96
+clip	Command/Name18_0_Abrams04	0.92
+clip	Command/Name18_0_Ambulance01	0.98
+clip	Command/Name18_0_Ambulance02	1.08
+clip	Command/Name18_0_Bus02	0.76
+clip	Command/Name18_0_Crew01	0.72
+clip	Command/Name18_0_Crew02	0.68
+clip	Command/Name18_0_Digger02	0.8
+clip	Command/Name18_0_Gazelle01	1.08
+clip	Command/Name18_0_Gazelle02	0.92
+clip	Command/Name18_0_MT-LB01	0.79
+clip	Command/Name18_0_MT-LB02	0.76
+clip	Command/Name18_0_MT-LB03	0.84
+clip	Command/Name18_0_MT-LB04	0.8
+clip	Command/Name18_0_Marksmen01	1.34
+clip	Command/Name18_0_Marksmen02	0.92
+clip	Command/Name18_0_Mortar01	0.9
+clip	Command/Name18_0_Mortar02	0.76
+clip	Command/Name18_0_Raiders01	1.04
+clip	Command/Name18_0_Raiders02	0.88
+clip	Command/Name18_0_Rescuecrew01	0.96
+clip	Command/Name18_0_Rescuecrew02	0.8
+clip	Command/Name18_0_RocketTruck01	1.56
+clip	Command/Name18_0_RocketTruck02	1.42
+clip	Command/Name18_0_SPG-901	1.11
+clip	Command/Name18_0_SPG-902	1.12
+clip	Command/Name18_0_Surveycrew01	1.02
+clip	Command/Name18_0_Surveycrew02	0.64
+clip	Command/Name18_0_T-6201	0.64
+clip	Command/Name18_0_T-6202	0.68
+clip	Command/Name18_0_T-6203	0.72
+clip	Command/Name18_0_T-6204	0.72
+clip	Command/Name18_0_Technical01	0.79
+clip	Command/Name18_0_Technical02	0.92
+clip	Command/Name18_0_Townguard01	0.72
+clip	Command/Name18_0_Townguard02	0.77
+clip	Command/Name18_0_Townguard03	1.04
+clip	Command/Name18_0_Townguard04	0.88
+clip	Command/Name18_0_Truck01	0.72
+clip	Command/Name18_0_Truck02	0.8
+clip	Command/Name18_0_Truck03	0.8
+clip	Command/Name18_0_Truck04	0.72
+clip	Command/Name18_0_Truck05	0.68
+clip	Command/Name18_0_Truck06	0.96
+clip	Command/Name18_0_Truck07	0.79
+clip	Command/Name18_0_Volunteers01	1.14
+clip	Command/Name18_0_Volunteers02	1.04
+clip	Command/Name18_0_Volunteers03	1.04
+clip	Command/Name18_0_Volunteers04	1.12
+clip	Command/Name18_0_Volunteers05	1.08
+clip	Command/Name18_0_Volunteers06	1.32
+clip	Command/Name18_0_Volunteers07	1.33
+clip	Command/Name18_0_Volunteers08	1.2
+clip	Command/Name18_0_Volunteers09	1.06
+clip	Command/Name19_0_ATteam01	0.84
+clip	Command/Name19_0_ATteam02	1.13
+clip	Command/Name19_0_ATteam03	1.16
+clip	Command/Name19_0_ATteam04	0.84
+clip	Command/Name19_0_ATteam05	0.84
+clip	Command/Name19_0_Abrams02	0.88
+clip	Command/Name19_0_Abrams03	0.84
+clip	Command/Name19_0_Ambulance01	0.96
+clip	Command/Name19_0_Ambulance02	0.96
+clip	Command/Name19_0_Bradley01	0.9
+clip	Command/Name19_0_Bradley02	0.84
+clip	Command/Name19_0_Bradley03	0.84
+clip	Command/Name19_0_Crew01	0.64
+clip	Command/Name19_0_Crew02	0.64
+clip	Command/Name19_0_Digger01	1.08
+clip	Command/Name19_0_Digger02	0.88
+clip	Command/Name19_0_Gazelle01	0.94
+clip	Command/Name19_0_Gazelle02	1.0
+clip	Command/Name19_0_MT-LB01	0.8
+clip	Command/Name19_0_MT-LB02	0.96
+clip	Command/Name19_0_MT-LB03	0.84
+clip	Command/Name19_0_MT-LB04	0.88
+clip	Command/Name19_0_Marksmen01	0.93
+clip	Command/Name19_0_Marksmen02	1.04
+clip	Command/Name19_0_Mortar01	0.92
+clip	Command/Name19_0_Mortar02	0.84
+clip	Command/Name19_0_Raiders01	1.04
+clip	Command/Name19_0_Raiders02	0.84
+clip	Command/Name19_0_Rescuecrew01	0.79
+clip	Command/Name19_0_Rescuecrew02	0.88
+clip	Command/Name19_0_RocketTruck01	1.19
+clip	Command/Name19_0_RocketTruck02	1.28
+clip	Command/Name19_0_SPG-901	1.04
+clip	Command/Name19_0_SPG-902	0.95
+clip	Command/Name19_0_Surveycrew01	0.8
+clip	Command/Name19_0_Surveycrew02	0.76
+clip	Command/Name19_0_T-6201	0.64
+clip	Command/Name19_0_T-6202	0.66
+clip	Command/Name19_0_T-6203	0.72
+clip	Command/Name19_0_T-6204	0.8
+clip	Command/Name19_0_T-90M01	1.12
+clip	Command/Name19_0_T-90M02	1.16
+clip	Command/Name19_0_T-90M03	1.24
+clip	Command/Name19_0_T-90M04	1.02
+clip	Command/Name19_0_Technical01	0.92
+clip	Command/Name19_0_Technical02	0.84
+clip	Command/Name19_0_Townguard01	0.72
+clip	Command/Name19_0_Townguard02	0.88
+clip	Command/Name19_0_Townguard03	0.88
+clip	Command/Name19_0_Townguard04	0.84
+clip	Command/Name19_0_Truck01	0.76
+clip	Command/Name19_0_Truck02	0.72
+clip	Command/Name19_0_Truck03	0.76
+clip	Command/Name19_0_Truck04	0.68
+clip	Command/Name19_0_Truck05	0.72
+clip	Command/Name19_0_Truck06	0.72
+clip	Command/Name19_0_Truck07	0.84
+clip	Command/Name19_0_Type9901	1.32
+clip	Command/Name19_0_Type9902	1.52
+clip	Command/Name19_0_Type9903	1.36
+clip	Command/Name19_0_Type9904	1.6
+clip	Command/Name19_0_Volunteers01	1.16
+clip	Command/Name19_0_Volunteers02	1.02
+clip	Command/Name19_0_Volunteers03	1.0
+clip	Command/Name19_0_Volunteers04	1.24
+clip	Command/Name19_0_Volunteers05	1.08
+clip	Command/Name19_0_Volunteers06	1.16
+clip	Command/Name19_0_Volunteers07	1.34
+clip	Command/Name19_0_Volunteers08	1.08
+clip	Command/Name19_0_Volunteers09	1.3
+clip	Command/Name44_0_ATteam01	1.04
+clip	Command/Name44_0_ATteam02	0.94
+clip	Command/Name44_0_ATteam03	0.88
+clip	Command/Name44_0_ATteam04	0.8
+clip	Command/Name44_0_Ambulance01	1.13
+clip	Command/Name44_0_Crew01	0.59
+clip	Command/Name44_0_Crew02	0.68
+clip	Command/Name44_0_Digger01	0.81
+clip	Command/Name44_0_MT-LB01	0.88
+clip	Command/Name44_0_MT-LB02	0.88
+clip	Command/Name44_0_MT-LB03	0.96
+clip	Command/Name44_0_MT-LB04	0.96
+clip	Command/Name44_0_Marksmen01	1.04
+clip	Command/Name44_0_Mortar01	0.95
+clip	Command/Name44_0_Rescuecrew01	0.92
+clip	Command/Name44_0_Surveycrew01	1.11
+clip	Command/Name44_0_Surveycrew02	0.72
+clip	Command/Name44_0_T-6201	0.71
+clip	Command/Name44_0_T-6202	0.6
+clip	Command/Name44_0_T-6203	0.68
+clip	Command/Name44_0_T-6204	0.92
+clip	Command/Name44_0_Technical01	0.91
+clip	Command/Name44_0_Technical02	0.92
+clip	Command/Name44_0_Townguard01	0.76
+clip	Command/Name44_0_Townguard02	0.76
+clip	Command/Name44_0_Townguard03	0.84
+clip	Command/Name44_0_Townguard04	0.88
+clip	Command/Name44_0_Truck01	0.68
+clip	Command/Name44_0_Truck02	0.64
+clip	Command/Name44_0_Truck03	0.72
+clip	Command/Name44_0_Truck04	0.72
+clip	Command/Name44_0_Truck05	0.76
+clip	Command/Name44_0_Truck06	1.16
+clip	Command/Name44_0_Truck07	0.76
+clip	Command/Name44_0_Volunteers01	1.32
+clip	Command/Name44_0_Volunteers02	1.2
+clip	Command/Name44_0_Volunteers03	1.08
+clip	Command/Name44_0_Volunteers04	1.04
+clip	Command/Name44_0_Volunteers05	1.08
+clip	Command/Name44_0_Volunteers06	0.92
+clip	Command/Name44_0_Volunteers07	1.13
+clip	Command/Name44_0_Volunteers08	1.32
+clip	Command/Name44_0_Volunteers09	1.08
+clip	Command/Name45_0_MT-LB01	0.9
+clip	Command/Name45_0_T-6201	0.8
+clip	Command/Name45_0_Volunteers01	1.1
+clip	Command/Name45_0_Volunteers05	1.04
+clip	Command/Name46_0_Volunteers01	1.46
+clip	Command/Name47_0_ATteam01	0.99
+clip	Command/Name47_0_ATteam02	0.72
+clip	Command/Name47_0_ATteam03	0.92
+clip	Command/Name47_0_ATteam04	0.92
+clip	Command/Name47_0_Crew01	0.58
+clip	Command/Name47_0_Digger01	1.04
+clip	Command/Name47_0_MT-LB01	0.96
+clip	Command/Name47_0_MT-LB02	0.72
+clip	Command/Name47_0_MT-LB03	0.76
+clip	Command/Name47_0_MT-LB04	0.84
+clip	Command/Name47_0_Marksmen01	0.95
+clip	Command/Name47_0_Mortar01	0.92
+clip	Command/Name47_0_Rescuecrew01	0.88
+clip	Command/Name47_0_Rescuecrew02	0.92
+clip	Command/Name47_0_Surveycrew01	0.8
+clip	Command/Name47_0_T-6201	0.76
+clip	Command/Name47_0_T-6202	0.72
+clip	Command/Name47_0_T-6203	0.68
+clip	Command/Name47_0_T-6204	0.76
+clip	Command/Name47_0_Technical01	0.92
+clip	Command/Name47_0_Townguard01	0.84
+clip	Command/Name47_0_Townguard02	0.8
+clip	Command/Name47_0_Townguard03	0.88
+clip	Command/Name47_0_Townguard04	0.8
+clip	Command/Name47_0_Truck01	0.68
+clip	Command/Name47_0_Truck02	0.72
+clip	Command/Name47_0_Truck03	0.76
+clip	Command/Name47_0_Truck04	0.76
+clip	Command/Name47_0_Truck05	0.76
+clip	Command/Name47_0_Truck06	0.64
+clip	Command/Name47_0_Truck07	0.79
+clip	Command/Name47_0_Volunteers01	1.16
+clip	Command/Name47_0_Volunteers02	1.12
+clip	Command/Name47_0_Volunteers03	1.04
+clip	Command/Name47_0_Volunteers04	0.96
+clip	Command/Name47_0_Volunteers05	1.12
+clip	Command/Name47_0_Volunteers06	0.96
+clip	Command/Name47_0_Volunteers07	1.2
+clip	Command/Name47_0_Volunteers08	1.28
+clip	Command/Name48_0_MT-LB01	1.0
+clip	Command/Name48_0_T-6201	0.8
+clip	Command/Name48_0_Volunteers01	1.07
+clip	Command/Name48_0_Volunteers02	1.04
+clip	Command/Name48_0_Volunteers03	1.16
+clip	Command/Name48_0_Volunteers05	1.12
+clip	Command/TownContested0_0_EastGate	2.56
+clip	Command/TownContested0_0_Heights	2.03
+clip	Command/TownContested0_0_Kilns	2.08
+clip	Command/TownContested0_0_NorthPark	2.27
+clip	Command/TownContested0_0_Quarry	2.0
+clip	Command/TownContested0_0_RailYard	2.64
+clip	Command/TownContested0_0_SaltMarket	2.52
+clip	Command/TownContested0_0_SouthWorks	2.6
+clip	Command/TownContested0_0_UnionSquare	2.12
+clip	Command/TownContested0_0_WestWells	2.44
+clip	Command/TownContested1_0_EastGate	2.48
+clip	Command/TownContested1_0_Heights	1.76
+clip	Command/TownContested1_0_Kilns	1.88
+clip	Command/TownContested1_0_NorthPark	1.56
+clip	Command/TownContested1_0_Quarry	1.84
+clip	Command/TownContested1_0_RailYard	1.8
+clip	Command/TownContested1_0_SaltMarket	2.04
+clip	Command/TownContested1_0_SouthWorks	2.32
+clip	Command/TownContested1_0_UnionSquare	2.0
+clip	Command/TownContested1_0_WestWells	2.24
+clip	Command/TownLost0_0_EastGate	2.28
+clip	Command/TownLost0_0_Heights	1.64
+clip	Command/TownLost0_0_Kilns	2.0
+clip	Command/TownLost0_0_NorthPark	2.88
+clip	Command/TownLost0_0_Quarry	1.96
+clip	Command/TownLost0_0_RailYard	2.6
+clip	Command/TownLost0_0_SaltMarket	2.12
+clip	Command/TownLost0_0_SouthWorks	2.76
+clip	Command/TownLost0_0_UnionSquare	2.48
+clip	Command/TownLost0_0_WestWells	2.12
+clip	Command/TownLost1_0_EastGate	1.92
+clip	Command/TownLost1_0_Heights	1.92
+clip	Command/TownLost1_0_Kilns	2.08
+clip	Command/TownLost1_0_NorthPark	2.32
+clip	Command/TownLost1_0_Quarry	2.32
+clip	Command/TownLost1_0_RailYard	2.36
+clip	Command/TownLost1_0_SaltMarket	1.8
+clip	Command/TownLost1_0_SouthWorks	1.68
+clip	Command/TownLost1_0_UnionSquare	2.36
+clip	Command/TownLost1_0_WestWells	1.48
+clip	Command/TownLost2_0_EastGate	2.24
+clip	Command/TownLost2_0_Heights	2.2
+clip	Command/TownLost2_0_Kilns	2.36
+clip	Command/TownLost2_0_NorthPark	2.44
+clip	Command/TownLost2_0_Quarry	2.36
+clip	Command/TownLost2_0_RailYard	2.39
+clip	Command/TownLost2_0_SaltMarket	2.88
+clip	Command/TownLost2_0_SouthWorks	2.73
+clip	Command/TownLost2_0_UnionSquare	2.76
+clip	Command/TownLost2_0_WestWells	2.48
+clip	Command/TownTaken0_0_EastGate	2.64
+clip	Command/TownTaken0_0_Heights	2.6
+clip	Command/TownTaken0_0_Kilns	2.8
+clip	Command/TownTaken0_0_NorthPark	2.4
+clip	Command/TownTaken0_0_Quarry	3.56
+clip	Command/TownTaken0_0_RailYard	2.92
+clip	Command/TownTaken0_0_SaltMarket	2.36
+clip	Command/TownTaken0_0_SouthWorks	2.68
+clip	Command/TownTaken0_0_UnionSquare	2.8
+clip	Command/TownTaken0_0_WestWells	3.0
+clip	Command/TownTaken1_0_EastGate	3.32
+clip	Command/TownTaken1_0_Heights	2.6
+clip	Command/TownTaken1_0_Kilns	2.93
+clip	Command/TownTaken1_0_NorthPark	2.88
+clip	Command/TownTaken1_0_Quarry	2.52
+clip	Command/TownTaken1_0_RailYard	2.48
+clip	Command/TownTaken1_0_SaltMarket	3.0
+clip	Command/TownTaken1_0_SouthWorks	3.12
+clip	Command/TownTaken1_0_UnionSquare	2.72
+clip	Command/TownTaken1_0_WestWells	3.4
+clip	Command/TownTaken2_0_EastGate	2.48
+clip	Command/TownTaken2_0_Heights	1.68
+clip	Command/TownTaken2_0_Kilns	2.12
+clip	Command/TownTaken2_0_NorthPark	2.56
+clip	Command/TownTaken2_0_Quarry	1.8
+clip	Command/TownTaken2_0_RailYard	3.16
+clip	Command/TownTaken2_0_SaltMarket	2.4
+clip	Command/TownTaken2_0_SouthWorks	2.16
+clip	Command/TownTaken2_0_UnionSquare	2.56
+clip	Command/TownTaken2_0_WestWells	2.48
+clip	Command/TownTaken3_0_EastGate	2.4
+clip	Command/TownTaken3_0_Heights	2.08
+clip	Command/TownTaken3_0_Kilns	2.64
+clip	Command/TownTaken3_0_NorthPark	2.72
+clip	Command/TownTaken3_0_Quarry	2.08
+clip	Command/TownTaken3_0_RailYard	3.24
+clip	Command/TownTaken3_0_SaltMarket	2.56
+clip	Command/TownTaken3_0_SouthWorks	2.32
+clip	Command/TownTaken3_0_UnionSquare	2.48
+clip	Command/TownTaken3_0_WestWells	2.68
+clip	Command/WarnArmour0_0_EastGate	2.8
+clip	Command/WarnArmour0_0_Heights	3.16
+clip	Command/WarnArmour0_0_Kilns	3.44
+clip	Command/WarnArmour0_0_NorthPark	3.27
+clip	Command/WarnArmour0_0_Quarry	2.8
+clip	Command/WarnArmour0_0_RailYard	3.48
+clip	Command/WarnArmour0_0_SaltMarket	3.4
+clip	Command/WarnArmour0_0_UnionSquare	3.16
+clip	Command/WarnArmour1_0	2.36
+clip	Command/WarnArmour2_0_Quarry	2.24
+clip	Command/WarnArmour2_0_UnionSquare	2.44
+clip	Command/WarnArmour3_0	2.68
+clip	Command/WarnArmour4_0_SaltMarket	2.36
+clip	Command/WarnArmour4_0_UnionSquare	2.24
+clip	Command/WarnTank0_0_EastGate	2.08
+clip	Command/WarnTank0_0_Heights	1.64
+clip	Command/WarnTank0_0_Kilns	1.88
+clip	Command/WarnTank0_0_RailYard	2.64
+clip	Command/WarnTank0_0_SouthWorks	2.64
+clip	Command/WarnTank0_0_UnionSquare	2.28
+clip	Command/WarnTank0_0_WestWells	2.28
+clip	Command/WarnTank1_0	2.48
+clip	Command/WarnTank3_0	2.28
+clip	Command/WarnTank4_0_NorthPark	2.56
+clip	Command/WarnTank4_0_SaltMarket	2.18
+clip	Command/WarnTank4_0_UnionSquare	2.36
+clip	Command/WellDone0_1	0.84
+clip	Command/WellDone1_1	1.96
+clip	Command/WellDone2_1	1.44
+clip	Command/WellDone3_1	1.6
+clip	GunnerA/AckBuilding6_0	2.44
+clip	GunnerA/AckHold10_0	1.8
+clip	GunnerA/AckHold6_0	2.6
+clip	GunnerA/AckMove18_0	1.36
+clip	GunnerA/AckMove21_0	3.28
+clip	GunnerA/AckRun6_0	1.56
+clip	GunnerA/AckTrench6_0	3.05
+clip	GunnerA/AckWork6_0	1.52
+clip	GunnerA/AckWork9_0	2.04
+clip	GunnerA/AgainArmour6_0	1.6
+clip	GunnerA/AgainContact6_0	2.16
+clip	GunnerA/AgainFire6_0	2.2
+clip	GunnerA/AgainManDown6_0	3.32
+clip	GunnerA/AgainPinned7_0	3.88
+clip	GunnerA/AmmoLow7_0	2.16
+clip	GunnerA/AmmoOut6_0	1.76
+clip	GunnerA/AnswerCant8_0	2.68
+clip	GunnerA/AnswerHurt8_0	3.12
+clip	GunnerA/AnswerNoIdea7_0	2.36
+clip	GunnerA/AnswerSelf3_0	3.36
+clip	GunnerA/AnswerWhere8_0_E	1.68
+clip	GunnerA/AnswerWhere8_0_N	1.6
+clip	GunnerA/AnswerWhere8_0_NE	2.12
+clip	GunnerA/AnswerWhere8_0_NW	2.12
+clip	GunnerA/AnswerWhere8_0_S	1.92
+clip	GunnerA/AnswerWhere8_0_SE	2.6
+clip	GunnerA/AnswerWhere8_0_SW	2.24
+clip	GunnerA/AnswerWhere8_0_W	1.76
+clip	GunnerA/Back6_0	2.68
+clip	GunnerA/ContactArmour18_0	1.64
+clip	GunnerA/ContactInfantry19_0	2.4
+clip	GunnerA/ContactInfantry20_0	3.28
+clip	GunnerA/ContactTank18_0	2.08
+clip	GunnerA/ContactTruck6_0	1.68
+clip	GunnerA/ContactTruck7_0	3.76
+clip	GunnerA/Distant6_0	2.52
+clip	GunnerA/Engaged6_0	2.52
+clip	GunnerA/FallBack18_0	3.36
+clip	GunnerA/FallBack20_0	3.56
+clip	GunnerA/Flanked6_0	2.56
+clip	GunnerA/From7_0_E	1.4
+clip	GunnerA/From7_0_N	1.88
+clip	GunnerA/From7_0_NE	2.0
+clip	GunnerA/From7_0_NW	2.12
+clip	GunnerA/From7_0_SE	2.18
+clip	GunnerA/From7_0_SW	2.16
+clip	GunnerA/From7_0_W	1.72
+clip	GunnerA/Gone6_1	3.02
+clip	GunnerA/Home6_0	4.92
+clip	GunnerA/InPosition15_0	1.8
+clip	GunnerA/Incoming6_0	2.46
+clip	GunnerA/Incoming7_0	2.52
+clip	GunnerA/JointFire6_0	3.64
+clip	GunnerA/JointStuck6_0	2.82
+clip	GunnerA/Killed6_0	5.57
+clip	GunnerA/KilledMore6_0	2.8
+clip	GunnerA/LastMan12_0	3.04
+clip	GunnerA/LastMan13_0	5.24
+clip	GunnerA/LastMen11_0	2.8
+clip	GunnerA/LastMen13_0	2.68
+clip	GunnerA/Losses8_0	2.2
+clip	GunnerA/ManDown18_0	3.24
+clip	GunnerA/ManDown19_0	3.48
+clip	GunnerA/Name20_0_Townguard01	0.84
+clip	GunnerA/Name20_0_Townguard03	1.0
+clip	GunnerA/Name21_0_Townguard01	0.64
+clip	GunnerA/Name21_0_Townguard03	0.8
+clip	GunnerA/Name49_0_Townguard01	0.64
+clip	GunnerA/Name51_0_Townguard01	0.68
+clip	GunnerA/Name51_0_Townguard03	0.76
+clip	GunnerA/Name52_0_Townguard01	0.72
+clip	GunnerA/Name52_0_Townguard03	1.04
+clip	GunnerA/Near6_0	1.82
+clip	GunnerA/NeedFire6_0	2.96
+clip	GunnerA/NeedHelp6_0	2.96
+clip	GunnerA/NeedMedic6_0	2.24
+clip	GunnerA/NeedMedic7_0	2.72
+clip	GunnerA/NeedSmoke6_0	3.0
+clip	GunnerA/Paused6_0	2.08
+clip	GunnerA/Pinned18_0	3.8
+clip	GunnerA/Pinned19_0	3.52
+clip	GunnerA/Quiet12_0	4.4
+clip	GunnerA/SelfHit3_0	3.52
+clip	GunnerA/Spent6_0	3.92
+clip	GunnerA/Surrounded6_0	2.52
+clip	GunnerA/Surrounded7_0	3.88
+clip	GunnerA/Swarmed6_0	1.94
+clip	GunnerA/TakingFire18_0_E	4.96
+clip	GunnerA/TakingFire18_0_N	4.32
+clip	GunnerA/TakingFire18_0_NE	3.72
+clip	GunnerA/TakingFire18_0_NW	3.56
+clip	GunnerA/TakingFire18_0_S	3.6
+clip	GunnerA/TakingFire18_0_SE	3.28
+clip	GunnerA/TakingFire18_0_SW	5.04
+clip	GunnerA/TakingFire18_0_W	4.4
+clip	GunnerA/TakingFireUnknown18_0	2.32
+clip	GunnerA/Unable6_0	1.6
+clip	GunnerA/WhereClose6_0	1.96
+clip	GunnerA/Wounded18_0_2	2.0
+clip	GunnerA/Wounded18_0_3	2.64
+clip	GunnerA/Wounded18_0_4	2.84
+clip	GunnerA/Wounded18_0_5	2.2
+clip	GunnerA/Wounded18_0_6	2.32
+clip	GunnerA/Wounded19_0_2	2.8
+clip	GunnerA/Wounded19_0_3	2.52
+clip	GunnerA/Wounded19_0_4	2.72
+clip	GunnerA/Wounded19_0_5	2.6
+clip	GunnerA/Wounded19_0_6	3.08
+clip	GunnerB/AckBuilding5_0	2.6
+clip	GunnerB/AckBuilding8_0	1.94
+clip	GunnerB/AckHold5_0	1.68
+clip	GunnerB/AckHold9_0	1.35
+clip	GunnerB/AckMove24_0	0.76
+clip	GunnerB/AckMove8_0	1.32
+clip	GunnerB/AckRun5_0	1.6
+clip	GunnerB/AckTrench5_0	2.04
+clip	GunnerB/AckWork5_0	1.76
+clip	GunnerB/AckWork8_0	2.0
+clip	GunnerB/AgainArmour5_0	1.4
+clip	GunnerB/AgainContact2_0	1.4
+clip	GunnerB/AgainFire2_0	2.32
+clip	GunnerB/AgainFire5_0	2.44
+clip	GunnerB/AgainManDown2_0	2.36
+clip	GunnerB/AgainManDown5_0	2.0
+clip	GunnerB/AgainPinned2_0	2.88
+clip	GunnerB/AmmoLow2_0	1.82
+clip	GunnerB/AmmoOut2_0	1.56
+clip	GunnerB/AmmoOut5_0	1.58
+clip	GunnerB/AnswerCant5_0	2.44
+clip	GunnerB/AnswerHurt5_0	1.71
+clip	GunnerB/AnswerNoIdea2_0	1.84
+clip	GunnerB/AnswerSelf2_0	2.12
+clip	GunnerB/AnswerWhere5_0_E	2.44
+clip	GunnerB/AnswerWhere5_0_N	2.38
+clip	GunnerB/AnswerWhere5_0_NE	2.73
+clip	GunnerB/AnswerWhere5_0_NW	2.76
+clip	GunnerB/AnswerWhere5_0_S	2.26
+clip	GunnerB/AnswerWhere5_0_SE	2.78
+clip	GunnerB/AnswerWhere5_0_SW	2.67
+clip	GunnerB/AnswerWhere5_0_W	2.13
+clip	GunnerB/Back5_0	2.08
+clip	GunnerB/ContactArmour2_0	1.58
+clip	GunnerB/ContactArmour5_0	1.47
+clip	GunnerB/ContactInfantry2_0	1.86
+clip	GunnerB/ContactInfantry5_0	1.88
+clip	GunnerB/ContactTank11_0	1.4
+clip	GunnerB/ContactTruck2_0	1.56
+clip	GunnerB/Distant2_0	2.33
+clip	GunnerB/Engaged5_0	1.98
+clip	GunnerB/FallBack5_0	1.44
+clip	GunnerB/Flanked5_0	2.54
+clip	GunnerB/From2_0_E	1.08
+clip	GunnerB/From2_0_N	1.42
+clip	GunnerB/From2_0_NE	1.52
+clip	GunnerB/From2_0_NW	1.4
+clip	GunnerB/From2_0_S	1.12
+clip	GunnerB/From2_0_SE	1.84
+clip	GunnerB/From2_0_SW	2.0
+clip	GunnerB/From2_0_W	1.08
+clip	GunnerB/Gone5_1	1.92
+clip	GunnerB/Home5_0	2.56
+clip	GunnerB/InPosition8_0	0.96
+clip	GunnerB/Incoming5_0	1.72
+clip	GunnerB/JointFire5_0	1.53
+clip	GunnerB/JointStuck5_0	2.28
+clip	GunnerB/Killed5_0	1.0
+clip	GunnerB/KilledMore5_0	2.16
+clip	GunnerB/LastMan8_0	2.44
+clip	GunnerB/LastMan9_0	2.2
+clip	GunnerB/LastMen2_0	1.66
+clip	GunnerB/Losses7_0	2.32
+clip	GunnerB/ManDown2_0	2.62
+clip	GunnerB/ManDown5_0	1.88
+clip	GunnerB/Name14_0_Townguard02	0.78
+clip	GunnerB/Name14_0_Townguard04	0.88
+clip	GunnerB/Name2_0_Townguard02	0.76
+clip	GunnerB/Name2_0_Townguard04	0.76
+clip	GunnerB/Name35_0_Townguard02	0.72
+clip	GunnerB/Name35_0_Townguard04	0.84
+clip	GunnerB/Name36_0_Townguard02	0.7
+clip	GunnerB/Name8_0_Townguard02	0.72
+clip	GunnerB/Name8_0_Townguard04	0.84
+clip	GunnerB/Near5_0	1.42
+clip	GunnerB/NeedFire5_0	2.2
+clip	GunnerB/NeedHelp5_0	3.59
+clip	GunnerB/NeedMedic2_0	1.72
+clip	GunnerB/NeedSmoke5_0	2.28
+clip	GunnerB/Paused5_0	1.51
+clip	GunnerB/Pinned5_0	3.52
+clip	GunnerB/Quiet2_0	2.2
+clip	GunnerB/SeeThem5_0	1.14
+clip	GunnerB/SelfHit2_0	3.32
+clip	GunnerB/Spent5_0	4.88
+clip	GunnerB/Surrounded2_0	1.72
+clip	GunnerB/Surrounded5_0	2.1
+clip	GunnerB/Swarmed5_0	1.92
+clip	GunnerB/TakingFire2_0_E	1.64
+clip	GunnerB/TakingFire2_0_N	2.04
+clip	GunnerB/TakingFire2_0_NE	1.92
+clip	GunnerB/TakingFire2_0_NW	2.23
+clip	GunnerB/TakingFire2_0_S	1.8
+clip	GunnerB/TakingFire2_0_SE	2.08
+clip	GunnerB/TakingFire2_0_SW	1.96
+clip	GunnerB/TakingFire2_0_W	1.66
+clip	GunnerB/TakingFireUnknown8_0	2.76
+clip	GunnerB/Unable5_0	1.72
+clip	GunnerB/WhereClose2_0	1.78
+clip	GunnerB/WhereClose5_0_E	1.52
+clip	GunnerB/WhereClose5_0_N	1.32
+clip	GunnerB/WhereClose5_0_NE	1.6
+clip	GunnerB/WhereClose5_0_NW	1.8
+clip	GunnerB/WhereClose5_0_S	1.36
+clip	GunnerB/WhereClose5_0_SE	1.64
+clip	GunnerB/WhereClose5_0_SW	1.9
+clip	GunnerB/WhereClose5_0_W	1.4
+clip	GunnerB/Wounded2_0_2	2.13
+clip	GunnerB/Wounded2_0_3	1.92
+clip	GunnerB/Wounded2_0_4	1.88
+clip	GunnerB/Wounded2_0_5	2.32
+clip	GunnerB/Wounded2_0_6	2.24
+clip	GunnerB/Wounded5_0_2	1.72
+clip	GunnerB/Wounded5_0_3	2.6
+clip	GunnerB/Wounded5_0_4	1.96
+clip	GunnerB/Wounded5_0_5	2.6
+clip	GunnerB/Wounded5_0_6	2.0
+clip	Medic/AckBuilding0_0	1.04
+clip	Medic/AckBuilding7_0	1.91
+clip	Medic/AckHold7_0	2.02
+clip	Medic/AckMove12_0	0.72
+clip	Medic/AckRun0_0	1.56
+clip	Medic/AckRun8_0	2.0
+clip	Medic/AckTrench0_0	1.08
+clip	Medic/AckTrench7_0	1.89
+clip	Medic/AckWork0_0	2.0
+clip	Medic/AckWork7_0	1.44
+clip	Medic/AgainArmour0_0	1.44
+clip	Medic/AgainContact0_0	2.52
+clip	Medic/AgainFire0_0	2.52
+clip	Medic/AgainFire3_0	1.52
+clip	Medic/AgainManDown0_0	3.66
+clip	Medic/AgainManDown3_0	2.05
+clip	Medic/AgainPinned3_0	2.88
+clip	Medic/AmmoLow3_0	2.67
+clip	Medic/AmmoOut0_0	2.52
+clip	Medic/AmmoOut3_0	2.32
+clip	Medic/AnswerCant3_0	1.84
+clip	Medic/AnswerCant7_0	2.36
+clip	Medic/AnswerHurt6_0	2.2
+clip	Medic/AnswerNoIdea6_0	2.43
+clip	Medic/AnswerSelf0_0	3.32
+clip	Medic/AnswerWhere6_0_E	2.0
+clip	Medic/AnswerWhere6_0_N	3.04
+clip	Medic/AnswerWhere6_0_NE	2.12
+clip	Medic/AnswerWhere6_0_NW	2.44
+clip	Medic/AnswerWhere6_0_S	2.2
+clip	Medic/AnswerWhere6_0_SE	2.56
+clip	Medic/AnswerWhere6_0_SW	2.79
+clip	Medic/AnswerWhere6_0_W	1.96
+clip	Medic/Back0_0	1.63
+clip	Medic/ContactArmour0_0	1.28
+clip	Medic/ContactInfantry6_0	1.92
+clip	Medic/ContactTank0_0	2.0
+clip	Medic/ContactTruck0_0	1.48
+clip	Medic/Distant3_0	2.36
+clip	Medic/Engaged0_0	1.12
+clip	Medic/FallBack6_0	2.48
+clip	Medic/Flanked0_0	2.44
+clip	Medic/From3_0_E	0.76
+clip	Medic/From3_0_N	1.0
+clip	Medic/From3_0_NE	1.2
+clip	Medic/From3_0_NW	1.28
+clip	Medic/From3_0_S	1.0
+clip	Medic/From3_0_SE	1.12
+clip	Medic/From3_0_SW	1.48
+clip	Medic/From3_0_W	1.16
+clip	Medic/Gone0_1	1.68
+clip	Medic/Home0_0	1.85
+clip	Medic/InPosition0_0	1.4
+clip	Medic/Incoming0_0	1.4
+clip	Medic/JointFire3_0	1.76
+clip	Medic/JointStuck0_0	1.4
+clip	Medic/Killed0_0	1.48
+clip	Medic/KilledMore0_0	0.68
+clip	Medic/LastMan0_0	3.12
+clip	Medic/LastMen7_0	2.64
+clip	Medic/Losses0_0	2.44
+clip	Medic/ManDown0_0	2.12
+clip	Medic/MedicHere0_0	1.84
+clip	Medic/MedicHere3_0	2.32
+clip	Medic/MedicHere6_0	2.28
+clip	Medic/MedicHere7_0	2.22
+clip	Medic/Name0_0_Ambulance01	1.11
+clip	Medic/Name0_0_Ambulance02	0.84
+clip	Medic/Name0_0_Rescuecrew01	0.96
+clip	Medic/Name0_0_Rescuecrew02	0.88
+clip	Medic/Name12_0_Rescuecrew01	1.12
+clip	Medic/Name29_0_Rescuecrew01	0.8
+clip	Medic/Name30_0_Rescuecrew01	1.06
+clip	Medic/Name6_0_Ambulance01	1.06
+clip	Medic/Name6_0_Ambulance02	1.04
+clip	Medic/Name6_0_Rescuecrew01	0.94
+clip	Medic/Name6_0_Rescuecrew02	0.92
+clip	Medic/Near3_0	2.08
+clip	Medic/NeedFire0_0	1.88
+clip	Medic/NeedHelp0_0	1.64
+clip	Medic/NeedSmoke0_0	2.29
+clip	Medic/Paused3_0	1.76
+clip	Medic/Pinned21_0	3.05
+clip	Medic/Pinned6_0	2.73
+clip	Medic/Quiet0_0	2.24
+clip	Medic/SeeThem3_0	1.35
+clip	Medic/SelfHit0_0	3.08
+clip	Medic/Spent0_0	2.54
+clip	Medic/Surrounded0_0	2.14
+clip	Medic/Surrounded3_0	2.32
+clip	Medic/Swarmed0_0	1.6
+clip	Medic/TakingFire0_0_E	1.4
+clip	Medic/TakingFire0_0_N	2.22
+clip	Medic/TakingFire0_0_NE	2.06
+clip	Medic/TakingFire0_0_NW	1.68
+clip	Medic/TakingFire0_0_S	1.52
+clip	Medic/TakingFire0_0_SE	1.6
+clip	Medic/TakingFire0_0_SW	1.6
+clip	Medic/TakingFire0_0_W	1.68
+clip	Medic/TakingFireUnknown0_0	2.16
+clip	Medic/Unable0_0	1.56
+clip	Medic/VehicleAckMove18_0	1.27
+clip	Medic/VehicleAckMove19_0	1.68
+clip	Medic/VehicleAckMove26_0	1.72
+clip	Medic/VehicleAckMove30_0	1.52
+clip	Medic/VehicleBurning0_0	2.56
+clip	Medic/VehicleHit7_0	2.92
+clip	Medic/VehicleHit8_0	1.72
+clip	Medic/VehicleInPosition14_0	1.52
+clip	Medic/VehicleInPosition15_0	2.09
+clip	Medic/VehicleInPosition16_0	1.63
+clip	Medic/VehicleInPosition7_0	1.77
+clip	Medic/WhereClose0_0	2.92
+clip	Medic/Wounded3_0_2	2.04
+clip	Medic/Wounded3_0_3	1.92
+clip	Medic/Wounded3_0_5	2.28
+clip	Medic/Wounded3_0_6	2.0
+clip	SquadA/AckBuilding0_0	1.32
+clip	SquadA/AckBuilding3_0	1.28
+clip	SquadA/AckBuilding7_0	2.12
+clip	SquadA/AckFire0_0	2.44
+clip	SquadA/AckFire3_0	3.48
+clip	SquadA/AckFire6_0	2.08
+clip	SquadA/AckHold0_0	2.32
+clip	SquadA/AckHold3_0	2.14
+clip	SquadA/AckHold7_0	2.4
+clip	SquadA/AckMove0_0	1.48
+clip	SquadA/AckMove12_0	1.44
+clip	SquadA/AckMove15_0	5.0
+clip	SquadA/AckMove3_0_EastGate	1.38
+clip	SquadA/AckMove3_0_Heights	1.68
+clip	SquadA/AckMove3_0_Kilns	1.2
+clip	SquadA/AckMove3_0_NorthPark	1.32
+clip	SquadA/AckMove3_0_Quarry	1.24
+clip	SquadA/AckMove3_0_RailYard	1.56
+clip	SquadA/AckMove3_0_SaltMarket	1.72
+clip	SquadA/AckMove3_0_SouthWorks	1.64
+clip	SquadA/AckMove3_0_UnionSquare	2.16
+clip	SquadA/AckMove3_0_WestWells	1.44
+clip	SquadA/AckMove6_0	3.36
+clip	SquadA/AckMove9_0	1.84
+clip	SquadA/AckRun0_0	1.68
+clip	SquadA/AckRun3_0_EastGate	2.24
+clip	SquadA/AckRun3_0_Heights	2.36
+clip	SquadA/AckRun3_0_Kilns	2.44
+clip	SquadA/AckRun3_0_NorthPark	2.72
+clip	SquadA/AckRun3_0_Quarry	2.16
+clip	SquadA/AckRun3_0_RailYard	2.16
+clip	SquadA/AckRun3_0_SaltMarket	2.2
+clip	SquadA/AckRun3_0_SouthWorks	2.28
+clip	SquadA/AckRun3_0_UnionSquare	2.04
+clip	SquadA/AckRun8_0	4.08
+clip	SquadA/AckTrench0_0	1.68
+clip	SquadA/AckTrench3_0	2.56
+clip	SquadA/AckTrench7_0	2.76
+clip	SquadA/AckWork0_0	2.88
+clip	SquadA/AckWork3_0	1.88
+clip	SquadA/AckWork7_0	2.16
+clip	SquadA/AgainArmour0_0	2.76
+clip	SquadA/AgainContact0_0	3.36
+clip	SquadA/AgainContact3_0	3.12
+clip	SquadA/AgainFire0_0	2.16
+clip	SquadA/AgainFire3_0	3.04
+clip	SquadA/AgainManDown0_0	3.68
+clip	SquadA/AgainManDown3_0	5.2
+clip	SquadA/AgainPinned0_0	2.84
+clip	SquadA/AgainPinned3_0	3.52
+clip	SquadA/AmmoLow0_0	2.52
+clip	SquadA/AmmoLow3_0	3.44
+clip	SquadA/AmmoOut0_0	2.76
+clip	SquadA/AmmoOut3_0	3.36
+clip	SquadA/AnswerCant0_0	2.96
+clip	SquadA/AnswerCant3_0	2.48
+clip	SquadA/AnswerCant7_0	3.56
+clip	SquadA/AnswerHurt0_0	3.88
+clip	SquadA/AnswerHurt3_0	3.12
+clip	SquadA/AnswerNoIdea0_0	2.48
+clip	SquadA/AnswerNoIdea3_0	3.44
+clip	SquadA/AnswerNoIdea6_0	2.56
+clip	SquadA/AnswerSelf0_0	5.2
+clip	SquadA/AnswerSelf4_0	3.72
+clip	SquadA/AnswerWhere0_0_E	2.84
+clip	SquadA/AnswerWhere0_0_N	2.28
+clip	SquadA/AnswerWhere0_0_NE	2.64
+clip	SquadA/AnswerWhere0_0_NW	2.92
+clip	SquadA/AnswerWhere0_0_S	2.84
+clip	SquadA/Back0_0	2.4
+clip	SquadA/Back3_0	2.84
+clip	SquadA/ContactArmour0_0	2.6
+clip	SquadA/ContactArmour16_0	5.84
+clip	SquadA/ContactArmour3_0	2.32
+clip	SquadA/ContactArmour6_0	2.64
+clip	SquadA/ContactInfantry0_0	3.12
+clip	SquadA/ContactInfantry15_0	6.22
+clip	SquadA/ContactInfantry3_0	1.92
+clip	SquadA/ContactInfantry6_0	2.64
+clip	SquadA/ContactTank0_0	1.88
+clip	SquadA/ContactTank3_0	1.88
+clip	SquadA/ContactTank6_0	3.2
+clip	SquadA/ContactTruck0_0	1.96
+clip	SquadA/ContactTruck3_0	3.04
+clip	SquadA/Distant0_0	2.72
+clip	SquadA/Distant3_0	2.12
+clip	SquadA/Engaged0_0	1.2
+clip	SquadA/Engaged3_0	2.16
+clip	SquadA/FallBack0_0	4.04
+clip	SquadA/FallBack3_0	2.0
+clip	SquadA/FallBack6_0	3.56
+clip	SquadA/Flanked0_0	3.52
+clip	SquadA/Flanked3_0	3.28
+clip	SquadA/From0_0_E	2.12
+clip	SquadA/From0_0_N	1.64
+clip	SquadA/From0_0_NE	2.32
+clip	SquadA/From0_0_NW	2.4
+clip	SquadA/From0_0_S	2.08
+clip	SquadA/From0_0_SE	2.48
+clip	SquadA/From0_0_SW	3.0
+clip	SquadA/From0_0_W	2.68
+clip	SquadA/Gone0_1	1.92
+clip	SquadA/Gone3_1	1.94
+clip	SquadA/Home0_0	3.76
+clip	SquadA/Home3_0	4.44
+clip	SquadA/InPosition0_0	2.68
+clip	SquadA/InPosition3_0	1.16
+clip	SquadA/Incoming0_0	1.56
+clip	SquadA/Incoming12_0	4.2
+clip	SquadA/Incoming3_0	3.12
+clip	SquadA/Incoming8_0	3.12
+clip	SquadA/JointFire3_0	2.08
+clip	SquadA/JointStuck0_0	2.56
+clip	SquadA/JointStuck3_0	2.68
+clip	SquadA/Killed0_0	2.4
+clip	SquadA/Killed3_0	2.52
+clip	SquadA/KilledMore0_0	1.24
+clip	SquadA/KilledMore3_0	1.52
+clip	SquadA/LastMan0_0	2.8
+clip	SquadA/LastMan1_0	2.4
+clip	SquadA/LastMan2_0	4.46
+clip	SquadA/LastMan3_0	2.32
+clip	SquadA/LastMen0_0	2.32
+clip	SquadA/LastMen3_0	2.36
+clip	SquadA/LastMen6_0	2.84
+clip	SquadA/LastMen7_0	4.12
+clip	SquadA/Losses0_0	3.2
+clip	SquadA/Losses3_0	5.14
+clip	SquadA/Losses6_0	2.8
+clip	SquadA/ManDown0_0	2.8
+clip	SquadA/ManDown3_0	3.84
+clip	SquadA/ManDown6_0	3.92
+clip	SquadA/Name0_0_ATteam01	1.28
+clip	SquadA/Name0_0_Crew01	0.68
+clip	SquadA/Name0_0_Marksmen01	1.12
+clip	SquadA/Name0_0_Mortar01	1.16
+clip	SquadA/Name0_0_Surveycrew01	1.08
+clip	SquadA/Name0_0_Volunteers01	1.18
+clip	SquadA/Name0_0_Volunteers06	2.36
+clip	SquadA/Name12_0_ATteam01	1.52
+clip	SquadA/Name12_0_Marksmen01	1.56
+clip	SquadA/Name12_0_Surveycrew01	1.0
+clip	SquadA/Name12_0_Volunteers01	3.28
+clip	SquadA/Name12_0_Volunteers06	1.66
+clip	SquadA/Name23_0_Volunteers01	1.28
+clip	SquadA/Name29_0_ATteam01	0.84
+clip	SquadA/Name29_0_Surveycrew01	1.0
+clip	SquadA/Name29_0_Volunteers01	1.04
+clip	SquadA/Name29_0_Volunteers06	1.36
+clip	SquadA/Name30_0_Volunteers01	1.08
+clip	SquadA/Name31_0_Volunteers01	1.08
+clip	SquadA/Name38_0_Volunteers01	1.32
+clip	SquadA/Name39_0_Volunteers01	1.19
+clip	SquadA/Name6_0_ATteam01	1.16
+clip	SquadA/Name6_0_Crew01	0.72
+clip	SquadA/Name6_0_Marksmen01	1.08
+clip	SquadA/Name6_0_Mortar01	1.08
+clip	SquadA/Name6_0_Surveycrew01	1.04
+clip	SquadA/Name6_0_Volunteers01	1.32
+clip	SquadA/Name6_0_Volunteers06	1.48
+clip	SquadA/Near0_0	2.24
+clip	SquadA/Near3_0	2.88
+clip	SquadA/NeedFire0_0	2.36
+clip	SquadA/NeedFire3_0	2.92
+clip	SquadA/NeedHelp0_0	2.4
+clip	SquadA/NeedHelp3_0	3.32
+clip	SquadA/NeedMedic0_0	2.56
+clip	SquadA/NeedMedic3_0	2.36
+clip	SquadA/NeedSmoke3_0	2.32
+clip	SquadA/Paused0_0	2.56
+clip	SquadA/Paused3_0	2.36
+clip	SquadA/Pinned0_0	1.98
+clip	SquadA/Pinned21_0	2.47
+clip	SquadA/Pinned3_0	4.08
+clip	SquadA/Quiet0_0	3.4
+clip	SquadA/Quiet3_0	2.08
+clip	SquadA/SeeThem0_0	1.96
+clip	SquadA/SeeThem3_0	2.32
+clip	SquadA/SelfHit0_0	4.6
+clip	SquadA/SelfHit4_0	4.0
+clip	SquadA/Spent0_0	3.72
+clip	SquadA/Spent3_0	3.6
+clip	SquadA/Surrounded0_0	3.84
+clip	SquadA/Surrounded3_0	3.68
+clip	SquadA/Swarmed0_0	2.4
+clip	SquadA/Swarmed3_0	2.64
+clip	SquadA/TakingFire0_0_E	2.4
+clip	SquadA/TakingFire0_0_N	2.4
+clip	SquadA/TakingFire0_0_NE	2.48
+clip	SquadA/TakingFire0_0_NW	2.32
+clip	SquadA/TakingFire0_0_S	1.76
+clip	SquadA/TakingFire0_0_SE	2.32
+clip	SquadA/TakingFire0_0_SW	2.96
+clip	SquadA/TakingFire0_0_W	2.44
+clip	SquadA/TakingFireUnknown0_0	3.16
+clip	SquadA/TakingFireUnknown21_0	2.8
+clip	SquadA/TakingFireUnknown3_0	1.76
+clip	SquadA/TakingFireUnknown6_0	4.28
+clip	SquadA/TakingFireUnknown9_0	2.36
+clip	SquadA/Unable0_0	1.96
+clip	SquadA/Unable3_0	2.48
+clip	SquadA/Where0_0_E_100	1.92
+clip	SquadA/Where0_0_E_150	2.72
+clip	SquadA/Where0_0_E_200	2.36
+clip	SquadA/Where0_0_E_250	2.96
+clip	SquadA/Where0_0_E_50	1.84
+clip	SquadA/Where0_0_NE_100	2.4
+clip	SquadA/Where0_0_NE_150	1.68
+clip	SquadA/Where0_0_NE_200	2.72
+clip	SquadA/Where0_0_NE_250	1.52
+clip	SquadA/Where0_0_NE_50	1.88
+clip	SquadA/Where0_0_NW_100	2.08
+clip	SquadA/Where0_0_NW_150	2.72
+clip	SquadA/Where0_0_NW_200	2.44
+clip	SquadA/Where0_0_NW_250	3.16
+clip	SquadA/Where0_0_NW_50	2.16
+clip	SquadA/Where0_0_N_100	2.04
+clip	SquadA/Where0_0_N_150	1.28
+clip	SquadA/Where0_0_N_200	2.08
+clip	SquadA/Where0_0_N_250	2.36
+clip	SquadA/Where0_0_N_50	1.8
+clip	SquadA/Where0_0_SE_100	2.4
+clip	SquadA/Where0_0_SE_150	3.32
+clip	SquadA/Where0_0_SE_200	2.56
+clip	SquadA/Where0_0_SE_250	3.28
+clip	SquadA/Where0_0_SE_50	1.6
+clip	SquadA/Where0_0_SW_100	2.32
+clip	SquadA/Where0_0_SW_150	2.68
+clip	SquadA/Where0_0_SW_200	2.2
+clip	SquadA/Where0_0_SW_250	3.12
+clip	SquadA/Where0_0_SW_50	2.56
+clip	SquadA/Where0_0_S_100	2.2
+clip	SquadA/Where0_0_S_150	2.92
+clip	SquadA/Where0_0_S_200	2.44
+clip	SquadA/Where0_0_S_250	3.24
+clip	SquadA/Where0_0_S_50	2.32
+clip	SquadA/Where0_0_W_100	2.72
+clip	SquadA/Where0_0_W_150	1.96
+clip	SquadA/Where0_0_W_200	2.08
+clip	SquadA/Where0_0_W_250	2.8
+clip	SquadA/Where0_0_W_50	2.0
+clip	SquadA/Where6_0_100_E	3.24
+clip	SquadA/Where6_0_100_N	3.08
+clip	SquadA/Where6_0_100_NE	3.04
+clip	SquadA/Where6_0_100_NW	3.24
+clip	SquadA/Where6_0_100_S	3.12
+clip	SquadA/Where6_0_100_SE	3.72
+clip	SquadA/Where6_0_100_SW	3.96
+clip	SquadA/Where6_0_100_W	2.68
+clip	SquadA/Where6_0_150_E	2.42
+clip	SquadA/Where6_0_150_N	2.2
+clip	SquadA/Where6_0_150_NE	2.48
+clip	SquadA/Where6_0_150_NW	2.96
+clip	SquadA/Where6_0_150_S	2.08
+clip	SquadA/Where6_0_150_SE	5.4
+clip	SquadA/Where6_0_150_SW	2.72
+clip	SquadA/Where6_0_150_W	3.04
+clip	SquadA/Where6_0_200_E	3.52
+clip	SquadA/Where6_0_200_N	2.96
+clip	SquadA/Where6_0_200_NE	3.04
+clip	SquadA/Where6_0_200_NW	4.04
+clip	SquadA/Where6_0_200_S	3.08
+clip	SquadA/Where6_0_200_SE	2.88
+clip	SquadA/Where6_0_200_SW	3.72
+clip	SquadA/Where6_0_200_W	3.24
+clip	SquadA/Where6_0_250_E	3.8
+clip	SquadA/Where6_0_250_N	2.2
+clip	SquadA/Where6_0_250_NE	3.84
+clip	SquadA/Where6_0_250_NW	3.06
+clip	SquadA/Where6_0_250_S	2.6
+clip	SquadA/Where6_0_250_SE	4.8
+clip	SquadA/Where6_0_250_SW	3.56
+clip	SquadA/Where6_0_250_W	2.2
+clip	SquadA/Where6_0_50_E	3.56
+clip	SquadA/Where6_0_50_N	2.8
+clip	SquadA/Where6_0_50_NE	3.16
+clip	SquadA/Where6_0_50_NW	2.72
+clip	SquadA/Where6_0_50_S	2.64
+clip	SquadA/Where6_0_50_SE	2.68
+clip	SquadA/Where6_0_50_SW	2.92
+clip	SquadA/Where6_0_50_W	2.6
+clip	SquadA/WhereClose0_0	3.6
+clip	SquadA/WhereClose3_0	2.96
+clip	SquadA/Wounded0_0_2	2.84
+clip	SquadA/Wounded0_0_4	2.52
+clip	SquadA/Wounded0_0_6	3.04
+clip	SquadA/Wounded3_0_2	2.18
+clip	SquadA/Wounded3_0_3	2.36
+clip	SquadA/Wounded3_0_4	2.4
+clip	SquadA/Wounded3_0_5	2.04
+clip	SquadA/Wounded3_0_6	2.56
+clip	SquadA/Wounded6_0_2	2.88
+clip	SquadA/Wounded6_0_3	3.08
+clip	SquadA/Wounded6_0_4	3.32
+clip	SquadA/Wounded6_0_5	3.12
+clip	SquadA/Wounded6_0_6	2.92
+clip	SquadB/AckBuilding1_0	1.4
+clip	SquadB/AckBuilding4_0	1.7
+clip	SquadB/AckFire1_0	1.32
+clip	SquadB/AckFire4_0	2.09
+clip	SquadB/AckHold1_0	1.24
+clip	SquadB/AckHold4_0	1.76
+clip	SquadB/AckHold8_0	1.48
+clip	SquadB/AckMove10_0_EastGate	2.12
+clip	SquadB/AckMove10_0_NorthPark	2.08
+clip	SquadB/AckMove10_0_Quarry	1.64
+clip	SquadB/AckMove10_0_RailYard	1.8
+clip	SquadB/AckMove10_0_SaltMarket	2.48
+clip	SquadB/AckMove10_0_UnionSquare	2.16
+clip	SquadB/AckMove10_0_WestWells	2.08
+clip	SquadB/AckMove13_0_Kilns	4.96
+clip	SquadB/AckMove13_0_NorthPark	5.88
+clip	SquadB/AckMove13_0_Quarry	4.8
+clip	SquadB/AckMove13_0_RailYard	5.28
+clip	SquadB/AckMove13_0_SaltMarket	4.2
+clip	SquadB/AckMove13_0_UnionSquare	4.72
+clip	SquadB/AckMove16_0	2.04
+clip	SquadB/AckMove1_0	1.68
+clip	SquadB/AckMove4_0_EastGate	2.24
+clip	SquadB/AckMove4_0_Heights	1.96
+clip	SquadB/AckMove4_0_NorthPark	1.88
+clip	SquadB/AckMove4_0_Quarry	1.68
+clip	SquadB/AckMove4_0_RailYard	1.84
+clip	SquadB/AckMove4_0_SaltMarket	2.2
+clip	SquadB/AckMove4_0_SouthWorks	2.16
+clip	SquadB/AckMove4_0_UnionSquare	2.47
+clip	SquadB/AckMove4_0_WestWells	2.64
+clip	SquadB/AckMove7_0	1.89
+clip	SquadB/AckRun1_0	1.39
+clip	SquadB/AckRun4_0	2.32
+clip	SquadB/AckRun7_0	1.96
+clip	SquadB/AckTrench1_0	1.54
+clip	SquadB/AckTrench4_0	1.56
+clip	SquadB/AckWork1_0	1.92
+clip	SquadB/AckWork4_0	1.96
+clip	SquadB/AgainArmour4_0	2.56
+clip	SquadB/AgainContact1_0	2.64
+clip	SquadB/AgainContact4_0	3.27
+clip	SquadB/AgainFire1_0	2.28
+clip	SquadB/AgainFire4_0	2.36
+clip	SquadB/AgainManDown1_0	2.36
+clip	SquadB/AgainManDown4_0	2.36
+clip	SquadB/AgainPinned4_0	2.8
+clip	SquadB/AmmoLow1_0	2.28
+clip	SquadB/AmmoLow4_0	1.96
+clip	SquadB/AmmoOut1_0	2.44
+clip	SquadB/AmmoOut4_0	2.4
+clip	SquadB/AnswerCant1_0	2.36
+clip	SquadB/AnswerCant4_0	3.48
+clip	SquadB/AnswerHurt1_0	3.2
+clip	SquadB/AnswerHurt4_0	3.2
+clip	SquadB/AnswerNoIdea1_0	2.71
+clip	SquadB/AnswerNoIdea4_0	2.8
+clip	SquadB/AnswerSelf1_0	5.52
+clip	SquadB/AnswerSelf5_0	3.32
+clip	SquadB/AnswerWhere1_0_E	1.92
+clip	SquadB/AnswerWhere1_0_N	2.94
+clip	SquadB/AnswerWhere1_0_NE	1.8
+clip	SquadB/AnswerWhere1_0_NW	2.48
+clip	SquadB/AnswerWhere1_0_S	2.04
+clip	SquadB/AnswerWhere1_0_SE	2.16
+clip	SquadB/AnswerWhere1_0_SW	2.36
+clip	SquadB/AnswerWhere1_0_W	1.8
+clip	SquadB/Back1_0	2.08
+clip	SquadB/Back4_0	2.04
+clip	SquadB/ContactArmour12_0	1.04
+clip	SquadB/ContactArmour7_0	1.68
+clip	SquadB/ContactInfantry10_0	1.68
+clip	SquadB/ContactInfantry13_0	3.18
+clip	SquadB/ContactInfantry16_0	0.76
+clip	SquadB/ContactInfantry4_0	2.72
+clip	SquadB/ContactTank10_0	1.24
+clip	SquadB/ContactTank14_0	4.04
+clip	SquadB/ContactTank1_0	1.56
+clip	SquadB/ContactTank7_0	1.6
+clip	SquadB/ContactTruck1_0	2.12
+clip	SquadB/ContactTruck4_0	1.6
+clip	SquadB/Distant1_0	1.92
+clip	SquadB/Distant4_0	3.36
+clip	SquadB/Engaged1_0	1.6
+clip	SquadB/Engaged4_0	2.12
+clip	SquadB/FallBack10_0	1.84
+clip	SquadB/FallBack7_0	1.76
+clip	SquadB/Flanked1_0	2.84
+clip	SquadB/Flanked4_0	2.88
+clip	SquadB/From4_0_E	1.24
+clip	SquadB/From4_0_N	1.32
+clip	SquadB/From4_0_NE	2.03
+clip	SquadB/From4_0_NW	1.84
+clip	SquadB/From4_0_S	1.36
+clip	SquadB/From4_0_SE	1.56
+clip	SquadB/From4_0_SW	1.52
+clip	SquadB/From4_0_W	1.6
+clip	SquadB/Gone1_1	1.36
+clip	SquadB/Gone4_1	1.68
+clip	SquadB/Home1_0	1.98
+clip	SquadB/Home4_0	1.63
+clip	SquadB/InPosition7_0	1.4
+clip	SquadB/InPosition9_0	0.52
+clip	SquadB/Incoming1_0	2.36
+clip	SquadB/Incoming4_0	2.2
+clip	SquadB/JointFire1_0	1.52
+clip	SquadB/JointStuck1_0	2.04
+clip	SquadB/JointStuck4_0	2.24
+clip	SquadB/Killed1_0	1.12
+clip	SquadB/Killed4_0	2.1
+clip	SquadB/KilledMore1_0	1.4
+clip	SquadB/KilledMore4_0	2.2
+clip	SquadB/LastMan4_0	2.6
+clip	SquadB/LastMan5_0	2.64
+clip	SquadB/LastMan6_0	3.0
+clip	SquadB/LastMan7_0	2.28
+clip	SquadB/LastMen1_0	3.0
+clip	SquadB/LastMen4_0	2.88
+clip	SquadB/LastMen8_0	2.0
+clip	SquadB/LastMen9_0	2.32
+clip	SquadB/Losses1_0	2.76
+clip	SquadB/Losses4_0	3.28
+clip	SquadB/ManDown10_0	2.4
+clip	SquadB/ManDown12_0	1.96
+clip	SquadB/ManDown15_0	3.76
+clip	SquadB/Name13_0_ATteam02	1.24
+clip	SquadB/Name13_0_Crew02	0.8
+clip	SquadB/Name13_0_Volunteers02	1.32
+clip	SquadB/Name13_0_Volunteers07	1.32
+clip	SquadB/Name1_0_Crew02	0.64
+clip	SquadB/Name1_0_Marksmen02	1.12
+clip	SquadB/Name1_0_Mortar02	0.96
+clip	SquadB/Name1_0_Surveycrew02	0.84
+clip	SquadB/Name1_0_Volunteers02	1.2
+clip	SquadB/Name1_0_Volunteers07	1.15
+clip	SquadB/Name25_0_Volunteers02	1.28
+clip	SquadB/Name32_0_ATteam02	0.92
+clip	SquadB/Name32_0_Volunteers02	1.16
+clip	SquadB/Name32_0_Volunteers07	1.32
+clip	SquadB/Name33_0_Volunteers02	1.12
+clip	SquadB/Name34_0_Volunteers02	1.16
+clip	SquadB/Name40_0_Volunteers02	1.24
+clip	SquadB/Name7_0_ATteam02	1.0
+clip	SquadB/Name7_0_Crew02	0.73
+clip	SquadB/Name7_0_Marksmen02	1.04
+clip	SquadB/Name7_0_Mortar02	0.88
+clip	SquadB/Name7_0_Surveycrew02	0.91
+clip	SquadB/Name7_0_Volunteers02	1.08
+clip	SquadB/Name7_0_Volunteers07	1.24
+clip	SquadB/Near1_0	1.92
+clip	SquadB/NeedFire1_0	1.48
+clip	SquadB/NeedFire4_0	2.04
+clip	SquadB/NeedHelp1_0	2.19
+clip	SquadB/NeedHelp4_0	3.16
+clip	SquadB/NeedMedic1_0	1.68
+clip	SquadB/NeedMedic4_0	2.0
+clip	SquadB/NeedSmoke1_0	1.92
+clip	SquadB/NeedSmoke4_0	1.8
+clip	SquadB/Paused1_0	2.4
+clip	SquadB/Paused4_0	1.28
+clip	SquadB/Pinned10_0	2.6
+clip	SquadB/Pinned4_0	1.88
+clip	SquadB/Pinned7_0	2.4
+clip	SquadB/Quiet1_0	2.36
+clip	SquadB/Quiet4_0	3.06
+clip	SquadB/SeeThem1_0	2.2
+clip	SquadB/SeeThem4_0	1.88
+clip	SquadB/SelfHit1_0	3.16
+clip	SquadB/SelfHit5_0	3.44
+clip	SquadB/Spent1_0	1.48
+clip	SquadB/Spent4_0	1.24
+clip	SquadB/Surrounded1_0	3.2
+clip	SquadB/Surrounded4_0	3.52
+clip	SquadB/Swarmed1_0	1.64
+clip	SquadB/Swarmed4_0	2.76
+clip	SquadB/Swarmed7_0	1.8
+clip	SquadB/TakingFire3_0_E	3.8
+clip	SquadB/TakingFire3_0_N	2.6
+clip	SquadB/TakingFire3_0_NE	3.08
+clip	SquadB/TakingFire3_0_NW	3.64
+clip	SquadB/TakingFire3_0_S	3.16
+clip	SquadB/TakingFire3_0_SE	3.2
+clip	SquadB/TakingFire3_0_SW	3.8
+clip	SquadB/TakingFire3_0_W	3.6
+clip	SquadB/TakingFireUnknown10_0	2.7
+clip	SquadB/TakingFireUnknown1_0	2.84
+clip	SquadB/TakingFireUnknown4_0	1.9
+clip	SquadB/Unable1_0	1.8
+clip	SquadB/Unable4_0	1.24
+clip	SquadB/Where4_0_E_100	1.8
+clip	SquadB/Where4_0_E_150	1.4
+clip	SquadB/Where4_0_E_200	1.76
+clip	SquadB/Where4_0_E_250	1.32
+clip	SquadB/Where4_0_E_50	1.64
+clip	SquadB/Where4_0_NE_100	2.4
+clip	SquadB/Where4_0_NE_150	1.6
+clip	SquadB/Where4_0_NE_200	1.96
+clip	SquadB/Where4_0_NE_250	1.68
+clip	SquadB/Where4_0_NE_50	1.8
+clip	SquadB/Where4_0_NW_100	2.6
+clip	SquadB/Where4_0_NW_150	2.84
+clip	SquadB/Where4_0_NW_200	2.45
+clip	SquadB/Where4_0_NW_250	1.76
+clip	SquadB/Where4_0_NW_50	2.16
+clip	SquadB/Where4_0_N_100	1.84
+clip	SquadB/Where4_0_N_150	2.52
+clip	SquadB/Where4_0_N_200	1.8
+clip	SquadB/Where4_0_N_250	2.86
+clip	SquadB/Where4_0_N_50	1.6
+clip	SquadB/Where4_0_SE_100	2.28
+clip	SquadB/Where4_0_SE_150	2.92
+clip	SquadB/Where4_0_SE_200	2.24
+clip	SquadB/Where4_0_SE_250	1.72
+clip	SquadB/Where4_0_SE_50	2.57
+clip	SquadB/Where4_0_SW_100	2.08
+clip	SquadB/Where4_0_SW_150	2.8
+clip	SquadB/Where4_0_SW_200	2.36
+clip	SquadB/Where4_0_SW_250	1.56
+clip	SquadB/Where4_0_SW_50	2.42
+clip	SquadB/Where4_0_S_100	1.76
+clip	SquadB/Where4_0_S_150	1.44
+clip	SquadB/Where4_0_S_200	2.2
+clip	SquadB/Where4_0_S_50	2.3
+clip	SquadB/Where4_0_W_100	2.08
+clip	SquadB/Where4_0_W_150	2.28
+clip	SquadB/Where4_0_W_200	2.0
+clip	SquadB/Where4_0_W_250	1.36
+clip	SquadB/Where4_0_W_50	1.68
+clip	SquadB/Where7_0_100_E	2.64
+clip	SquadB/Where7_0_100_N	3.39
+clip	SquadB/Where7_0_100_NE	3.16
+clip	SquadB/Where7_0_100_NW	3.36
+clip	SquadB/Where7_0_100_S	2.56
+clip	SquadB/Where7_0_100_SE	3.04
+clip	SquadB/Where7_0_100_SW	3.2
+clip	SquadB/Where7_0_100_W	2.2
+clip	SquadB/Where7_0_150_E	2.44
+clip	SquadB/Where7_0_150_N	2.28
+clip	SquadB/Where7_0_150_NE	3.64
+clip	SquadB/Where7_0_150_NW	3.2
+clip	SquadB/Where7_0_150_S	2.68
+clip	SquadB/Where7_0_150_SE	3.48
+clip	SquadB/Where7_0_150_SW	2.6
+clip	SquadB/Where7_0_150_W	3.08
+clip	SquadB/Where7_0_200_E	2.25
+clip	SquadB/Where7_0_200_N	2.36
+clip	SquadB/Where7_0_200_NE	3.26
+clip	SquadB/Where7_0_200_NW	2.52
+clip	SquadB/Where7_0_200_S	2.64
+clip	SquadB/Where7_0_200_SE	3.0
+clip	SquadB/Where7_0_200_SW	3.04
+clip	SquadB/Where7_0_200_W	2.44
+clip	SquadB/Where7_0_250_E	2.16
+clip	SquadB/Where7_0_250_N	2.28
+clip	SquadB/Where7_0_250_NE	3.36
+clip	SquadB/Where7_0_250_NW	3.76
+clip	SquadB/Where7_0_250_S	1.96
+clip	SquadB/Where7_0_250_SE	2.6
+clip	SquadB/Where7_0_250_SW	3.28
+clip	SquadB/Where7_0_250_W	1.76
+clip	SquadB/Where7_0_50_E	2.16
+clip	SquadB/Where7_0_50_N	2.2
+clip	SquadB/Where7_0_50_NE	3.28
+clip	SquadB/Where7_0_50_NW	2.76
+clip	SquadB/Where7_0_50_S	2.64
+clip	SquadB/Where7_0_50_SE	2.76
+clip	SquadB/Where7_0_50_SW	2.52
+clip	SquadB/Where7_0_50_W	2.48
+clip	SquadB/WhereClose1_0	2.96
+clip	SquadB/WhereClose4_0_N	1.4
+clip	SquadB/WhereClose4_0_NE	1.72
+clip	SquadB/WhereClose4_0_NW	1.84
+clip	SquadB/WhereClose4_0_S	1.84
+clip	SquadB/WhereClose4_0_SE	2.12
+clip	SquadB/WhereClose4_0_SW	2.0
+clip	SquadB/WhereClose4_0_W	1.12
+clip	SquadB/Wounded10_0_2	2.52
+clip	SquadB/Wounded10_0_3	2.24
+clip	SquadB/Wounded10_0_4	1.96
+clip	SquadB/Wounded10_0_5	1.72
+clip	SquadB/Wounded10_0_6	2.2
+clip	SquadB/Wounded13_0_2	2.6
+clip	SquadB/Wounded13_0_3	3.84
+clip	SquadB/Wounded13_0_4	3.8
+clip	SquadB/Wounded13_0_5	2.84
+clip	SquadB/Wounded13_0_6	4.28
+clip	SquadB/Wounded16_0_2	3.08
+clip	SquadB/Wounded16_0_3	2.76
+clip	SquadB/Wounded16_0_4	3.68
+clip	SquadC/AckBuilding2_0	1.36
+clip	SquadC/AckBuilding5_0	1.56
+clip	SquadC/AckBuilding8_0	1.8
+clip	SquadC/AckFire7_0	2.04
+clip	SquadC/AckHold2_0	1.16
+clip	SquadC/AckHold5_0	1.6
+clip	SquadC/AckHold9_0	1.08
+clip	SquadC/AckMove11_0	1.6
+clip	SquadC/AckMove14_0	3.04
+clip	SquadC/AckMove17_0_EastGate	2.8
+clip	SquadC/AckMove17_0_Heights	3.17
+clip	SquadC/AckMove17_0_Kilns	2.95
+clip	SquadC/AckMove17_0_NorthPark	3.38
+clip	SquadC/AckMove17_0_Quarry	2.77
+clip	SquadC/AckMove17_0_RailYard	4.38
+clip	SquadC/AckMove17_0_SaltMarket	3.77
+clip	SquadC/AckMove17_0_SouthWorks	3.47
+clip	SquadC/AckMove17_0_UnionSquare	3.8
+clip	SquadC/AckMove24_0	0.92
+clip	SquadC/AckMove2_0	0.92
+clip	SquadC/AckMove5_0_EastGate	1.24
+clip	SquadC/AckMove5_0_NorthPark	1.12
+clip	SquadC/AckMove5_0_Quarry	1.08
+clip	SquadC/AckMove5_0_RailYard	1.64
+clip	SquadC/AckMove5_0_SaltMarket	1.44
+clip	SquadC/AckMove5_0_UnionSquare	1.28
+clip	SquadC/AckMove5_0_WestWells	1.24
+clip	SquadC/AckMove8_0	1.44
+clip	SquadC/AckRun2_0	1.28
+clip	SquadC/AckRun5_0	1.8
+clip	SquadC/AckTrench2_0	1.04
+clip	SquadC/AckTrench5_0	1.52
+clip	SquadC/AckWork2_0	1.32
+clip	SquadC/AckWork8_0	1.52
+clip	SquadC/AgainArmour2_0	2.38
+clip	SquadC/AgainContact2_0	1.27
+clip	SquadC/AgainContact5_0	2.05
+clip	SquadC/AgainFire2_0	1.88
+clip	SquadC/AgainFire5_0	2.28
+clip	SquadC/AgainManDown2_0	2.04
+clip	SquadC/AgainManDown5_0	2.12
+clip	SquadC/AgainPinned2_0	2.44
+clip	SquadC/AgainPinned5_0	2.16
+clip	SquadC/AmmoLow5_0	2.07
+clip	SquadC/AmmoOut2_0	1.6
+clip	SquadC/AmmoOut5_0	1.72
+clip	SquadC/AnswerCant2_0	2.36
+clip	SquadC/AnswerCant5_0	2.25
+clip	SquadC/AnswerHurt5_0	1.84
+clip	SquadC/AnswerHurt7_0	2.51
+clip	SquadC/AnswerNoIdea2_0	1.8
+clip	SquadC/AnswerNoIdea5_0	1.28
+clip	SquadC/AnswerSelf2_0	1.96
+clip	SquadC/AnswerSelf6_0	2.52
+clip	SquadC/AnswerWhere5_0_E	2.0
+clip	SquadC/AnswerWhere5_0_N	2.4
+clip	SquadC/AnswerWhere5_0_NE	2.92
+clip	SquadC/AnswerWhere5_0_NW	2.76
+clip	SquadC/AnswerWhere5_0_S	2.32
+clip	SquadC/AnswerWhere5_0_SE	2.71
+clip	SquadC/AnswerWhere5_0_SW	2.66
+clip	SquadC/AnswerWhere5_0_W	2.1
+clip	SquadC/Back2_0	1.87
+clip	SquadC/Back5_0	1.52
+clip	SquadC/ContactArmour2_0	1.64
+clip	SquadC/ContactArmour5_0	1.51
+clip	SquadC/ContactArmour8_0	2.2
+clip	SquadC/ContactInfantry11_0	2.2
+clip	SquadC/ContactInfantry14_0	3.9
+clip	SquadC/ContactInfantry5_0	2.0
+clip	SquadC/ContactInfantry8_0	1.52
+clip	SquadC/ContactTank2_0	1.26
+clip	SquadC/ContactTank8_0	1.38
+clip	SquadC/ContactTruck2_0	1.68
+clip	SquadC/ContactTruck5_0	1.76
+clip	SquadC/Distant2_0	2.46
+clip	SquadC/Engaged2_0	1.44
+clip	SquadC/Engaged5_0	1.72
+clip	SquadC/FallBack2_0	1.6
+clip	SquadC/FallBack5_0	1.96
+clip	SquadC/Flanked2_0	1.92
+clip	SquadC/Flanked5_0	2.31
+clip	SquadC/From2_0_E	1.18
+clip	SquadC/From2_0_N	1.26
+clip	SquadC/From2_0_NE	1.64
+clip	SquadC/From2_0_NW	1.4
+clip	SquadC/From2_0_S	1.04
+clip	SquadC/From2_0_SE	1.44
+clip	SquadC/From2_0_SW	1.6
+clip	SquadC/From2_0_W	1.36
+clip	SquadC/Gone2_1	1.6
+clip	SquadC/Gone5_1	1.64
+clip	SquadC/Home2_0	1.08
+clip	SquadC/Home5_0	2.32
+clip	SquadC/InPosition5_0	1.58
+clip	SquadC/InPosition8_0	1.04
+clip	SquadC/Incoming2_0	2.36
+clip	SquadC/Incoming5_0	1.68
+clip	SquadC/JointFire5_0	2.04
+clip	SquadC/JointStuck2_0	1.78
+clip	SquadC/JointStuck5_0	1.96
+clip	SquadC/Killed2_0	1.6
+clip	SquadC/Killed5_0	1.28
+clip	SquadC/KilledMore5_0	1.92
+clip	SquadC/LastMan10_0	2.4
+clip	SquadC/LastMan11_0	1.76
+clip	SquadC/LastMan8_0	2.32
+clip	SquadC/LastMan9_0	1.92
+clip	SquadC/LastMen10_0	1.84
+clip	SquadC/LastMen2_0	1.64
+clip	SquadC/LastMen5_0	2.08
+clip	SquadC/Losses5_0	2.36
+clip	SquadC/Losses7_0	2.41
+clip	SquadC/ManDown2_0	2.24
+clip	SquadC/ManDown5_0	1.78
+clip	SquadC/Name14_0_ATteam03	0.91
+clip	SquadC/Name14_0_Volunteers03	1.2
+clip	SquadC/Name27_0_Volunteers03	1.04
+clip	SquadC/Name2_0_Volunteers03	1.2
+clip	SquadC/Name2_0_Volunteers08	1.12
+clip	SquadC/Name35_0_Volunteers03	1.28
+clip	SquadC/Name35_0_Volunteers08	1.12
+clip	SquadC/Name36_0_Volunteers03	1.04
+clip	SquadC/Name42_0_Volunteers03	1.14
+clip	SquadC/Name8_0_ATteam03	0.87
+clip	SquadC/Name8_0_Volunteers03	1.08
+clip	SquadC/Name8_0_Volunteers08	1.08
+clip	SquadC/Near2_0	1.99
+clip	SquadC/Near5_0	1.44
+clip	SquadC/NeedFire2_0	1.84
+clip	SquadC/NeedFire5_0	2.16
+clip	SquadC/NeedHelp2_0	2.28
+clip	SquadC/NeedHelp5_0	2.88
+clip	SquadC/NeedMedic2_0	1.73
+clip	SquadC/NeedMedic5_0	1.91
+clip	SquadC/NeedSmoke2_0	1.48
+clip	SquadC/NeedSmoke5_0	2.36
+clip	SquadC/Paused2_0	1.92
+clip	SquadC/Paused5_0	1.44
+clip	SquadC/Pinned2_0	1.64
+clip	SquadC/Pinned5_0	2.98
+clip	SquadC/Quiet2_0	2.2
+clip	SquadC/Quiet5_0	2.16
+clip	SquadC/SeeThem2_0	1.2
+clip	SquadC/SeeThem5_0	1.3
+clip	SquadC/SelfHit2_0	3.24
+clip	SquadC/SelfHit6_0	3.44
+clip	SquadC/Spent2_0	1.84
+clip	SquadC/Spent5_0	2.56
+clip	SquadC/Surrounded2_0	2.14
+clip	SquadC/Swarmed2_0	2.2
+clip	SquadC/Swarmed5_0	1.65
+clip	SquadC/TakingFire9_0_E	1.68
+clip	SquadC/TakingFire9_0_N	1.84
+clip	SquadC/TakingFire9_0_NE	2.04
+clip	SquadC/TakingFire9_0_NW	1.95
+clip	SquadC/TakingFire9_0_S	2.36
+clip	SquadC/TakingFire9_0_SE	2.48
+clip	SquadC/TakingFire9_0_SW	2.4
+clip	SquadC/TakingFire9_0_W	1.76
+clip	SquadC/TakingFireUnknown11_0	1.96
+clip	SquadC/TakingFireUnknown17_0	3.3
+clip	SquadC/TakingFireUnknown8_0	2.6
+clip	SquadC/Unable2_0	1.24
+clip	SquadC/Unable5_0	1.67
+clip	SquadC/Where2_0_100_E	1.78
+clip	SquadC/Where2_0_100_N	2.02
+clip	SquadC/Where2_0_100_NE	1.92
+clip	SquadC/Where2_0_100_NW	1.86
+clip	SquadC/Where2_0_100_S	1.9
+clip	SquadC/Where2_0_100_SE	2.14
+clip	SquadC/Where2_0_100_SW	1.84
+clip	SquadC/Where2_0_100_W	1.68
+clip	SquadC/Where2_0_150_E	1.64
+clip	SquadC/Where2_0_150_N	1.71
+clip	SquadC/Where2_0_150_NE	1.7
+clip	SquadC/Where2_0_150_NW	1.26
+clip	SquadC/Where2_0_150_S	1.78
+clip	SquadC/Where2_0_150_SE	2.06
+clip	SquadC/Where2_0_150_SW	1.86
+clip	SquadC/Where2_0_150_W	1.34
+clip	SquadC/Where2_0_200_E	2.02
+clip	SquadC/Where2_0_200_N	2.1
+clip	SquadC/Where2_0_200_NE	1.74
+clip	SquadC/Where2_0_200_NW	2.06
+clip	SquadC/Where2_0_200_S	1.53
+clip	SquadC/Where2_0_200_SE	1.82
+clip	SquadC/Where2_0_200_SW	2.02
+clip	SquadC/Where2_0_200_W	1.73
+clip	SquadC/Where2_0_250_E	1.8
+clip	SquadC/Where2_0_250_N	1.4
+clip	SquadC/Where2_0_250_NE	1.74
+clip	SquadC/Where2_0_250_NW	1.76
+clip	SquadC/Where2_0_250_S	1.34
+clip	SquadC/Where2_0_250_SE	1.66
+clip	SquadC/Where2_0_250_SW	1.98
+clip	SquadC/Where2_0_250_W	2.0
+clip	SquadC/Where2_0_50_E	1.28
+clip	SquadC/Where2_0_50_N	1.62
+clip	SquadC/Where2_0_50_NE	1.7
+clip	SquadC/Where2_0_50_NW	1.78
+clip	SquadC/Where2_0_50_S	1.86
+clip	SquadC/Where2_0_50_SE	1.48
+clip	SquadC/Where2_0_50_SW	1.58
+clip	SquadC/Where2_0_50_W	1.6
+clip	SquadC/Where8_0_E_100	2.24
+clip	SquadC/Where8_0_E_150	2.27
+clip	SquadC/Where8_0_E_200	2.2
+clip	SquadC/Where8_0_E_250	2.04
+clip	SquadC/Where8_0_E_50	2.0
+clip	SquadC/Where8_0_NE_100	2.56
+clip	SquadC/Where8_0_NE_150	2.2
+clip	SquadC/Where8_0_NE_200	2.36
+clip	SquadC/Where8_0_NE_250	2.0
+clip	SquadC/Where8_0_NE_50	2.02
+clip	SquadC/Where8_0_NW_100	2.52
+clip	SquadC/Where8_0_NW_150	2.32
+clip	SquadC/Where8_0_NW_200	2.36
+clip	SquadC/Where8_0_NW_250	2.28
+clip	SquadC/Where8_0_NW_50	2.24
+clip	SquadC/Where8_0_N_100	2.44
+clip	SquadC/Where8_0_N_150	1.8
+clip	SquadC/Where8_0_N_200	2.16
+clip	SquadC/Where8_0_N_250	1.4
+clip	SquadC/Where8_0_N_50	1.92
+clip	SquadC/Where8_0_SE_100	2.44
+clip	SquadC/Where8_0_SE_150	2.0
+clip	SquadC/Where8_0_SE_200	2.64
+clip	SquadC/Where8_0_SE_250	2.08
+clip	SquadC/Where8_0_SE_50	2.48
+clip	SquadC/Where8_0_SW_100	2.44
+clip	SquadC/Where8_0_SW_150	1.96
+clip	SquadC/Where8_0_SW_200	2.36
+clip	SquadC/Where8_0_SW_250	2.44
+clip	SquadC/Where8_0_SW_50	2.08
+clip	SquadC/Where8_0_S_100	2.08
+clip	SquadC/Where8_0_S_150	1.84
+clip	SquadC/Where8_0_S_200	2.16
+clip	SquadC/Where8_0_S_250	1.8
+clip	SquadC/Where8_0_S_50	2.08
+clip	SquadC/Where8_0_W_100	2.2
+clip	SquadC/Where8_0_W_150	2.28
+clip	SquadC/Where8_0_W_200	2.4
+clip	SquadC/Where8_0_W_250	1.87
+clip	SquadC/Where8_0_W_50	2.0
+clip	SquadC/WhereClose2_0	1.44
+clip	SquadC/WhereClose5_0_N	1.12
+clip	SquadC/WhereClose5_0_S	1.36
+clip	SquadC/WhereClose5_0_SW	1.68
+clip	SquadC/WhereClose5_0_W	1.12
+clip	SquadC/Wounded2_0_2	2.26
+clip	SquadC/Wounded2_0_3	2.36
+clip	SquadC/Wounded2_0_4	2.16
+clip	SquadC/Wounded2_0_6	1.92
+clip	SquadC/Wounded5_0_2	1.8
+clip	SquadC/Wounded5_0_3	1.96
+clip	SquadC/Wounded5_0_4	1.84
+clip	SquadC/Wounded5_0_5	1.72
+clip	SquadC/Wounded5_0_6	2.04
+clip	SquadC/Wounded8_0_2	1.65
+clip	SquadC/Wounded8_0_3	1.6
+clip	SquadC/Wounded8_0_4	1.76
+clip	SquadC/Wounded8_0_5	1.84
+clip	SquadC/Wounded8_0_6	1.96
+clip	SquadD/AckBuilding0_0	1.29
+clip	SquadD/AckBuilding3_0	1.16
+clip	SquadD/AckBuilding7_0	2.11
+clip	SquadD/AckFire3_0	1.16
+clip	SquadD/AckFire6_0	1.76
+clip	SquadD/AckHold0_0	1.32
+clip	SquadD/AckHold3_0	1.2
+clip	SquadD/AckHold7_0	1.76
+clip	SquadD/AckMove0_0	1.09
+clip	SquadD/AckMove12_0	0.76
+clip	SquadD/AckMove15_0	3.74
+clip	SquadD/AckMove3_0_EastGate	1.16
+clip	SquadD/AckMove3_0_Heights	1.28
+clip	SquadD/AckMove3_0_NorthPark	1.42
+clip	SquadD/AckMove3_0_Quarry	1.08
+clip	SquadD/AckMove3_0_RailYard	1.56
+clip	SquadD/AckMove3_0_SaltMarket	1.64
+clip	SquadD/AckMove3_0_SouthWorks	1.4
+clip	SquadD/AckMove3_0_UnionSquare	1.68
+clip	SquadD/AckMove3_0_WestWells	1.48
+clip	SquadD/AckMove9_0	1.35
+clip	SquadD/AckRun0_0	1.52
+clip	SquadD/AckRun8_0	2.24
+clip	SquadD/AckTrench0_0	1.2
+clip	SquadD/AckTrench7_0	2.16
+clip	SquadD/AckWork0_0	2.15
+clip	SquadD/AckWork3_0	1.15
+clip	SquadD/AckWork7_0	2.04
+clip	SquadD/AgainArmour0_0	2.12
+clip	SquadD/AgainContact0_0	2.84
+clip	SquadD/AgainContact3_0	2.2
+clip	SquadD/AgainFire0_0	1.64
+clip	SquadD/AgainFire3_0	2.08
+clip	SquadD/AgainManDown0_0	2.24
+clip	SquadD/AgainPinned0_0	3.24
+clip	SquadD/AgainPinned3_0	2.0
+clip	SquadD/AmmoLow0_0	1.56
+clip	SquadD/AmmoLow3_0	3.07
+clip	SquadD/AmmoOut0_0	2.88
+clip	SquadD/AmmoOut3_0	2.27
+clip	SquadD/AnswerCant0_0	3.2
+clip	SquadD/AnswerCant7_0	2.4
+clip	SquadD/AnswerHurt0_0	2.44
+clip	SquadD/AnswerHurt6_0	3.16
+clip	SquadD/AnswerNoIdea0_0	2.08
+clip	SquadD/AnswerNoIdea3_0	3.0
+clip	SquadD/AnswerSelf0_0	3.56
+clip	SquadD/AnswerSelf4_0	3.28
+clip	SquadD/AnswerWhere6_0_E	1.84
+clip	SquadD/AnswerWhere6_0_N	2.16
+clip	SquadD/AnswerWhere6_0_NE	2.68
+clip	SquadD/AnswerWhere6_0_NW	3.04
+clip	SquadD/AnswerWhere6_0_S	2.84
+clip	SquadD/AnswerWhere6_0_SE	2.8
+clip	SquadD/AnswerWhere6_0_SW	2.84
+clip	SquadD/AnswerWhere6_0_W	2.59
+clip	SquadD/Back0_0	1.96
+clip	SquadD/Back3_0	1.6
+clip	SquadD/ContactArmour6_0	1.92
+clip	SquadD/ContactArmour9_0	2.88
+clip	SquadD/ContactInfantry0_0	1.56
+clip	SquadD/ContactInfantry15_0	5.05
+clip	SquadD/ContactInfantry6_0	1.56
+clip	SquadD/ContactTank3_0	1.29
+clip	SquadD/ContactTank6_0	3.19
+clip	SquadD/ContactTruck0_0	1.8
+clip	SquadD/ContactTruck3_0	1.96
+clip	SquadD/Distant3_0	2.0
+clip	SquadD/Engaged0_0	1.2
+clip	SquadD/Engaged3_0	2.0
+clip	SquadD/FallBack0_0	2.32
+clip	SquadD/FallBack6_0	1.96
+clip	SquadD/Flanked0_0	2.44
+clip	SquadD/Flanked3_0	1.68
+clip	SquadD/From3_0_E	0.92
+clip	SquadD/From3_0_N	1.04
+clip	SquadD/From3_0_NE	1.32
+clip	SquadD/From3_0_NW	1.36
+clip	SquadD/From3_0_S	1.24
+clip	SquadD/From3_0_SE	1.4
+clip	SquadD/From3_0_SW	1.68
+clip	SquadD/From3_0_W	0.92
+clip	SquadD/Gone0_1	1.76
+clip	SquadD/Gone3_1	1.52
+clip	SquadD/Home0_0	3.0
+clip	SquadD/Home3_0	1.56
+clip	SquadD/InPosition0_0	1.6
+clip	SquadD/InPosition3_0	0.84
+clip	SquadD/Incoming0_0	1.92
+clip	SquadD/JointFire3_0	1.64
+clip	SquadD/JointStuck0_0	1.88
+clip	SquadD/Killed0_0	1.32
+clip	SquadD/Killed3_0	3.02
+clip	SquadD/KilledMore0_0	0.72
+clip	SquadD/KilledMore3_0	1.52
+clip	SquadD/LastMan0_0	3.12
+clip	SquadD/LastMan1_0	2.04
+clip	SquadD/LastMen3_0	2.0
+clip	SquadD/LastMen6_0	2.12
+clip	SquadD/Losses3_0	2.64
+clip	SquadD/ManDown0_0	1.6
+clip	SquadD/ManDown3_0	2.2
+clip	SquadD/Name0_0_Volunteers04	1.12
+clip	SquadD/Name29_0_Volunteers04	1.16
+clip	SquadD/Name30_0_Volunteers04	1.16
+clip	SquadD/Name31_0_Volunteers04	1.2
+clip	SquadD/Name38_0_Volunteers04	1.2
+clip	SquadD/Name6_0_Volunteers04	1.04
+clip	SquadD/Near0_0	1.72
+clip	SquadD/Near3_0	2.76
+clip	SquadD/NeedFire0_0	1.96
+clip	SquadD/NeedFire3_0	1.72
+clip	SquadD/NeedHelp0_0	1.92
+clip	SquadD/NeedHelp3_0	2.56
+clip	SquadD/NeedMedic0_0	1.56
+clip	SquadD/NeedMedic3_0	2.2
+clip	SquadD/NeedSmoke3_0	1.48
+clip	SquadD/Paused0_0	1.92
+clip	SquadD/Paused3_0	2.28
+clip	SquadD/Pinned0_0	1.48
+clip	SquadD/Pinned21_0	2.29
+clip	SquadD/Pinned6_0	2.24
+clip	SquadD/Quiet0_0	2.48
+clip	SquadD/Quiet3_0	1.88
+clip	SquadD/SeeThem0_0	1.36
+clip	SquadD/SeeThem3_0	1.32
+clip	SquadD/SelfHit0_0	2.68
+clip	SquadD/SelfHit4_0	2.76
+clip	SquadD/Spent0_0	1.92
+clip	SquadD/Spent3_0	2.92
+clip	SquadD/Surrounded3_0	2.6
+clip	SquadD/Swarmed0_0	2.32
+clip	SquadD/Swarmed3_0	2.08
+clip	SquadD/TakingFire0_0_E	1.24
+clip	SquadD/TakingFire0_0_N	2.16
+clip	SquadD/TakingFire0_0_NE	2.36
+clip	SquadD/TakingFire0_0_NW	1.56
+clip	SquadD/TakingFire0_0_S	2.04
+clip	SquadD/TakingFire0_0_SE	1.92
+clip	SquadD/TakingFire0_0_SW	1.84
+clip	SquadD/TakingFire0_0_W	1.76
+clip	SquadD/TakingFireUnknown0_0	2.4
+clip	SquadD/TakingFireUnknown3_0	1.68
+clip	SquadD/TakingFireUnknown6_0	2.32
+clip	SquadD/Unable0_0	1.56
+clip	SquadD/Unable3_0	1.48
+clip	SquadD/Where0_0_E_100	2.08
+clip	SquadD/Where0_0_E_150	1.08
+clip	SquadD/Where0_0_E_200	1.56
+clip	SquadD/Where0_0_E_250	2.08
+clip	SquadD/Where0_0_E_50	1.56
+clip	SquadD/Where0_0_NE_100	2.2
+clip	SquadD/Where0_0_NE_150	2.52
+clip	SquadD/Where0_0_NE_200	1.6
+clip	SquadD/Where0_0_NE_250	1.56
+clip	SquadD/Where0_0_NE_50	1.96
+clip	SquadD/Where0_0_NW_100	2.48
+clip	SquadD/Where0_0_NW_150	2.52
+clip	SquadD/Where0_0_NW_200	2.12
+clip	SquadD/Where0_0_NW_250	1.64
+clip	SquadD/Where0_0_NW_50	2.08
+clip	SquadD/Where0_0_N_100	2.32
+clip	SquadD/Where0_0_N_150	1.52
+clip	SquadD/Where0_0_N_200	1.48
+clip	SquadD/Where0_0_N_250	2.36
+clip	SquadD/Where0_0_N_50	1.64
+clip	SquadD/Where0_0_SE_100	2.04
+clip	SquadD/Where0_0_SE_150	1.72
+clip	SquadD/Where0_0_SE_200	1.64
+clip	SquadD/Where0_0_SE_250	1.28
+clip	SquadD/Where0_0_SE_50	1.76
+clip	SquadD/Where0_0_SW_100	2.28
+clip	SquadD/Where0_0_SW_150	2.84
+clip	SquadD/Where0_0_SW_200	2.12
+clip	SquadD/Where0_0_SW_250	2.72
+clip	SquadD/Where0_0_SW_50	2.04
+clip	SquadD/Where0_0_S_100	1.6
+clip	SquadD/Where0_0_S_150	2.12
+clip	SquadD/Where0_0_S_200	1.76
+clip	SquadD/Where0_0_S_250	2.0
+clip	SquadD/Where0_0_S_50	1.52
+clip	SquadD/Where0_0_W_100	1.76
+clip	SquadD/Where0_0_W_150	2.52
+clip	SquadD/Where0_0_W_200	1.8
+clip	SquadD/Where0_0_W_250	2.36
+clip	SquadD/Where0_0_W_50	1.32
+clip	SquadD/WhereClose0_0	3.08
+clip	SquadD/WhereClose3_0	1.76
+clip	SquadD/Wounded0_0_2	1.92
+clip	SquadD/Wounded0_0_4	2.32
+clip	SquadD/Wounded0_0_5	2.8
+clip	SquadD/Wounded3_0_2	1.36
+clip	SquadD/Wounded3_0_3	1.72
+clip	SquadD/Wounded3_0_4	2.08
+clip	SquadD/Wounded3_0_5	1.8
+clip	SquadD/Wounded3_0_6	2.32
+clip	SquadE/AckBuilding1_0	1.28
+clip	SquadE/AckBuilding4_0	1.76
+clip	SquadE/AckFire1_0	1.4
+clip	SquadE/AckFire4_0	2.9
+clip	SquadE/AckHold1_0	1.2
+clip	SquadE/AckHold8_0	1.6
+clip	SquadE/AckMove13_0_EastGate	5.04
+clip	SquadE/AckMove13_0_Heights	5.14
+clip	SquadE/AckMove13_0_Kilns	5.44
+clip	SquadE/AckMove13_0_NorthPark	4.48
+clip	SquadE/AckMove13_0_Quarry	4.52
+clip	SquadE/AckMove13_0_RailYard	4.95
+clip	SquadE/AckMove13_0_SaltMarket	4.64
+clip	SquadE/AckMove13_0_SouthWorks	5.67
+clip	SquadE/AckMove13_0_UnionSquare	5.6
+clip	SquadE/AckMove13_0_WestWells	4.04
+clip	SquadE/AckMove16_0	1.48
+clip	SquadE/AckMove1_0	1.6
+clip	SquadE/AckMove7_0	1.71
+clip	SquadE/AckRun1_0	1.67
+clip	SquadE/AckRun4_0	2.36
+clip	SquadE/AckRun7_0	1.68
+clip	SquadE/AckTrench1_0	1.43
+clip	SquadE/AckTrench4_0	1.4
+clip	SquadE/AckWork1_0	2.04
+clip	SquadE/AckWork4_0	1.8
+clip	SquadE/AgainArmour4_0	3.08
+clip	SquadE/AgainContact1_0	2.56
+clip	SquadE/AgainContact4_0	2.56
+clip	SquadE/AgainFire1_0	2.2
+clip	SquadE/AgainFire4_0	2.56
+clip	SquadE/AgainManDown1_0	2.32
+clip	SquadE/AgainManDown4_0	2.16
+clip	SquadE/AgainPinned4_0	2.6
+clip	SquadE/AmmoLow1_0	2.2
+clip	SquadE/AmmoLow4_0	1.84
+clip	SquadE/AmmoOut1_0	2.48
+clip	SquadE/AmmoOut4_0	2.52
+clip	SquadE/AnswerCant1_0	2.28
+clip	SquadE/AnswerCant4_0	3.84
+clip	SquadE/AnswerHurt1_0	3.04
+clip	SquadE/AnswerHurt4_0	2.84
+clip	SquadE/AnswerNoIdea1_0	2.68
+clip	SquadE/AnswerNoIdea4_0	1.88
+clip	SquadE/AnswerSelf1_0	3.56
+clip	SquadE/AnswerSelf5_0	3.04
+clip	SquadE/AnswerWhere1_0_E	1.64
+clip	SquadE/AnswerWhere1_0_N	1.8
+clip	SquadE/AnswerWhere1_0_NE	2.32
+clip	SquadE/AnswerWhere1_0_NW	1.92
+clip	SquadE/AnswerWhere1_0_S	1.92
+clip	SquadE/AnswerWhere1_0_SE	1.56
+clip	SquadE/AnswerWhere1_0_SW	2.28
+clip	SquadE/AnswerWhere1_0_W	1.16
+clip	SquadE/Back1_0	2.08
+clip	SquadE/Back4_0	2.44
+clip	SquadE/ContactArmour10_0	1.36
+clip	SquadE/ContactArmour1_0	1.52
+clip	SquadE/ContactArmour7_0	1.56
+clip	SquadE/ContactInfantry4_0	2.48
+clip	SquadE/ContactInfantry7_0	1.24
+clip	SquadE/ContactTank10_0	2.03
+clip	SquadE/ContactTank14_0	4.9
+clip	SquadE/ContactTank1_0	1.52
+clip	SquadE/ContactTruck1_0	2.12
+clip	SquadE/ContactTruck4_0	1.64
+clip	SquadE/Distant1_0	1.68
+clip	SquadE/Distant4_0	3.12
+clip	SquadE/Engaged1_0	1.36
+clip	SquadE/Engaged4_0	2.04
+clip	SquadE/FallBack10_0	1.32
+clip	SquadE/FallBack7_0	2.16
+clip	SquadE/Flanked1_0	2.12
+clip	SquadE/Flanked4_0	3.2
+clip	SquadE/From1_0_E	2.2
+clip	SquadE/From1_0_N	1.44
+clip	SquadE/From1_0_NE	2.28
+clip	SquadE/From1_0_NW	1.96
+clip	SquadE/From1_0_S	2.2
+clip	SquadE/From1_0_SE	1.68
+clip	SquadE/From1_0_SW	1.88
+clip	SquadE/From1_0_W	1.88
+clip	SquadE/Gone1_1	1.44
+clip	SquadE/Gone4_1	1.64
+clip	SquadE/Home1_0	1.71
+clip	SquadE/Home4_0	1.36
+clip	SquadE/InPosition7_0	1.52
+clip	SquadE/InPosition9_0	0.44
+clip	SquadE/Incoming1_0	2.08
+clip	SquadE/Incoming9_0	1.92
+clip	SquadE/JointFire1_0	1.76
+clip	SquadE/JointStuck1_0	1.8
+clip	SquadE/JointStuck4_0	3.68
+clip	SquadE/Killed1_0	1.32
+clip	SquadE/Killed4_0	1.96
+clip	SquadE/KilledMore1_0	1.48
+clip	SquadE/KilledMore4_0	2.88
+clip	SquadE/LastMan4_0	2.88
+clip	SquadE/LastMan5_0	3.2
+clip	SquadE/LastMan6_0	3.16
+clip	SquadE/LastMen1_0	4.36
+clip	SquadE/LastMen4_0	3.16
+clip	SquadE/LastMen8_0	2.56
+clip	SquadE/Losses1_0	2.28
+clip	SquadE/Losses4_0	3.12
+clip	SquadE/ManDown10_0	2.04
+clip	SquadE/ManDown12_0	1.8
+clip	SquadE/ManDown15_0	3.64
+clip	SquadE/Name13_0_Volunteers05	1.52
+clip	SquadE/Name1_0_Volunteers05	1.04
+clip	SquadE/Name25_0_Volunteers05	1.44
+clip	SquadE/Name32_0_Volunteers05	1.36
+clip	SquadE/Name33_0_Volunteers05	1.24
+clip	SquadE/Name40_0_Volunteers05	1.32
+clip	SquadE/Name7_0_ATteam05	1.0
+clip	SquadE/Name7_0_Volunteers05	1.24
+clip	SquadE/Near1_0	2.36
+clip	SquadE/Near4_0	1.76
+clip	SquadE/NeedFire1_0	1.48
+clip	SquadE/NeedFire4_0	1.28
+clip	SquadE/NeedHelp1_0	2.24
+clip	SquadE/NeedHelp4_0	2.72
+clip	SquadE/NeedMedic1_0	2.16
+clip	SquadE/NeedMedic4_0	1.52
+clip	SquadE/NeedSmoke1_0	2.4
+clip	SquadE/NeedSmoke4_0	1.72
+clip	SquadE/Paused1_0	3.04
+clip	SquadE/Paused4_0	1.36
+clip	SquadE/Pinned10_0	3.48
+clip	SquadE/Pinned4_0	1.8
+clip	SquadE/Quiet1_0	2.64
+clip	SquadE/Quiet4_0	2.68
+clip	SquadE/SeeThem1_0	1.95
+clip	SquadE/SeeThem4_0	1.86
+clip	SquadE/SelfHit1_0	3.28
+clip	SquadE/SelfHit5_0	4.0
+clip	SquadE/Spent1_0	1.56
+clip	SquadE/Spent4_0	1.16
+clip	SquadE/Surrounded1_0	2.88
+clip	SquadE/Surrounded4_0	3.16
+clip	SquadE/Swarmed1_0	1.72
+clip	SquadE/Swarmed4_0	2.56
+clip	SquadE/Swarmed7_0	3.32
+clip	SquadE/TakingFire3_0_E	3.08
+clip	SquadE/TakingFire3_0_N	2.48
+clip	SquadE/TakingFire3_0_NE	2.84
+clip	SquadE/TakingFire3_0_NW	2.76
+clip	SquadE/TakingFire3_0_S	2.88
+clip	SquadE/TakingFire3_0_SE	3.96
+clip	SquadE/TakingFire3_0_SW	3.16
+clip	SquadE/TakingFire3_0_W	2.92
+clip	SquadE/TakingFireUnknown10_0	1.96
+clip	SquadE/TakingFireUnknown1_0	3.04
+clip	SquadE/TakingFireUnknown4_0	2.52
+clip	SquadE/Unable1_0	1.28
+clip	SquadE/Unable4_0	1.4
+clip	SquadE/Where4_0_E_100	1.76
+clip	SquadE/Where4_0_E_150	1.48
+clip	SquadE/Where4_0_E_200	1.56
+clip	SquadE/Where4_0_E_250	2.67
+clip	SquadE/Where4_0_E_50	1.68
+clip	SquadE/Where4_0_NE_100	2.56
+clip	SquadE/Where4_0_NE_150	1.68
+clip	SquadE/Where4_0_NE_200	2.36
+clip	SquadE/Where4_0_NE_250	1.84
+clip	SquadE/Where4_0_NE_50	1.62
+clip	SquadE/Where4_0_NW_100	2.6
+clip	SquadE/Where4_0_NW_150	1.72
+clip	SquadE/Where4_0_NW_200	2.28
+clip	SquadE/Where4_0_NW_250	2.64
+clip	SquadE/Where4_0_NW_50	1.66
+clip	SquadE/Where4_0_N_100	2.2
+clip	SquadE/Where4_0_N_150	1.52
+clip	SquadE/Where4_0_N_200	2.4
+clip	SquadE/Where4_0_N_250	1.4
+clip	SquadE/Where4_0_N_50	1.82
+clip	SquadE/Where4_0_SE_100	2.76
+clip	SquadE/Where4_0_SE_150	1.68
+clip	SquadE/Where4_0_SE_200	1.84
+clip	SquadE/Where4_0_SE_250	1.56
+clip	SquadE/Where4_0_SE_50	1.6
+clip	SquadE/Where4_0_SW_100	2.4
+clip	SquadE/Where4_0_SW_150	1.6
+clip	SquadE/Where4_0_SW_200	1.92
+clip	SquadE/Where4_0_SW_250	2.52
+clip	SquadE/Where4_0_SW_50	1.64
+clip	SquadE/Where4_0_S_100	2.12
+clip	SquadE/Where4_0_S_150	1.48
+clip	SquadE/Where4_0_S_200	2.0
+clip	SquadE/Where4_0_S_250	1.48
+clip	SquadE/Where4_0_S_50	1.6
+clip	SquadE/Where4_0_W_100	2.2
+clip	SquadE/Where4_0_W_150	2.64
+clip	SquadE/Where4_0_W_200	2.0
+clip	SquadE/Where4_0_W_250	2.36
+clip	SquadE/Where4_0_W_50	1.72
+clip	SquadE/WhereClose1_0	2.56
+clip	SquadE/WhereClose4_0_E	1.24
+clip	SquadE/WhereClose4_0_N	1.64
+clip	SquadE/WhereClose4_0_NE	1.36
+clip	SquadE/WhereClose4_0_NW	1.76
+clip	SquadE/WhereClose4_0_S	1.76
+clip	SquadE/WhereClose4_0_SE	1.76
+clip	SquadE/WhereClose4_0_SW	1.68
+clip	SquadE/WhereClose4_0_W	1.32
+clip	SquadE/Wounded10_0_2	1.84
+clip	SquadE/Wounded10_0_3	1.76
+clip	SquadE/Wounded10_0_4	2.24
+clip	SquadE/Wounded10_0_5	1.84
+clip	SquadE/Wounded10_0_6	1.92
+clip	SquadE/Wounded13_0_2	3.64
+clip	SquadE/Wounded13_0_3	4.4
+clip	SquadE/Wounded13_0_4	4.44
+clip	SquadE/Wounded13_0_5	4.52
+clip	SquadE/Wounded13_0_6	4.08
+clip	Tank/AckHold4_0	2.04
+clip	Tank/AckHold8_0	1.52
+clip	Tank/AckWork1_0	1.84
+clip	Tank/AckWork4_0	1.52
+clip	Tank/AgainArmour1_0	1.88
+clip	Tank/AgainArmour4_0	2.8
+clip	Tank/AgainContact4_0	2.24
+clip	Tank/AmmoLow1_0	2.03
+clip	Tank/AmmoLow4_0	2.2
+clip	Tank/AmmoOut1_0	2.4
+clip	Tank/AmmoOut4_0	2.64
+clip	Tank/ContactArmour1_0	1.52
+clip	Tank/ContactArmour7_0	2.04
+clip	Tank/ContactInfantry4_0	2.44
+clip	Tank/ContactTank1_0	1.44
+clip	Tank/ContactTank7_0	2.4
+clip	Tank/ContactTruck1_0	2.2
+clip	Tank/ContactTruck4_0	1.68
+clip	Tank/From1_0_E	1.6
+clip	Tank/From1_0_N	1.48
+clip	Tank/From1_0_NE	2.12
+clip	Tank/From1_0_NW	2.52
+clip	Tank/From1_0_S	1.88
+clip	Tank/From1_0_SE	1.92
+clip	Tank/From1_0_SW	1.92
+clip	Tank/From1_0_W	1.44
+clip	Tank/Gone4_1	1.57
+clip	Tank/Incoming4_0	1.76
+clip	Tank/Incoming9_0	2.72
+clip	Tank/Name13_0_T-6201	0.78
+clip	Tank/Name13_0_T-6202	0.79
+clip	Tank/Name13_0_T-6203	1.0
+clip	Tank/Name13_0_T-6204	1.04
+clip	Tank/Name1_0_Abrams02	0.86
+clip	Tank/Name1_0_Abrams03	0.92
+clip	Tank/Name1_0_Abrams04	0.95
+clip	Tank/Name1_0_T-6201	0.69
+clip	Tank/Name1_0_T-6202	0.68
+clip	Tank/Name1_0_T-6203	0.82
+clip	Tank/Name1_0_T-6204	0.72
+clip	Tank/Name1_0_T-90M01	0.99
+clip	Tank/Name1_0_T-90M02	1.26
+clip	Tank/Name1_0_T-90M03	1.3
+clip	Tank/Name1_0_T-90M04	1.18
+clip	Tank/Name1_0_Type9901	1.62
+clip	Tank/Name1_0_Type9902	1.39
+clip	Tank/Name1_0_Type9904	1.58
+clip	Tank/Name25_0_T-6201	0.76
+clip	Tank/Name32_0_T-6201	0.84
+clip	Tank/Name40_0_T-6201	1.0
+clip	Tank/Name7_0_Abrams01	0.96
+clip	Tank/Name7_0_Abrams02	0.88
+clip	Tank/Name7_0_Abrams03	0.93
+clip	Tank/Name7_0_Abrams04	0.98
+clip	Tank/Name7_0_T-6201	0.73
+clip	Tank/Name7_0_T-6202	0.8
+clip	Tank/Name7_0_T-6203	0.72
+clip	Tank/Name7_0_T-6204	0.82
+clip	Tank/Name7_0_T-90M01	1.2
+clip	Tank/Name7_0_T-90M02	1.17
+clip	Tank/Name7_0_T-90M03	1.52
+clip	Tank/Name7_0_Type9901	1.4
+clip	Tank/Name7_0_Type9902	1.44
+clip	Tank/Name7_0_Type9903	1.52
+clip	Tank/Name7_0_Type9904	1.63
+clip	Tank/Paused1_0	2.36
+clip	Tank/Paused4_0	1.52
+clip	Tank/Unable4_0	1.36
+clip	Tank/VehicleAckMove28_0	1.84
+clip	Tank/VehicleAckMove29_0	1.84
+clip	Tank/VehicleAckMove4_0	1.86
+clip	Tank/VehicleBurning1_0	1.6
+clip	Tank/VehicleBurning4_0	3.24
+clip	Tank/VehicleContact1_0_armour	2.44
+clip	Tank/VehicleContact1_0_infantry	1.8
+clip	Tank/VehicleContact1_0_tank	1.76
+clip	Tank/VehicleContact1_0_truck	1.04
+clip	Tank/VehicleContact4_0_armour	2.48
+clip	Tank/VehicleContact4_0_infantry	2.04
+clip	Tank/VehicleContact4_0_tank	2.57
+clip	Tank/VehicleContact4_0_truck	1.48
+clip	Tank/VehicleHit1_0	3.0
+clip	Tank/VehicleHit4_0	1.94
+clip	Tank/VehicleHit6_0	3.8
+clip	Tank/VehicleInPosition17_0	3.0
+clip	Tank/VehicleInPosition18_0	2.2
+clip	Tank/VehicleInPosition4_0	2.08
+clip	Tank/WhereClose1_0	2.16
+clip	Tank/WhereClose4_0_E	1.36
+clip	Tank/WhereClose4_0_N	1.16
+clip	Tank/WhereClose4_0_NE	1.8
+clip	Tank/WhereClose4_0_NW	1.72
+clip	Tank/WhereClose4_0_S	1.56
+clip	Tank/WhereClose4_0_SE	1.6
+clip	Tank/WhereClose4_0_SW	1.72
+clip	Tank/WhereClose4_0_W	1.32
+clip	TruckA/AckHold11_0	1.64
+clip	TruckA/AckHold5_0	1.76
+clip	TruckA/AckHold9_0	1.0
+clip	TruckA/AckWork10_0	2.32
+clip	TruckA/AckWork5_0	2.32
+clip	TruckA/AckWork8_0	1.76
+clip	TruckA/AgainArmour5_0	1.53
+clip	TruckA/AgainContact2_0	1.86
+clip	TruckA/AgainContact5_0	2.68
+clip	TruckA/ContactArmour5_0	1.3
+clip	TruckA/ContactArmour8_0	2.8
+clip	TruckA/ContactInfantry5_0	2.0
+clip	TruckA/ContactInfantry8_0	1.76
+clip	TruckA/ContactTank5_0	1.96
+clip	TruckA/ContactTank8_0	2.12
+clip	TruckA/ContactTruck2_0	1.42
+clip	TruckA/ContactTruck5_0	1.72
+clip	TruckA/From2_0_E	1.2
+clip	TruckA/From2_0_N	1.16
+clip	TruckA/From2_0_NE	1.78
+clip	TruckA/From2_0_NW	1.82
+clip	TruckA/From2_0_S	1.4
+clip	TruckA/From2_0_SE	1.84
+clip	TruckA/From2_0_SW	2.08
+clip	TruckA/From2_0_W	1.2
+clip	TruckA/From5_0_E	1.6
+clip	TruckA/From5_0_N	1.24
+clip	TruckA/From5_0_NE	1.98
+clip	TruckA/From5_0_NW	1.58
+clip	TruckA/From5_0_S	1.72
+clip	TruckA/From5_0_SE	1.64
+clip	TruckA/From5_0_SW	2.0
+clip	TruckA/From5_0_W	1.24
+clip	TruckA/Gone5_1	1.88
+clip	TruckA/Incoming11_0	1.72
+clip	TruckA/Incoming5_0	1.28
+clip	TruckA/Name27_0_Truck01	0.53
+clip	TruckA/Name27_0_Truck03	0.72
+clip	TruckA/Name28_0_Truck01	0.68
+clip	TruckA/Name28_0_Truck03	0.68
+clip	TruckA/Name2_0_Truck01	0.68
+clip	TruckA/Name2_0_Truck03	0.76
+clip	TruckA/Name2_0_Truck05	0.6
+clip	TruckA/Name2_0_Truck07	0.72
+clip	TruckA/Name35_0_Truck03	0.72
+clip	TruckA/Name8_0_Truck01	0.63
+clip	TruckA/Name8_0_Truck03	0.67
+clip	TruckA/Name8_0_Truck05	0.6
+clip	TruckA/Name8_0_Truck07	0.78
+clip	TruckA/Paused2_0	1.68
+clip	TruckA/Paused5_0	1.3
+clip	TruckA/Paused7_0	1.6
+clip	TruckA/Unable2_0	1.4
+clip	TruckA/Unable5_0	1.88
+clip	TruckA/VehicleAckMove10_0	1.6
+clip	TruckA/VehicleAckMove11_0	5.66
+clip	TruckA/VehicleAckMove22_0	1.62
+clip	TruckA/VehicleAckMove23_0	1.11
+clip	TruckA/VehicleAckMove24_0	1.68
+clip	TruckA/VehicleAckMove2_0	0.8
+clip	TruckA/VehicleAckMove6_0	1.0
+clip	TruckA/VehicleAckMove7_0	1.0
+clip	TruckA/VehicleBurning2_0	1.68
+clip	TruckA/VehicleHit2_0	2.96
+clip	TruckA/VehicleInPosition10_0	1.72
+clip	TruckA/VehicleInPosition5_0_EastGate	2.36
+clip	TruckA/VehicleInPosition5_0_Heights	1.88
+clip	TruckA/VehicleInPosition5_0_Kilns	2.16
+clip	TruckA/VehicleInPosition5_0_NorthPark	2.04
+clip	TruckA/VehicleInPosition5_0_Quarry	2.35
+clip	TruckA/VehicleInPosition5_0_RailYard	2.2
+clip	TruckA/VehicleInPosition5_0_SouthWorks	2.44
+clip	TruckA/VehicleInPosition5_0_UnionSquare	2.24
+clip	TruckA/VehicleInPosition8_0	1.96
+clip	TruckA/VehicleInPosition9_0	2.08
+clip	TruckA/WhereClose2_0	1.68
+clip	TruckA/WhereClose5_0_E	1.6
+clip	TruckA/WhereClose5_0_N	1.6
+clip	TruckA/WhereClose5_0_NE	1.72
+clip	TruckA/WhereClose5_0_NW	1.4
+clip	TruckA/WhereClose5_0_S	1.1
+clip	TruckA/WhereClose5_0_SE	1.88
+clip	TruckB/AckHold12_0	1.2
+clip	TruckB/AckHold1_0	1.0
+clip	TruckB/AckHold8_0	1.28
+clip	TruckB/AckWork11_0	1.96
+clip	TruckB/AckWork1_0	1.28
+clip	TruckB/AgainArmour1_0	1.76
+clip	TruckB/AgainArmour4_0	1.88
+clip	TruckB/AgainContact1_0	2.36
+clip	TruckB/ContactArmour10_0	1.32
+clip	TruckB/ContactArmour7_0	1.64
+clip	TruckB/ContactInfantry1_0	1.96
+clip	TruckB/ContactInfantry4_0	1.92
+clip	TruckB/ContactInfantry7_0	1.24
+clip	TruckB/ContactTank1_0	1.36
+clip	TruckB/ContactTank7_0	1.6
+clip	TruckB/ContactTruck1_0	1.96
+clip	TruckB/ContactTruck4_0	1.42
+clip	TruckB/From1_0_E	1.56
+clip	TruckB/From1_0_N	1.32
+clip	TruckB/From1_0_NE	1.76
+clip	TruckB/From1_0_NW	1.92
+clip	TruckB/From1_0_S	1.2
+clip	TruckB/From1_0_SE	1.72
+clip	TruckB/From1_0_SW	1.96
+clip	TruckB/From1_0_W	1.6
+clip	TruckB/From4_0_E	1.04
+clip	TruckB/From4_0_N	1.12
+clip	TruckB/From4_0_NE	1.8
+clip	TruckB/From4_0_NW	1.4
+clip	TruckB/From4_0_S	1.16
+clip	TruckB/From4_0_SE	1.52
+clip	TruckB/From4_0_SW	1.56
+clip	TruckB/From4_0_W	1.1
+clip	TruckB/Gone1_1	1.72
+clip	TruckB/Incoming4_0	1.56
+clip	TruckB/Incoming9_0	1.92
+clip	TruckB/Name1_0_Truck02	0.59
+clip	TruckB/Name1_0_Truck04	0.68
+clip	TruckB/Name1_0_Truck06	0.68
+clip	TruckB/Name25_0_Truck02	0.79
+clip	TruckB/Name32_0_Truck02	0.68
+clip	TruckB/Name7_0_Truck02	0.64
+clip	TruckB/Name7_0_Truck04	0.72
+clip	TruckB/Name7_0_Truck06	0.72
+clip	TruckB/Paused1_0	2.4
+clip	TruckB/Paused4_0	1.44
+clip	TruckB/Unable4_0	1.32
+clip	TruckB/VehicleAckMove12_0	2.4
+clip	TruckB/VehicleAckMove14_0_EastGate	1.52
+clip	TruckB/VehicleAckMove14_0_Heights	1.52
+clip	TruckB/VehicleAckMove14_0_Kilns	1.44
+clip	TruckB/VehicleAckMove14_0_NorthPark	1.5
+clip	TruckB/VehicleAckMove14_0_Quarry	1.87
+clip	TruckB/VehicleAckMove14_0_RailYard	1.88
+clip	TruckB/VehicleAckMove14_0_SaltMarket	1.84
+clip	TruckB/VehicleAckMove14_0_SouthWorks	1.8
+clip	TruckB/VehicleAckMove14_0_UnionSquare	3.53
+clip	TruckB/VehicleAckMove14_0_WestWells	1.68
+clip	TruckB/VehicleAckMove15_0	1.76
+clip	TruckB/VehicleAckMove16_0	1.4
+clip	TruckB/VehicleAckMove17_0	2.6
+clip	TruckB/VehicleAckMove21_0	1.56
+clip	TruckB/VehicleAckMove25_0	1.18
+clip	TruckB/VehicleBurning4_0	2.2
+clip	TruckB/VehicleHit4_0	1.68
+clip	TruckB/VehicleHit6_0	4.22
+clip	TruckB/VehicleInPosition11_0	1.52
+clip	TruckB/VehicleInPosition12_0	1.66
+clip	TruckB/VehicleInPosition13_0	1.76
+clip	TruckB/VehicleInPosition6_0	1.48
+clip	TruckB/WhereClose1_0	2.44
+clip	TruckB/WhereClose4_0_N	1.2
+clip	TruckB/WhereClose4_0_NW	1.78
+clip	TruckB/WhereClose4_0_S	1.36
+clip	TruckB/WhereClose4_0_SE	1.64
+clip	TruckB/WhereClose4_0_SW	1.64
+clip	TruckB/WhereClose4_0_W	1.24
+clip	Vehicle/AckFire6_0	1.32
+clip	Vehicle/AckHold0_0	1.72
+clip	Vehicle/AckHold7_0	1.48
+clip	Vehicle/AckWork0_0	2.12
+clip	Vehicle/AckWork7_0	1.2
+clip	Vehicle/AgainArmour0_0	1.76
+clip	Vehicle/AgainContact0_0	2.26
+clip	Vehicle/AmmoLow3_0	2.56
+clip	Vehicle/AmmoOut0_0	2.36
+clip	Vehicle/AmmoOut3_0	1.8
+clip	Vehicle/ContactArmour6_0	1.76
+clip	Vehicle/ContactArmour9_0	2.24
+clip	Vehicle/ContactInfantry0_0	2.4
+clip	Vehicle/ContactInfantry3_0	1.68
+clip	Vehicle/ContactTank6_0	2.04
+clip	Vehicle/ContactTruck3_0	1.88
+clip	Vehicle/From0_0_E	1.24
+clip	Vehicle/From0_0_N	1.16
+clip	Vehicle/From0_0_NE	1.68
+clip	Vehicle/From0_0_NW	2.48
+clip	Vehicle/From0_0_S	1.48
+clip	Vehicle/From0_0_SE	1.8
+clip	Vehicle/From0_0_SW	2.1
+clip	Vehicle/From0_0_W	1.48
+clip	Vehicle/From3_0_N	1.0
+clip	Vehicle/From3_0_NE	1.2
+clip	Vehicle/From3_0_S	0.88
+clip	Vehicle/From3_0_SE	1.56
+clip	Vehicle/From3_0_SW	1.2
+clip	Vehicle/Gone0_1	1.44
+clip	Vehicle/Incoming0_0	1.88
+clip	Vehicle/Incoming10_0	1.72
+clip	Vehicle/Name0_0_MT-LB01	0.88
+clip	Vehicle/Name0_0_MT-LB02	0.84
+clip	Vehicle/Name0_0_MT-LB03	0.8
+clip	Vehicle/Name0_0_MT-LB04	0.92
+clip	Vehicle/Name0_0_RocketTruck01	1.0
+clip	Vehicle/Name0_0_SPG-901	0.88
+clip	Vehicle/Name0_0_SPG-902	1.0
+clip	Vehicle/Name0_0_Technical01	0.88
+clip	Vehicle/Name0_0_Technical02	1.0
+clip	Vehicle/Name12_0_MT-LB01	1.2
+clip	Vehicle/Name12_0_MT-LB02	0.84
+clip	Vehicle/Name12_0_Technical01	1.58
+clip	Vehicle/Name23_0_MT-LB01	0.75
+clip	Vehicle/Name24_0_MT-LB01	0.88
+clip	Vehicle/Name29_0_MT-LB01	0.76
+clip	Vehicle/Name6_0_MT-LB01	0.79
+clip	Vehicle/Name6_0_MT-LB02	0.81
+clip	Vehicle/Name6_0_MT-LB03	0.74
+clip	Vehicle/Name6_0_MT-LB04	0.8
+clip	Vehicle/Name6_0_RocketTruck01	1.0
+clip	Vehicle/Name6_0_SPG-901	0.96
+clip	Vehicle/Name6_0_SPG-902	0.84
+clip	Vehicle/Name6_0_Technical01	1.08
+clip	Vehicle/Name6_0_Technical02	0.92
+clip	Vehicle/Paused0_0	1.24
+clip	Vehicle/Paused3_0	2.16
+clip	Vehicle/Unable0_0	1.76
+clip	Vehicle/VehicleAckMove0_0	0.92
+clip	Vehicle/VehicleAckMove18_0	0.92
+clip	Vehicle/VehicleAckMove19_0	1.16
+clip	Vehicle/VehicleAckMove20_0	1.2
+clip	Vehicle/VehicleAckMove26_0	1.96
+clip	Vehicle/VehicleAckMove27_0	2.24
+clip	Vehicle/VehicleBurning0_0	1.65
+clip	Vehicle/VehicleBurning3_0	1.36
+clip	Vehicle/VehicleContact0_0_armour	1.92
+clip	Vehicle/VehicleContact0_0_infantry	1.52
+clip	Vehicle/VehicleContact0_0_tank	1.32
+clip	Vehicle/VehicleContact0_0_truck	1.12
+clip	Vehicle/VehicleContact3_0_infantry	1.48
+clip	Vehicle/VehicleContact3_0_tank	1.15
+clip	Vehicle/VehicleContact3_0_truck	1.4
+clip	Vehicle/VehicleContact6_0_armour	2.48
+clip	Vehicle/VehicleContact6_0_infantry	2.68
+clip	Vehicle/VehicleHit0_0	2.4
+clip	Vehicle/VehicleHit3_0	2.56
+clip	Vehicle/VehicleHit7_0	2.76
+clip	Vehicle/VehicleInPosition0_0	1.64
+clip	Vehicle/VehicleInPosition16_0	1.52
+clip	Vehicle/VehicleInPosition3_0	1.24
+clip	Vehicle/WhereClose0_0	2.64

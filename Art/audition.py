@@ -6,14 +6,13 @@ An offline arrangement of the WAVs, not a Unity capture. The first few
 seconds isolate the short sounds that are hardest to hear under a volley.
 """
 from pathlib import Path
-import subprocess
 import sys
 from zipfile import ZipFile, ZIP_DEFLATED
 
 import numpy as np
 from scipy.io import wavfile
 
-from sounds import LOOPS, OUT, RATE, REPORTS, filtered, times
+from sounds import LOOPS, MATERIALS, MUZZLES, OUT, RANGE, RATE, REPORTS, SMALL_ARMS, filtered, range_takes, sample_rate, times
 
 ROOT = OUT.parents[3]
 BUILDS = ROOT/"Builds"
@@ -48,21 +47,46 @@ def check_whistle(name, x):
     print(f"{name}: whistle {first:.0f} to {last:.0f} Hz, rising {db(levels[-1]/levels[0]):.1f} dB")
 
 
+def check_pressure(name, x):
+    # The sub band must survive playback pitch without losing the body on smaller speakers.
+    family = name.rstrip("0123456789")
+    pitches = {
+        "Burst": (.82, 1),
+        "MortarBlast": (.72, .77, .92, 1),
+        "RocketHit": (.68, .83, .91),
+    }.get(family, ())
+    if family.startswith("Cannon") and not family.endswith("Far"):
+        pitches = (.85, 1.02, 1.11)
+    for pitch in pitches:
+        head = x[:round(.4*RATE*pitch)]
+        power = abs(np.fft.rfft(head))**2
+        hz = np.fft.rfftfreq(len(head), 1/(RATE*pitch))
+        def band(lo, hi):
+            return np.sum(power[(hz>=lo) & (hz<hi)])*2/len(head)**2
+        assert band(40, 120) >= band(150, 500), (name, pitch, "no pressure wave")
+        assert band(150, 300) > .001, (name, pitch, "missing midrange body")
+
+
 def check():
     bank = {}
     guids = set()
     for path in sorted(OUT.glob("*.wav")):
         name = path.stem
         rate, pcm = wavfile.read(path)
-        assert (rate, pcm.ndim, pcm.dtype) == (RATE, 1, np.int16), path
+        assert (rate, pcm.ndim, pcm.dtype) == (sample_rate(name), 1, np.int16), path
         x = pcm/32768.
         assert .1 < np.max(np.abs(x)) < .96 and np.std(x) > .001, path
         if name in LOOPS:
             assert abs(x[-1]-x[0]) < 4*np.std(np.diff(x)), path
         else:
             assert x[-1] == 0, path
+        if rate != RATE:
+            x = np.interp(np.arange(len(x)*2)/2, np.arange(len(x)), x, period=len(x) if name in LOOPS else None)
+        check_pressure(name, x)
         bank[name] = x
         meta = path.with_suffix(".wav.meta").read_text().splitlines()
+        preload = name in LOOPS or name.startswith("Radio")
+        assert f"    preloadAudioData: {int(preload)}" in meta, path
         guid = next(line for line in meta if line.startswith("guid: "))
         assert guid not in guids, path
         guids.add(guid)
@@ -101,10 +125,68 @@ def check():
                 return np.std(edge)/np.std(thump)
             blend = near/np.std(near[:RATE//2]) + far/np.std(far[:RATE//2])
             assert rasp(near) > rasp(blend) > rasp(far), (name, i, "hollow report blend")
-    for name in sorted(k[:-1] for k in bank if k.endswith("0") and k[:-1]+"Far0" in bank):
-        near = [centroid(x) for k, x in bank.items() if k[:-1] == name]
-        far = [centroid(x) for k, x in bank.items() if k[:-1] == name+"Far"]
-        assert max(far) < min(near), name
+    # A near and a distant microphone use distinct recordings. Compare
+    # the whole family rather than assuming identical waveforms or order.
+    tape = [key for key, samples in range_takes()]
+    assert len(set(tape)) == len(tape)
+    for key in tape:
+        family = key.rstrip("0123456789").removesuffix("Far")
+        x = bank[key]
+        if family == "Snap":
+            assert abs(np.argmax(abs(x))/RATE-.023) < .0001, (key, "wrong cone arrival")
+        if family in SMALL_ARMS or family in ("Grenade", "Burst", "MortarBlast"):
+            assert len(x) > RATE and np.std(x[RATE:RATE+RATE//10]) > .0001, (key, "missing field return")
+    for name in RANGE:
+        near = {k for k in bank if k.rstrip("0123456789") == name}
+        assert len(near) >= 6
+        assert near == {k for k in tape if k.rstrip("0123456789") == name}
+        for k in near:
+            far = name+"Far"+k[len(name):]
+            assert far in tape and not np.array_equal(bank[k], bank[far])
+            if name in SMALL_ARMS:
+                x = bank[k]
+                assert np.max(abs(x[:RATE//500])) > .1, (k, "late muzzle attack")
+                # The first reflection carries the crack. The rolling return loses it.
+                high = filtered(x, "bandpass", (3000, 6000))
+                early, late = slice(round(.04*RATE), round(.15*RATE)), slice(round(.3*RATE), round(.6*RATE))
+                edge = np.std(high[early])/np.std(x[early])
+                assert edge > .25 and edge > 2*np.std(high[late])/np.std(x[late]), (k, "dull early reflection")
+                if name in ("Coax", "HeavyMG"):
+                    assert np.std(filtered(x, "lowpass", 120, 4)) < .15*np.std(x), (k, "booming gun")
+    def numbers(prefix):
+        return {k[len(prefix):] for k in bank if k.rstrip("0123456789") == prefix}
+
+    for name in (*MATERIALS, *MUZZLES):
+        ids = numbers(name)
+        assert len(ids) >= 8 and len({bank[name+i].tobytes() for i in ids}) == len(ids), name
+    for name in ("Shutter", "Sheet", "Bark"):
+        assert len({bank[name+i].tobytes() for i in numbers(name)}) >= 3, name
+    for name in ("Rocket", "RocketHit"):
+        assert len(numbers(name)) >= 11, name
+    families = {k.rstrip("0123456789") for k in bank}
+    n = round(.06*RATE)
+    for name in MUZZLES:
+        ids = numbers(name)
+        assert len(ids) > 10 and all(numbers(name+s) == ids for s in ("Street", "Court", "Room")), name
+        for i in ids:
+            for space in ("Street", "Court"):
+                assert np.array_equal(bank[name+space+i][:n], bank[name+i][:n]), (name, i, "changed attack")
+            if name in SMALL_ARMS:
+                x = bank[name+"Street"+i]
+                slap = x[round(.08*RATE):round(.26*RATE)]
+                roll = x[RATE:round(1.2*RATE)]
+                assert .09 < np.max(abs(slap)) < .22 and 0 < np.std(roll) < .1*np.std(slap), (name, i, "street decay")
+    distant = {k.removesuffix("Far") for k in families if k.endswith("Far")}
+    assert {*MUZZLES, *RANGE, "Rocket", "RocketHit", "Crush"} <= distant
+    for name in sorted(distant):
+        assert numbers(name) == numbers(name+"Far"), (name, "unpaired distance takes")
+        near = [centroid(x) for k, x in bank.items() if k.rstrip("0123456789") == name]
+        far = [centroid(x) for k, x in bank.items() if k.rstrip("0123456789") == name+"Far"]
+        # Independent field recordings overlap in tone. Compare their distributions.
+        if name in RANGE or name in ("Rocket", "RocketHit", "Launcher", "Crush"):
+            assert np.median(far) < np.median(near), name
+        else:
+            assert max(far) < min(near), name
         print(f"{name}: near/far mean power centroid {np.mean(near):.0f}/{np.mean(far):.0f} Hz")
     peak = max(np.max(np.abs(x)) for x in bank.values())
     print(f"{len(bank)} mono WAVs, {len(guids)} unique importers, max peak {db(peak):.2f} dBFS")
@@ -115,7 +197,8 @@ def reports(bank):
     """A/B the source takes. Each six-second slot repeats the same phrase
     across the valley, with one common level adjustment for the whole reel."""
     score = [
-        ("Rifle", [0, .77, .92]), ("Machinegun", [0, .15, .30, .45, .60, .75]),
+        ("Rifle", [0, .4, .75]), ("Machinegun", np.arange(6)*.075),
+        ("Coax", np.arange(6)*.08), ("HeavyMG", np.arange(5)*.114),
         ("Marksman", [0]), ("Sniper", [0]), ("Autocannon", [0, .25, .50]),
         ("Cannon", [0]), ("Launcher", [0]), ("MortarLaunch", [0]),
         ("RifleAK", [0, .77, .92]),
@@ -203,58 +286,23 @@ def montage(bank):
     print(f"{out}: {len(mix)/RATE:g} s stereo, peak {db(peak):.2f} dBFS, RMS {db(np.sqrt(np.mean(mix**2))):.2f} dBFS")
 
 
-def roster():
-    """Call sign and a reply in each team's assigned voice, before radio filtering."""
-    replies = {
-        "Squad": "AckMove0", "Crew": "AckWork0",
-        "Excavator": "AckTrench0", "Medic": "MedicHere1", "Carrier": "AckRun1",
-        "Gunners": "AckHold0", "AT": "ContactArmour0", "Tank": "Hit1",
-        "IFV": "InPosition1", "AFV": "AckMove3", "Sniper": "SeeThem2",
-        "Mortar": "AckFire0", "Drone": "Quiet0",
-        "Freight": "Back1", "Ambulance": "Near1",
-    }
-    rate = 22050
-    parts = [np.zeros(rate//4)]
-    timestamps = []
-    for row in (VOICES/"Lines.txt").read_text().splitlines():
-        cells = row.split("|")
-        if len(cells)!=4 or not cells[3].endswith(" 01"):
-            continue
-        key, slot, caption, unit = cells
-        response = replies.pop(unit[:-3])
-        timestamps.append(f"{sum(map(len,parts))/rate:05.1f} s   {caption}")
-        for name, gap in ((key+"0",.09), (response,.48)):
-            data = subprocess.check_output(["ffmpeg", "-v", "error", "-i",
-                str(VOICES/("Field"+slot)/(name+".ogg")), "-ac", "1", "-ar", str(rate), "-f", "f32le", "-"])
-            samples = np.frombuffer(data, dtype="<f4")
-            assert len(samples)>rate//10 and np.isfinite(samples).all() and np.std(samples)>.002, name
-            parts.extend((samples,np.zeros(round(gap*rate))))
-    assert not replies, replies
-    x = np.concatenate(parts)
-    wavfile.write(BUILDS/"Troops.wav", rate, np.round(x*(.73*32767/np.abs(x).max())).astype(np.int16))
-    return timestamps
-
-
 def pack(logs):
-    """Bundle only the shipped library and editor-generated sounds. No user recordings."""
-    timesheet = roster()
+    """Bundle only the shipped library and editor-generated sounds."""
     foley = sorted((logs/"Foley").glob("*.wav"))
-    assert foley and (logs/"RadioNet.wav").is_file(), "Run the Foley and RadioNet editor checks first"
+    assert foley, "Run the Foley editor check first"
     credits = ROOT/"Assets"/"StreamingAssets"/"Sound credits.txt"
     archive = BUILDS/"Siltline-Audio.zip"
     with ZipFile(archive,"w",compression=ZIP_DEFLATED,compresslevel=3) as out:
-        for name in ("Reports", "Troops", "GroundSoundscape"):
+        for name in ("Reports", "GroundSoundscape"):
             out.write(BUILDS/(name+".wav"), "Listen/"+name+".wav")
-        out.write(logs/"RadioNet.wav", "Listen/RadioNet.wav")
         for source in sorted(OUT.glob("*.wav"))+foley:
             out.write(source,source.parent.name+"/"+source.name)
-        for source in sorted(VOICES.rglob("*.ogg")):
+        for source in sorted((*VOICES.rglob("*.ogg"), *VOICES.rglob("Lines.txt"))):
             out.write(source,source.relative_to(VOICES.parent).as_posix())
-        out.write(VOICES/"Lines.txt","Voices/Lines.txt")
         out.write(credits,credits.name)
         out.writestr("Start here.txt", """Siltline audio
 
-Start with the four previews in Listen. Set a comfortable volume before playing.
+Start with the two previews in Listen. Set a comfortable volume before playing.
 Reports plays each family close first, then distant three seconds later.
 00 s   Friendly rifles (M4)
 06 s   Machine gunners
@@ -268,15 +316,11 @@ Reports plays each family close first, then distant three seconds later.
 54 s   Sniper with passing air and impact, then mirrored
 
 GroundSoundscape combines passing sounds, impacts, vehicles and explosions.
-RadioNet contains exchanges through the in-game radio mix.
-Troops pairs each unit's call sign with an example reply before radio filtering.
-
-"""+ "\n".join(timesheet)+"""
 
 Sounds contains individual WAVs. Far denotes a distant perspective.
 A trailing digit marks a performance. Files without digits are loops.
 Foley contains movement, breathing and work sounds generated by the game.
-Voices contains the synthetic Command and seven field voices with captions.
+Voices contains each army's cast, before the radio, with captions in Lines.txt.
 See Sound credits.txt for the recording credits.
 """)
     print(archive)

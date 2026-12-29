@@ -1,0 +1,38 @@
+{
+  "FlashTime": 0.05, "LeastFlash": 9, "WeakFlash": 0.5, "StrongFlash": 1.4, "QuietFlash": 0.3,
+  "TwinTongue": 3.2, "SingleTongue": 1, "ShortTongue": 0.7,
+
+  "TracerCore": 0.025, "TracerMinutes": 2, "Shutter": 120,
+  "TracerDay": 0.75, "TracerNight": 2.4, "TracerBead": 1.8,
+  "RedTracer": [2.2, 0.36, 0.07],
+  "GreenTracer": [0.75, 2, 0.55],
+
+  "WispSize": 0.6, "WispSmoke": 0.16, "WispSpreads": 0.107,
+  "MuzzleSmoke": 0.35, "MuzzleDust": 0.8, "MuzzleDustHangs": 4.3,
+  "PowderPale": [0.47, 0.5, 0.44],
+  "PowderDeep": [0.42, 0.445, 0.385],
+
+  "RifleSpurt": 0.045, "GunSpurt": 0.065, "DartSpurt": 0.27,
+  "LeastVeil": 1, "MoreVeil": 0.6, "SpurtDust": 1, "SpurtSpreads": 0.4, "SpurtHangs": 1.1, "HazeDust": 0.1,
+  "PlasterPale": [0.68, 0.695, 0.68],
+  "PlasterDeep": [0.425, 0.41, 0.365],
+  "BrickPale": [0.47, 0.43, 0.395],
+  "BrickDeep": [0.36, 0.255, 0.2],
+  "TimberPale": [0.42, 0.36, 0.285],
+  "TimberDeep": [0.28, 0.205, 0.135],
+  "ConcretePale": [0.44, 0.445, 0.435],
+  "ConcreteDeep": [0.325, 0.325, 0.305],
+
+  "PlumeGlow": 0.6, "MissileSmoke": 0.78,
+  "SootPale": [0.115, 0.115, 0.112],
+  "SootDeep": [0.06, 0.058, 0.055],
+  "WreckPale": [0.055, 0.054, 0.052],
+  "WreckDeep": [0.024, 0.023, 0.022],
+  "OilPale": [0.31, 0.315, 0.265],
+  "OilDeep": [0.175, 0.175, 0.14],
+  "RocketPale": [0.88, 0.89, 0.86],
+  "RocketDeep": [0.78, 0.79, 0.75],
+
+  "Spark": [3, 1.9, 0.7],
+  "Fragment": [3.4, 1.5, 0.4]
+}

@@ -14,6 +14,7 @@ namespace Siltline.Editor
         {
             var vale = Vale.Load();
             ReportSnapshots(vale);
+            SpreadLooks(vale);
             // Warm the trench index and commanders before measuring a fresh battle.
             var warm = new Skirmish(vale);
             warm.StageWorst(12);
@@ -24,12 +25,44 @@ namespace Siltline.Editor
             return Measure(game,Minutes*60*Production.TicksPerSecond,vale.Name+" worst case");
         }
 
+        // A blast or a volley makes a crowd look up at once, as it should. The looks after it have to spread out
+        // again, or one tick in six carries the whole fight. Nobody may wait longer than a full interval.
+        static void SpreadLooks(Vale vale)
+        {
+            var game=new Skirmish(vale);
+            game.StageWorst(12);
+            game.AdvanceTicks(15*Production.TicksPerSecond);
+            const int ticks=30*Production.TicksPerSecond;
+            double share=0;
+            int busiest=0;
+            for (int i=0;i<ticks;i++)
+            {
+                var turns=new int[Person.ScanInterval];
+                int looking=0, now=0;
+                foreach (var p in game.People)
+                {
+                    if (!p.Mobile) continue;
+                    ++looking;
+                    ++turns[p.NextCheck%turns.Length];
+                    if (p.NextCheck<=game.Ticks+1) ++now;
+                    Require(p.NextCheck<=game.Ticks+Person.ContactInterval,$"{p.Name} waits {p.NextCheck-game.Ticks} ticks to look around");
+                }
+                busiest=Math.Max(busiest,now);
+                share+=Mathf.Max(turns)*turns.Length/(double)looking/ticks;
+                game.Tick();
+            }
+            Debug.Log($"LOAD looks around: the fullest of {Person.ScanInterval} turns holds {share:F2} times its share, at most {busiest} looks in one tick");
+            Require(share<1.25,$"soldiers look around in step, the fullest turn holds {share:F2} times its share");
+        }
+
         // At home in Versus neither crew receives orders or sees the other.
         // Send two fixes for the same contact through the normal report delays.
         static void ReportSnapshots(Vale vale)
         {
             var game=new Skirmish(vale,new MatchRules(BattleMode.Conquest,versus:true),seed:20967);
-            var groups=new[]{game.Groups[0],game.ResidentDesk.Units[0]};
+            // The squads riding out stop and climb down first. The launcher teams never leave home.
+            game.StageEncounter(0);
+            var groups=Array.ConvertAll(new[]{game.Headquarters,game.ResidentDesk},static desk=>desk.Units.Find(static g=>g.Role==Role.AntiArmor));
             void Observe(Vector2 offset)
             {
                 foreach (var group in groups)
@@ -43,14 +76,14 @@ namespace Siltline.Editor
                 }
             }
             Observe(Vector2.zero);
-            const int change=64, ticks=256;
-            for (int i=0;i<change;i++) game.Tick();
+            const int change=20*Production.TicksPerSecond, ticks=256;
+            game.AdvanceTicks(change);
             var held=Array.ConvertAll(groups,g=>(group:g,people:g.People,at:g.ReportedAt));
             var shift=Vector2.right*5;
             Observe(shift);
             var units=new List<Group>(game.Groups);
             units.AddRange(game.ResidentDesk.Units);
-            var start=game.RollCallCounts;
+            var start=game.RollCallCounts();
             int measured=0, expected=0;
             foreach (var g in units) expected+=ticks/game.Teams(g.Side)[g.Id].ReportInterval;
             long bytes=0;
@@ -61,7 +94,7 @@ namespace Siltline.Editor
                 foreach (var g in groups)
                     Require(g.Reports[0].At==g.ReportedAt,"stale member in the current report");
             }
-            var end=game.RollCallCounts;
+            var end=game.RollCallCounts();
             int packets=end.sent-start.sent, fresh=end.fresh-start.fresh;
             // Mono array header: object, bounds and length (four words).
             long arrayBytes=4*IntPtr.Size*fresh+UnsafeUtility.SizeOf<PersonReport>()*(end.slots-start.slots);
@@ -265,7 +298,6 @@ namespace Siltline.Editor
                 }
                 Debug.Log($"LOAD {name}: {game.People.Count} people, {ticks.Count} ticks measured ({collected} with a collection left out), "+
                     $"{spikeCount} over {SpikeMs:F1} ms; {Summary}; longest vehicle stall {vehicles.Longest*Skirmish.Step:F2} s ({vehicles.Worst}); "+
-                    vehicles.FreightDetail+
                     $"all ticks including {warm} warm-up and {collected} collected ({(Timings.MeasuresCpu ? "thread CPU" : "wall clock")}): "+
                     Timings.Report(Part.Tick,Part.Routes));
             }
@@ -286,27 +318,20 @@ namespace Siltline.Editor
             const int TraceInterval = 30*Production.TicksPerSecond;
             readonly string name;
             readonly Dictionary<Person,(Vector2 goal,float best,int since)> tracks = new();
-            // A detour or a pull-over can increase remaining distance. Keep the
-            // route high-water mark and check time stopped independently.
-            readonly Dictionary<SupplyRun,(Vector2 goal,float best,int since)> freight = new();
             struct FreightStats
             {
-                internal int ActiveTicks, BattleStart, Longest, Still;
+                internal int ActiveTicks, BattleStart, Still;
                 static string Coverage(int ticks) => ticks == 0 ? "no active trips observed" : $"{ticks} active truck-ticks";
                 internal string BattleCoverage => Coverage(ActiveTicks-BattleStart);
                 internal string Summary => Coverage(ActiveTicks) + (ActiveTicks == 0 ? "" :
-                    $", freight stall {Longest*Skirmish.Step:F2} s, stationary on route {Still*Skirmish.Step:F2} s");
+                    $", stationary on route {Still*Skirmish.Step:F2} s");
             }
 
             FreightStats company, rival;
             internal bool BothSidesHauled => company.ActiveTicks>company.BattleStart && rival.ActiveTicks>rival.BattleStart;
             internal string BattleFreight => $"Company: {company.BattleCoverage}; Rival: {rival.BattleCoverage}";
             int FreightStill => Math.Max(company.Still,rival.Still);
-            int FreightLongest => Math.Max(company.Longest,rival.Longest);
-            string freightWorst;
             internal string FreightSummary => $"Company: {company.Summary}; Rival: {rival.Summary}";
-            internal string FreightDetail => freightWorst == null ? "" :
-                $"longest freight stall {FreightLongest*Skirmish.Step:F2} s ({freightWorst}); ";
             string stoppedFreight;
             RoadUser stoppedDriver;
             int stoppedAt;
@@ -332,7 +357,6 @@ namespace Siltline.Editor
                     rival.BattleStart=rival.ActiveTicks;
                     worstVehicle=null;
                     tracks.Clear();
-                    freight.Clear();
                     stoppedDriver=null;
                     current=game;
                 }
@@ -385,15 +409,8 @@ namespace Siltline.Editor
                 int now=game.Ticks;
                 foreach (var site in side.Sites)
                 {
-                    var run = site.Run;
-                    if (run == null) continue;
-                    // Both the dispatcher and the driver suspend this route
-                    // when either the site or headquarters is lost.
-                    if (!run.Moving || site.Lost || side.Sites[0].Lost)
-                    {
-                        freight.Remove(run);
-                        continue;
-                    }
+                    // Nobody sends it while its base or headquarters is lost.
+                    if (site.Lost || side.Sites[0].Lost || site.Truck is not { Supply: { } line, Leader: { Mobile:true, Walking:true } run }) continue;
                     ++stats.ActiveTicks;
                     var driver=run.Driver;
                     if (driver.Still>TraceInterval && driver.Still>FreightStill)
@@ -410,7 +427,7 @@ namespace Siltline.Editor
                             string cause=driver.HeldBy!=null ? $"held by {driver.HeldBy.ReportName}" :
                                 driver.Behind is RoadUser lead ? $"behind {lead.Name} at {lead.At}"+(lead.Behind==driver ? " (waiting on each other)" : "") :
                                 driver.YieldingTo is RoadUser other ? $"yielding to {other.Name} at {other.At}" : "no blocker recorded";
-                            stoppedFreight=$"battle {Battle}, side {side.Side}, {site.Name} {run.State} at {game.Seconds:F1}s, {run.Position} to {run.LegEnd}, "+
+                            stoppedFreight=$"battle {Battle}, side {side.Side}, {site.Name} {line.Status} at {game.Seconds:F1}s, {run.Position} to {run.Goal}, "+
                                 $"next {run.RoadTarget}, {cause}";
                         }
                     }
@@ -420,26 +437,11 @@ namespace Siltline.Editor
                             if (near!=driver && ((near.At-run.Position).sqrMagnitude<RoadUser.MeetingRange*RoadUser.MeetingRange || near==driver.YieldingTo))
                                 Debug.Log($"{name} nearby {near.Name} at {near.At}, heading {near.Facing} to {near.Target}, moving {near.Moving}, still {near.Still}, pace {near.Pace}, " +
                                     $"behind {near.Behind?.At}, yielding to {near.YieldingTo?.At}, waits {near.Waiting}, bay {near.DeliveryBay}, wreck {near.Wreck}");
-                        Debug.Log($"{name} at {game.Seconds:F1}s: {site.Name} {run.State} at {run.Position} to {run.LegEnd}, next {run.RoadTarget}, "+
-                            $"speed {run.Speed:F2}, heading {run.Facing}, waiting {driver.Waiting}, yielding to {driver.YieldingTo?.Name} at {driver.YieldingTo?.At}, "+
+                        Debug.Log($"{name} at {game.Seconds:F1}s: {site.Name} {line.Status} at {run.Position} to {run.Goal}, next {run.RoadTarget}, "+
+                            $"speed {driver.Speed:F2}, heading {run.Facing}, waiting {driver.Waiting}, yielding to {driver.YieldingTo?.Name} at {driver.YieldingTo?.At}, "+
                             $"held by {driver.HeldBy?.ReportName} at {driver.HeldBy?.Position}, behind {driver.Behind?.Name} at {driver.Behind?.At}, pace {driver.Pace}");
                     }
                     stats.Still = Math.Max(stats.Still,driver.Still);
-                    float left = run.RouteLeft;
-                    if (!freight.TryGetValue(run,out var t) ||
-                        (t.goal-run.LegEnd).sqrMagnitude > 1 || now < t.since)
-                        t = (run.LegEnd,left,now);
-                    else if (left < t.best-1) { t.best = left; t.since = now; }
-                    freight[run] = t;
-                    int held = now-t.since;
-                    if (held > FreightLongest)
-                    {
-                        freightWorst = $"battle {Battle}, side {side.Side}, supply truck of {site.Name} ({run.State}) at {run.Position} to {run.LegEnd}, {left:F0} m left, speed {run.Speed:F2}, throttle {run.Throttle:F2}, "+
-                            $"next {run.RoadTarget}, waiting {driver.Waiting}, yielding to {driver.YieldingTo?.Name ?? "nobody"}, still {driver.Still}"+
-                            (driver.HeldBy != null ? $", held by {driver.HeldBy.ReportName} ({driver.HeldBy.Team.Role}, {driver.HeldBy.Duty}) {(driver.HeldBy.Position-run.Position).magnitude:F1} m away" : "")+
-                            (driver.Behind != null ? $", behind {driver.Behind.Name}{(driver.Behind.Moving ? "" : " (parked)")} {(driver.Behind.At-run.Position).magnitude:F1} m away" : "");
-                    }
-                    stats.Longest = Math.Max(stats.Longest,held);
                 }
             }
 

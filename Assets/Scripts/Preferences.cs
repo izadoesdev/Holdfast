@@ -9,20 +9,55 @@ namespace Siltline
     {
         static readonly string[] arguments=System.Environment.GetCommandLineArgs();
         internal static bool Flag(string flag) => System.Array.IndexOf(arguments,flag)>=0;
+        // The word after the flag.
+        internal static string Value(string flag) => System.Array.IndexOf(arguments,flag) is >=0 and var at && at+1<arguments.Length ? arguments[at+1] : null;
         internal static readonly bool Check=Application.isBatchMode || Flag("-siltline-bench") ||
             Flag("-siltline-hitch") || Flag("-siltline-smoke") || Flag("-check-menus");
         static readonly string folder=Application.isBatchMode && Flag("-check-flow")
             ? System.Environment.GetEnvironmentVariable("SILTLINE_FLOW_DIR") : null;
-        internal static int Read(string key,int fallback) =>
-            !Check ? PlayerPrefs.GetInt(key,fallback) :
-            folder!=null && System.IO.File.Exists(System.IO.Path.Combine(folder,key)) &&
-            int.TryParse(System.IO.File.ReadAllText(System.IO.Path.Combine(folder,key)),out int saved) ? saved : fallback;
+        internal static int Read(string key,int fallback) => !Check ? PlayerPrefs.GetInt(key,fallback) :
+            System.IO.File.Exists(File(key)) && int.TryParse(System.IO.File.ReadAllText(File(key)),out int saved) ? saved : fallback;
         internal static void Write(string key,int value)
         {
             if (!Check) PlayerPrefs.SetInt(key,value);
-            else if (folder!=null) System.IO.File.WriteAllText(System.IO.Path.Combine(folder,key),value.ToString());
+            else if (folder!=null) System.IO.File.WriteAllText(File(key),value.ToString());
         }
         internal static void Save() { if (!Check) PlayerPrefs.Save(); }
+
+        const string NameKey="MultiplayerName";
+        internal static string MultiplayerName
+        {
+            get
+            {
+                if (Check) return "Commander";
+                string name=PlayerPrefs.GetString(NameKey,"");
+                if (name.Length!=0) return name;
+                name="Commander "+System.Guid.NewGuid().ToString("N").Substring(0,4);
+                PlayerPrefs.SetString(NameKey,name);
+                return name;
+            }
+            set { if (!Check) PlayerPrefs.SetString(NameKey,value); }
+        }
+
+        internal static MatchRules WithOpeningHistory(District map,MatchRules rules)
+        {
+            if (!rules.RemembersOpening) return rules;
+            int town=Read("Opening"+map,-1);
+            return rules.With(previousOpening:(uint)town<Land.Of(map).Towns.Length ? town : -1);
+        }
+
+        internal static void RememberOpening(Skirmish game)
+        {
+            if (game.Rules.RemembersOpening && game.Resident.OpeningTown>=0)
+                Write("Opening"+game.Map.Layout.Id,game.Resident.OpeningTown);
+        }
+
+        // Where a file of the player's own lies. The web keeps none, and checks only with a folder of their own.
+        internal static string File(string name)
+        {
+            string home=Check ? folder : Application.platform==RuntimePlatform.WebGLPlayer ? null : Application.persistentDataPath;
+            return home==null ? null : System.IO.Path.Combine(home,name);
+        }
     }
 
     // Save the value, not the button index: reordering choices must not change
@@ -30,40 +65,80 @@ namespace Siltline
     internal sealed class Preference
     {
         readonly string key;
-        readonly int defaultIndex;
-        readonly int[] values;
+        readonly int initial;
+        int[] values;
         internal readonly string Name, Help;
-        internal readonly string[] Labels;
+        internal string[] Labels { get; private set; }
+        // Its choice in each of the graphics presets, and the switch that has to be on for it.
+        internal int[] Presets { get; private set; }
+        internal Preference Needs { get; private set; }
         internal int Value => values[Selected];
         internal bool Enabled => Value != 0;
         internal float Factor => Value*.01f;
         internal int Selected { get; private set; }
+        // The player has settled it, now or on an earlier day.
+        internal bool Chosen { get; private set; }
 
         internal Preference(string key,string name,string help,int initial,int[] values,string[] labels)
         {
-            this.key=key;
-            Name=name;
-            Help=help;
-            this.values=values;
-            Labels=labels;
-            defaultIndex=System.Array.IndexOf(values,initial);
-            Debug.Assert(defaultIndex>=0 && values.Length==labels.Length);
-            Selected=System.Array.IndexOf(values,SavedOptions.Read(key,initial));
-            if (Selected<0) Selected=defaultIndex;
+            (this.key,Name,Help,this.initial)=(key,name,help,initial);
+            Offer(values,labels);
         }
+
+        // Another monitor or resolution can change what there is to choose from.
+        internal void Offer(int[] values,string[] labels)
+        {
+            (this.values,Labels)=(values,labels);
+            Debug.Assert(System.Array.IndexOf(values,initial)>=0 && values.Length==labels.Length);
+            int saved=SavedOptions.Read(key,int.MinValue);
+            Chosen=saved!=int.MinValue;
+            Selected=System.Array.IndexOf(values,saved);
+            if (Selected<0) Selected=System.Array.IndexOf(values,initial);
+        }
+
+        internal Preference InPresets(params int[] choices) { Presets=choices; return this; }
+        internal Preference Under(Preference needs) { Needs=needs; return this; }
 
         internal void Choose(int index)
         {
-            Selected=index<0?defaultIndex:index;
+            Selected=index<0?System.Array.IndexOf(values,initial):index;
+            Chosen=true;
             SavedOptions.Write(key,Value);
         }
     }
 
     internal sealed class Preferences
     {
-        internal const int Share=2;
-        internal bool ShareMatches => Diagnostics.Value==Share && MatchSharing.Allowed;
-        internal readonly int DiagnosticsPage;
+        internal readonly BattleKeys Keys=new();
+        // One second to notice the message, then 160 words per minute.
+        internal float ReadingSeconds(string text,string heading=null)
+        {
+            static int Words(string line)
+            {
+                if (line==null) return 0;
+                int count=0;
+                bool word=false;
+                foreach (char c in line)
+                {
+                    if (char.IsWhiteSpace(c)) word=false;
+                    else if (!word && char.IsLetterOrDigit(c)) { word=true; count++; }
+                }
+                return count;
+            }
+            return Mathf.Max(Notices.Value,1+(Words(text)+Words(heading))*(60f/160));
+        }
+
+        internal const int FieldShadowRange=220;
+        internal const int DefaultPanBoost=175;
+        static readonly int[] shadowSizes=System.Array.FindAll(new[]{512,1024,2048,4096,8192},
+            size=>SystemInfo.maxTextureSize==0 || size<=SystemInfo.maxTextureSize);
+        static readonly int fieldShadowSize=Mathf.Min(3,shadowSizes.Length-1);
+        internal const int Local=1,Share=2;
+        // Nothing leaves this machine before the title has said so and the player went on to a battle, or chose.
+        internal bool ShareMatches => Diagnostics.Chosen && Diagnostics.Value==Share && MatchSharing.Allowed;
+        // From the very first start until its first battle the title says what goes out after one.
+        internal bool OffersSummaries;
+        internal readonly int DiagnosticsPage,ControlsPage;
         static Preference Toggle(string key,string label,string help,bool enabled=true) =>
             new(key,label,help,enabled?1:0,new[]{0,1},new[]{"Off","On"});
 
@@ -77,20 +152,15 @@ namespace Siltline
             Numbers(key,label,help,100,"%",50,75,100,125,150);
 
         // Keep dimensions, not the position in the monitor's mode list.
-        static Preference Resolutions()
+        static int[] Resolutions()
         {
-            var modes=new SortedSet<int>();
+            var sizes=new SortedSet<int>{0};
             foreach (var mode in Screen.resolutions)
-                if (mode.width>=1024 && mode.height>=640) modes.Add(mode.width*10000+mode.height);
-            var sizes=new List<int>{0};
-            sizes.AddRange(modes);
-            return new Preference("VideoSize","Resolution","Auto keeps the current window size or uses the desktop in fullscreen.",
-                0,sizes.ToArray(),sizes.ConvertAll(v=>v==0?"Auto":$"{v/10000} x {v%10000}").ToArray());
+                if (mode.width>=1024 && mode.height>=640) sizes.Add(mode.width*10000+mode.height);
+            return new List<int>(sizes).ToArray();
         }
 
         internal static bool ExclusiveSupported => Application.platform==RuntimePlatform.WindowsPlayer;
-        internal readonly Preference Size=Resolutions();
-        internal Preference Refresh { get; private set; }
         internal readonly List<RefreshRate> Rates=new();
 
         internal void UpdateRates()
@@ -111,134 +181,141 @@ namespace Siltline
                 Rates.Add(mode.refreshRateRatio);
                 labels.Add($"{mode.refreshRateRatio.value:0.##} Hz");
             }
-            var next=new Preference("RefreshMilliHz","Refresh rate","Only exclusive fullscreen can change the monitor's refresh rate.",0,ids.ToArray(),labels.ToArray());
-            int row=Video==null ? -1 : System.Array.IndexOf(Video,Refresh);
-            if (row>=0) Video[row]=next;
-            Refresh=next;
+            Refresh.Offer(ids.ToArray(),labels.ToArray());
         }
 
-        internal readonly Preference
-            Window=new("WindowMode","Window mode","Borderless fills the desktop and scales the selected resolution to fit.",
-                Screen.fullScreen?1:0,ExclusiveSupported?new[]{0,1,2}:new[]{0,1},
-                ExclusiveSupported?new[]{"Windowed","Borderless","Exclusive"}:new[]{"Windowed","Borderless"}),
-            Frames=new("FrameLimit","Frame rate","VSync follows the display. Fixed limits disable VSync.",0,
-                new[]{0,30,60,120,-1},new[]{"VSync","30","60","120","Free"}),
-            Scale=new("WorldScale","Render scale","Auto balances resolution against screen size. Only the 3D field is scaled in the player.",0,
-                new[]{0,60,75,90,100},new[]{"Auto","60%","75%","90%","100%"}),
-            Stats=new("VideoStats","Performance","Detailed shows average frame time and simulation CPU time over the last half second.",
-                0,new[]{0,1,2},new[]{"Off","FPS","Detailed"}),
-            Textures=new("TextureLimit","Texture quality","Reduce world texture resolution to save memory. Interface art stays sharp.",
-                0,new[]{2,1,0},new[]{"Quarter","Half","Full"}),
-            ShadowMap=Numbers("ShadowSize","Shadow resolution","Higher resolution preserves fine shadow detail across a larger area.",2048,"",512,1024,2048,4096),
-            Distance=Numbers("ShadowRange","Shadow distance","Maximum distance from the camera at which sunlight casts shadows.",120," m",90,120,160,220),
-            Scenery=Numbers("SceneryRange","Draw distance","Keep vegetation and detailed scenery visible farther out as you zoom away.",100,"%",60,80,100,125),
-            Foliage=Numbers("PlantDensity","Vegetation density","Thin decorative grass and brush without changing trees, cover or simulation.",100,"%",0,25,50,75,100),
-            Particles=new("ParticleDetail","Particle quality","Adjust the amount of smoke, dust and debris.",12,
-                new[]{4,8,12,16},new[]{"Low","Medium","High","Ultra"}),
-
-            Lighting=new("FieldLighting","Lighting","Day cycle starts at 07:00. Eight minutes of day and four of night follow match speed.",VideoSettings.Cycle,
-                new[]{0,1,2,VideoSettings.Cycle,VideoSettings.Moonlight},new[]{"Afternoon","Overcast","Golden hour","Day cycle","Moonlight"}),
-            Post=Toggle("VideoPost","Post-processing","Controls bloom and color adjustments together."),
-            Bloom=new("VideoBloom","Bloom","Glow around bright areas. Requires post-processing.",85,
-                new[]{0,85,200,400},new[]{"Off","Subtle","Medium","Strong"}),
-            Exposure=Numbers("VideoExposure","Brightness","Exposure in hundredths of a stop. Requires post-processing.",0,"",-100,-50,0,50,100),
-            Contrast=Numbers("VideoContrast","Contrast","Adjust light and dark separation. Requires post-processing.",0,"%",-30,-15,0,15,30),
-            HudScale=Numbers("HudScale","Battle HUD size","Larger sizes need room to fit. Small windows may look the same above 100%. Menus stay fixed.",100,"%",80,90,100,110,120),
-            Motion=Toggle("MenuMotion","Menu motion","Animate the title camera, dust and map signals."),
-
-            Mute=Toggle("RadioMuted","Mute all sounds","Silence the game without changing individual volume levels.",false),
-            Volume=Level("RadioVolume","Master volume","Scales every sound."),
-            Combat=Level("CombatLevel","Combat volume","Adjust battle sounds independently of interface cues."),
-            Effects=Level("EffectsLevel","Effects volume","Engines, tracks, tyres, burning wrecks and the radio squelch."),
-            Voices=Level("VoiceLevel","Radio voices","Squads and the command post talking on the net. Captions show under the objective."),
-            Chatter=new("RadioChatter","Radio chatter","Choose which calls you hear. Press L for the radio log.",
-                1,new[]{0,1,2},new[]{"Full","Reduced","Urgent only"}),
-            Selection=Level("SelectionLevel","Unit selection","Played when selecting a unit or group."),
-            Orders=Level("OrderLevel","Orders","Confirm movement, construction and production orders."),
-            Errors=Level("ErrorLevel","Invalid orders","Warn when an order cannot be carried out."),
-            Results=Level("ResultLevel","Battle cues","Played on deployment, victory and defeat."),
-
-            Pan=Speed("PanSpeed","Pan speed","Move the view with WASD or the arrow keys."),
-            Zoom=Speed("ZoomSpeed","Zoom speed","Applies to the wheel, trackpad and keyboard."),
-            Turn=Speed("TurnSpeed","Rotation speed","Adjust Q and E camera rotation without changing building placement."),
-            Boost=Numbers("PanBoost","Shift pan speed","Multiplier while holding Shift and panning with the keyboard.",174,"%",100,150,174,200,250),
-            Invert=Toggle("InvertScroll","Reverse scroll","Swap zoom in and out for the wheel and trackpad.",false),
-            Anchor=new("ZoomAnchor","Wheel zoom target","Following a person always keeps them in focus.",0,
-                new[]{0,1},new[]{"Pointer","View center"}),
-
-            Tips=Toggle("OpeningTips","Opening tips","Show how to give the first order. For solo lessons, open Field guide and choose Training."),
-            Hints=Toggle("HoverHints","Tooltips","Show explanations when hovering over field controls and buildings."),
-            Roster=Toggle("UnitRoster","Unit roster","Show unit icons and the full roster. Number keys still work when hidden."),
-            Radio=Toggle("RadioPopup","Radio subtitles","Show spoken calls under the objective. Alerts stay visible. L opens report history."),
-            Notices=Numbers("NoticeSeconds","Order messages","How long a confirmation or error stays on screen.",3," s",2,3,5,8),
-            Clock=Toggle("BattleClock","Elapsed timer","Show time played beside the objective. Timed modes always show their countdown.",false),
-
-            StartPaused=Toggle("StartPaused","Start paused","Pause new solo battles and rematches until Space. LAN battles start running.",false),
-            FocusPause=Toggle("FocusPause","Pause on focus loss","Pause solo battles when switching away. Press Space to resume. LAN play continues.",false),
-            Fast=Numbers("FastFactor","Fast forward","Press period (.) to toggle between 1x and this speed.",4,"x",2,3,4),
-            DoubleClick=Numbers("DoubleClickMs","Double-click window","Select all visible units of the same kind by clicking twice within this interval.",400," ms",250,400,550,700),
-            Drag=Numbers("DragPixels","Box selection","Pointer travel needed to start a selection rectangle.",7," px",4,7,10,14),
-            FogOfWar=Toggle("FogOfWar","Fog of war","Fog hides unseen troops, bases and town blocks. Held ground stays lightly shaded."),
-            Diagnostics=!MatchSharing.Allowed ?
-                new("MatchDiagnostics","Diagnostics","Browser privacy settings prevent sharing.",1,new[]{0,1},new[]{"Off","Local"}) :
-                new("MatchDiagnostics","Diagnostics","Off stops recording. Local keeps logs on this device. Share also sends a match summary.",Share,
-                new[]{0,1,Share},new[]{"Off","Local","Share"}),
-            Modifier=Toggle("ModifierOrders","Ctrl / Cmd click","Treat Ctrl or Command plus left click as a right-click order.");
-
+        // A setting is one row on its page: saved key, name, help, default, values and their labels.
         internal readonly (string name,Preference[] rows)[] Pages;
-        internal readonly Preference[] Video,Graphics,Controls;
-        internal static readonly string[] PresetNames={"Low","Medium","High","Ultra"};
-        // Choice indices in Graphics order. Presets leave screen mode, UI and
-        // color calibration alone. Derive the highlight from the actual values.
-        static readonly int[][] presets={
-            new[]{0,0,0,0,1,0},
-            new[]{1,1,1,1,2,1},
-            new[]{2,2,1,2,4,2},
-            new[]{2,3,3,3,4,3}
-        };
+        internal readonly Preference[] Video,Graphics,Audio,Controls;
+        internal readonly Preference Window,Size,Refresh,Frames,Scale,Stats,
+            Textures,ShadowMap,Distance,Scenery,Foliage,Particles,
+            Lighting,Shake,Post,Bloom,Exposure,Contrast,
+            Mute,Volume,Combat,Effects,Voices,Chatter,Selection,Orders,Errors,Alerts,Results,
+            Pan,Edge,Zoom,Turn,Boost,Invert,Anchor,DoubleClick,Drag,Modifier,
+            HudScale,Motion,Tips,Hints,Roster,Radio,Notices,Clock,
+            StartPaused,FocusPause,Fast,FogOfWar,Diagnostics;
 
+        // Presets leave screen mode, UI and color calibration alone. Derive the highlight from the actual values.
+        internal static readonly string[] PresetNames={"Low","Medium","High","Ultra"};
         internal int CurrentPreset
         {
             get
             {
-                for (int i=0;i<presets.Length;i++)
-                {
-                    int j=0;
-                    while (j<Graphics.Length && Graphics[j].Selected==presets[i][j]) j++;
-                    if (j==Graphics.Length) return i;
-                }
+                for (int i=0;i<PresetNames.Length;i++)
+                    if (System.Array.TrueForAll(Graphics,row=>row.Selected==row.Presets[i])) return i;
                 return -1;
             }
         }
 
-        internal void SetPreset(int index)
-        {
-            for (int i=0;i<Graphics.Length;i++) Graphics[i].Choose(presets[index][i]);
-        }
+        internal void SetPreset(int index) { foreach (var row in Graphics) row.Choose(row.Presets[index]); }
 
-        internal bool MixerSlider(Preference row) => row==Combat || row==Effects || row==Voices;
+        internal bool MixerSlider(Preference row) => row!=Mute && row!=Chatter && System.Array.IndexOf(Audio,row)>=0;
+        internal bool CanPlaySample => !Mute.Enabled && Volume.Enabled && Selection.Enabled;
 
         internal int Page;
         internal Preference[] Rows => Pages[Page].rows;
 
         internal Preferences()
         {
-            UpdateRates();
-            Video=Application.platform==RuntimePlatform.WebGLPlayer ?
-                new[]{Frames,Scale,Stats} : new[]{Window,Size,Refresh,Frames,Scale,Stats};
-            Graphics=new[]{Textures,ShadowMap,Distance,Scenery,Foliage,Particles};
-            Controls=new[]{Pan,Zoom,Turn,Boost,Invert,Anchor,DoubleClick,Drag,Modifier};
+            int[] sizes=Resolutions();
             Pages=new[]
             {
-                ("Video",Video),
-                ("Graphics",Graphics),
-                ("Effects",new[]{Lighting,Post,Bloom,Exposure,Contrast}),
-                ("Audio",new[]{Mute,Volume,Combat,Effects,Voices,Chatter,Selection,Orders,Errors,Results}),
-                ("Camera & controls",Controls),
-                ("Interface",new[]{HudScale,Motion,Tips,Hints,Roster,Radio,Notices,Clock}),
-                ("Gameplay",new[]{StartPaused,FocusPause,Fast,FogOfWar,Diagnostics})
+                ("Video",Video=new[]{
+                    Window=new("WindowMode","Window mode","Borderless scales the picture to fill the screen.",
+                        Screen.fullScreen?1:0,ExclusiveSupported?new[]{0,1,2}:new[]{0,1},
+                        ExclusiveSupported?new[]{"Windowed","Borderless","Exclusive"}:new[]{"Windowed","Borderless"}),
+                    Size=new("VideoSize","Resolution","Auto uses the window size or full display resolution.",
+                        0,sizes,System.Array.ConvertAll(sizes,v=>v==0?"Auto":$"{v/10000} x {v%10000}")),
+                    Refresh=new("RefreshMilliHz","Refresh rate","How often the screen is redrawn. Only for exclusive fullscreen.",
+                        0,new[]{0},new[]{"Auto"}),
+                    Frames=new("FrameLimit","Frame rate","VSync matches the screen. A fixed number turns VSync off.",0,
+                        new[]{0,30,60,120,-1},new[]{"VSync","30","60","120","Free"}),
+                    Scale=new("WorldScale","Render scale","Auto keeps 100% and lowers it only when the graphics can't hold 60 frames a second.",0,
+                        new[]{0,60,75,90,100},new[]{"Auto","60%","75%","90%","100%"}),
+                    Stats=new("VideoStats","Performance","Shows frames per second. Detailed adds how long each frame takes.",
+                        0,new[]{0,1,2},new[]{"Off","FPS","Detailed"})
+                }),
+                ("Graphics",Graphics=new[]{
+                    Textures=new Preference("TextureLimit","Texture quality","Lower settings save memory and look blurry up close.",
+                        0,new[]{2,1,0},new[]{"Quarter","Half","Full"}).InPresets(0,1,2,2),
+                    ShadowMap=Numbers("ShadowSize","Shadow resolution","Higher numbers give shadows sharper edges.",shadowSizes[fieldShadowSize],"",shadowSizes)
+                        .InPresets(0,1,fieldShadowSize,shadowSizes.Length-1),
+                    Distance=Numbers("ShadowRange","Shadow distance","How far from the camera shadows are drawn.",FieldShadowRange," m",90,120,160,FieldShadowRange,320)
+                        .InPresets(0,1,3,4),
+                    Scenery=Numbers("SceneryRange","Draw distance","How far from the camera you still see small details.",100,"%",60,80,100,125)
+                        .InPresets(0,1,2,3),
+                    Foliage=Numbers("PlantDensity","Vegetation density","How much grass and brush you see. Cover stays the same.",100,"%",0,25,50,75,100)
+                        .InPresets(1,2,4,4),
+                    Particles=new Preference("ParticleDetail","Particle quality","How much smoke, dust and debris you see.",12,
+                        new[]{4,8,12,16},new[]{"Low","Medium","High","Ultra"}).InPresets(0,1,2,3)
+                }),
+                ("Effects",new[]{
+                    Lighting=new("FieldLighting","Lighting","Day cycle starts at sunrise and goes on as the battle does.",VideoSettings.Cycle,
+                        new[]{VideoSettings.Afternoon,VideoSettings.Overcast,VideoSettings.Golden,VideoSettings.Cycle,VideoSettings.Moonlight},
+                        new[]{"Afternoon","Overcast","Golden hour","Day cycle","Moonlight"}),
+                    Shake=Toggle("CameraShake","Camera shake","Explosions nearby shake the view a little."),
+                    Post=Toggle("VideoPost","Post-processing","Switches bloom, brightness and contrast on or off together."),
+                    Bloom=new Preference("VideoBloom","Bloom","Glow around bright lights. Works only with post-processing on.",85,
+                        new[]{0,85,200,400},new[]{"Off","Subtle","Medium","Strong"}).Under(Post),
+                    Exposure=Numbers("VideoExposure","Brightness","Make the whole picture lighter or darker.",0,"",-100,-50,0,50,100).Under(Post),
+                    Contrast=Numbers("VideoContrast","Contrast","The difference between light and dark.",0,"%",-30,-15,0,15,30).Under(Post)
+                }),
+                ("Audio",Audio=new[]{
+                    Mute=Toggle("RadioMuted","Mute all sounds","Turns off all sound. Your volume settings stay as they are.",false),
+                    Volume=Level("RadioVolume","Master volume","How loud everything is."),
+                    Combat=Level("CombatLevel","Combat volume","Gunfire, explosions and other battle sounds."),
+                    Effects=Level("EffectsLevel","Effects volume","Engines, tracks, tyres and burning wrecks."),
+                    Voices=Level("VoiceLevel","Radio voices","Voices of your soldiers and of HQ."),
+                    Chatter=new("RadioChatter","Radio chatter","How many radio calls you hear.",
+                        0,new[]{2,1,0},new[]{"Urgent only","Reduced","Full"}),
+                    Selection=Level("SelectionLevel","Interface","Buttons, pages, the map and unit selection."),
+                    Orders=Level("OrderLevel","Orders","The sound when you give an order."),
+                    Errors=Level("ErrorLevel","Invalid orders","The sound when an order can't be carried out."),
+                    Alerts=Level("FieldAlertLevel","Field alerts","Units under fire out of view, casualties and lost towns."),
+                    Results=Level("ResultLevel","Battle cues","Towns taken, buildings finished and battle results.")
+                }),
+                ("Controls",Controls=new[]{
+                    Pan=Speed("PanSpeed","Pan speed","How fast the view moves across the ground."),
+                    Edge=Toggle("EdgePan","Move at the edge","The view moves while the pointer touches the edge of the screen."),
+                    Zoom=Speed("ZoomSpeed","Zoom speed","For the wheel, the trackpad and the keys."),
+                    Turn=Speed("TurnSpeed","Turn speed","How fast the view turns."),
+                    Boost=Numbers("PanBoost","Pan with Shift","How much faster the view moves while you hold Shift.",DefaultPanBoost,"%",100,150,DefaultPanBoost,200,250),
+                    Invert=Toggle("InvertScroll","Reverse scroll","Swap zoom in and out for the wheel and trackpad.",false),
+                    Anchor=new("ZoomAnchor","Zoom towards","Where the wheel zooms to. A soldier you follow stays in the middle.",0,
+                        new[]{0,1},new[]{"Pointer","Screen centre"}),
+                    DoubleClick=new("DoubleClickMs","Double-click speed","How long the game waits for your second click.",400,
+                        new[]{250,400,550,700},new[]{"Fast","Normal","Slow","Very slow"}),
+                    Drag=new("DragPixels","Drag before selecting","How far you have to drag before a selection box opens.",7,
+                        new[]{4,7,10,14},new[]{"Short","Normal","Long","Very long"}),
+                    Modifier=Toggle("ModifierOrders","Ctrl-click gives orders","Ctrl or Command with a click works like a right-click.")
+                }),
+                ("Interface",new[]{
+                    HudScale=Numbers("HudScale","Interface size","Size of the controls in battle. Menus stay the same size.",100,"%",80,90,100,110,120),
+                    Motion=Toggle("MenuMotion","Menu motion","Movement on the title page: camera, dust and map signs."),
+                    Tips=Toggle("OpeningTips","Opening tips","Show what to do first, until you have done it once."),
+                    Hints=Toggle("HoverHints","Tooltips","Explains what is under the pointer."),
+                    Roster=Toggle("UnitRoster","Unit roster","The list of your units. The number keys work without it too."),
+                    Radio=Toggle("RadioPopup","Radio subtitles","Shows what is said on the radio as text."),
+                    Notices=Numbers("NoticeSeconds","Message time","How long messages stay on screen at least.",3," s",2,3,5,8),
+                    Clock=Toggle("BattleClock","Elapsed timer","Shows how long you have played. Countdowns are always shown.",false)
+                }),
+                ("Gameplay",new[]{
+                    StartPaused=Toggle("StartPaused","Start paused","A solo battle waits until you press pause to begin.",false),
+                    FocusPause=Toggle("FocusPause","Pause on app switch","Pauses a solo battle when you switch to another window.",false),
+                    Fast=Numbers("FastFactor","Fast forward","How fast the game runs while you fast forward.",4,"x",2,3,4),
+                    FogOfWar=Toggle("FogOfWar","Fog of war","Hides what none of your units can see."),
+                    Diagnostics=MatchSharing.Allowed ?
+                        new("MatchDiagnostics","Diagnostics","What the game keeps about each battle.",Share,
+                            new[]{0,Local,Share},new[]{"Off","Local","Share"}) :
+                        new("MatchDiagnostics","Diagnostics","Your browser's privacy settings block sharing.",Local,new[]{0,Local},new[]{"Off","Local"})
+                })
             };
+            // The page in a browser has no say over its window.
+            if (Application.platform==RuntimePlatform.WebGLPlayer) Pages[0].rows=Video=Video[3..];
+            UpdateRates();
+            OffersSummaries=MatchSharing.Allowed && !Diagnostics.Chosen;
             DiagnosticsPage=System.Array.FindIndex(Pages,p=>System.Array.IndexOf(p.rows,Diagnostics)>=0);
+            ControlsPage=System.Array.FindIndex(Pages,p=>p.rows==Controls);
         }
     }
 }

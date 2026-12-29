@@ -1,7 +1,8 @@
 """Workshops and mills. Each roof lifts with its vents, stacks and trusses."""
 from math import atan2, cos, degrees, hypot, pi, sin
 
-from district import box, crates, porch_light
+from district import box, collectors, dish, porch_light, rebar
+from landmarks import jar, shade
 from mesh import rotation
 
 
@@ -10,11 +11,76 @@ def doorpost(p):
     return p.door+.235, -p.z-.029, (.193, 3.02, .195)
 
 
+def loading(m,fine,p):
+    """Keep the big masses at distance. Only the fittings use the near layer."""
+    z=-p.z
+    if p.name in ("SignalBox","WorksOffice"):
+        # A cable trunk under the windows, porcelain bushings and a fuse board.
+        for side in (-1,1):
+            x=side*(p.x+.21)
+            m.block((x,.74,0),(.28,.92,1.22),"trim",.04)
+            fine.block((x+side*.151,.77,0),(.04,.691,1.08),"zinc")
+            for i in range(-2,3):
+                fine.pipe((x,1.19,i*.224),(x,1.34,i*.224),.062,"cream",n=7)
+                fine.tube([(x,1.34,i*.224),(x,1.49,i*.224),(x-side*.19,1.62,i*.224)],.018,"steel")
+            m.block((x,.29,0),(.24,.23,2*p.z),"steel")
+        for i in range(3):
+            fine.block((p.x-.56,.1+i*.154,z-.44),(.94,.138,.76),"wood")
+            for j in range(4):
+                fine.block((p.x-.56,.18+i*.154,z-.77+j*.217),(.99,.035,.15),"plank")
+        return
+
+    # Split dock with a clear approach to the working door. A short crane
+    # on the end wall reaches the truck bed without a post in the lane.
+    for s in (-1,1):
+        x=s*(p.x-.94)
+        m.block((x,.225,z-.61),(1.88,.57,1.24),"crete",.063)
+        m.block((x,.546,z-.66),(1.97,.086,1.33),"steel")
+        for j in (-1,1):
+            fine.rounded((x+j*.67,.35,z-1.29),(.173,.38,.16),"trim" if p.salt else "web")
+        if s<0:
+            m.block((x,.75,z-.78),(1.54,.32,.78),"crate")
+            for u in (-.62,-.09,.24,.63):
+                fine.block((x+u,.75,z-.78),(.035,.336,.793),"steel")
+        else:
+            for i in range(2):
+                a=x+i*.81-.4
+                m.pipe((a-.38,.761,z-.74),(a+.38,.761,z-.74),.17,"rust" if i else "trim",cap="steel")
+                for u in (-.32,0,.32):
+                    fine.pipe((a+u,.761,z-.74),(a+u+.037,.761,z-.74),.179,"zinc")
+                for v in (-.19,.19):
+                    fine.block((a,.63,z-.74+v),(.69,.09,.078),"wood")
+    if p.name=="MachineShop":
+        # Feed lines bend over the headers without crossing the side windows.
+        for side in (-1,1):
+            x=side*(p.x+.27)
+            for i,tile in enumerate(("rust","alloy")):
+                v=side*(i-.5)*.29
+                y=2.69+i*.24
+                m.tube([(x,-.12,v),(x,y-.16,v),(x,y,v+.15),(x,y,p.z-.41),(x-side*.29,y,p.z-.32)],.092,tile,n=8)
+                for h in (.36,1.27,2.24):
+                    fine.pipe((x,h,v),(x,h+.07,v),.129,"steel",n=8)
+        return
+    x=p.x-.23
+    for h in (2.43,3.54):
+        m.block((x,h,z-.18),(.39,.21,.36),"steel")
+    m.pipe((x,2.31,z-.35),(x,3.75,z-.35),.11,"rust")
+    m.bar((x,2.4,z-.35),(x,3.42,z-2.1),.124,.126,"steel")
+    m.block((x,3.49,z-1.42),(.18,.22,2.44),"rust")
+    fine.block((x,3.34,z-1.42),(.253,.05,2.46),"steel")
+    fine.block((x,3.29,z-2.35),(.34,.24,.32),"trim",.04)
+    fine.pipe((x,3.29,z-2.35),(x,2.49,z-2.35),.025,"steel",n=6)
+    fine.tube([(x,2.49,z-2.35),(x-.092,2.36,z-2.35),(x,2.264,z-2.35),
+               (x+.11,2.34,z-2.35)],.036,"rust")
+
+
 def trim(m, p, damaged):
     x, z, top = p.x, p.z, p.top
     forge = p.name == "Smithy"
     pier, foot = {"Smithy": ("log", "crete"), "LoomWorks": ("brick", "plaster"),
                   "Creamery": ("cream", "brick"), "GoodsHall": ("trim", "crete")}[p.name]
+    if p.salt:
+        pier,foot="plaster","brick"
     # Masonry piers or timber bents between the side lights. Leave the broken
     # corner open, including the cornice and projecting lintel above it.
     bays = 2*len(p.bays)
@@ -32,7 +98,7 @@ def trim(m, p, damaged):
         box(m, (s*x, seat, start), (s*(x+.155), top, edge), pier)
         left, right = -x, .5 if damaged and s < 0 else x
         box(m, (left, seat, s*z), (right, top, s*edge), pier)
-        if p.name == "LoomWorks":
+        if p.name == "LoomWorks" and not p.salt:
             # Two oversailing courses and dog-tooth brickwork above the windows.
             m.block(((left+right)/2, top-.33, s*(z+.067)), (right-left, .093, .213), "plaster")
             for i in range(14):
@@ -51,9 +117,10 @@ def trim(m, p, damaged):
     # The hall's cantilevered hoist projects from the arch above this beam.
     if p.name == "GoodsHall":
         for s in (-1, 1):
-            m.bar((s*1.63, 2.48, -z-.06), (s*1.63, 3.24, -z-.5), .08, .09, "rust")
-        m.block((0, 3.27, -z-.24), (4.44, .13, .68), "roof", rot=rotation(-7))
-    if p.name == "Creamery":
+            a=s*(1.24 if p.salt else 1.63)
+            m.bar((a, 2.48, -z-.06), (a, 3.24, -z-.5), .08, .09, "rust")
+        m.block((0, 3.27, -z-.24), (2.81 if p.salt else 4.44, .13, .68), "roof", rot=rotation(-7))
+    if p.name == "Creamery" and not p.salt:
         for s in (-1, 1):
             m.block((0, 3.23, s*(z+.025)), (2*x, .145, .09), "red")
             m.block((s*(x+.025), 3.23, 0), (.09, .145, 2*z), "red")
@@ -66,12 +133,12 @@ def detail(m, p):
     face = centre-size[2]/2
     porch_light(m, -post, 2.7, face)
     if p.name == "Smithy":
-        # A woodpile under the low end of the pentice and a forged shoe sign.
+        # Cut fuel below the forge windows and a forged shoe sign.
         for j in range(3):
             for i in range(6-j):
                 x = -2.46+(i-(5-j)/2)*.202
                 m.pipe((x, .13+j*.177, z), (x+.019, .135+j*.177, z-.33-.057*((i+j)%3)),
-                       .104, "bark", cap="wood", n=7)
+                       .104, "log" if p.salt else "bark", cap="wood", n=7)
         m.block((post, 2.21, face-.076/2), (2*(post-p.door), .66, .076), "plank", .035)
         m.tube([(post+.171*sin(i*.41), 2.265-.206*cos(i*.41), face-.076)
                 for i in range(-6, 7)], .039, "trim")
@@ -81,9 +148,18 @@ def detail(m, p):
             for at in (.26, .53):
                 m.block((s*2.61, at, z-.13), (1.5, .127, .21), "log")
             for x in (1.89, 3.31):
-                m.rounded((s*x, .45, z-.23), (.178, .76, .18), "web")
+                m.rounded((s*x, .45, z-.23), (.178, .76, .18), "trim" if p.salt else "web")
                 m.block((s*x, .69, z-.324), (.135, .073, .017), "cream")
+        if p.salt:
+            # Shade the weighing dock only. Keep the opposite hoist free to swing.
+            shade(m,-2.67,3.58,z-.076,2.48,1.697,"red",.349,.062)
+            for a in (-3.76,-1.53):
+                m.bar((a,2.41,z-.113),(a,3.239,z-1.779),.085,.08,"log")
     elif p.name == "LoomWorks":
+        if p.salt:
+            shade(m,-2.52,3.819,z-.096,2.42,1.48,"straw",.253,.05)
+            for x in (-3.63,-1.43):
+                m.bar((x,2.454,z-.115),(x,3.563,z-1.574),.075,.084,"log")
         for s in (-1, 1):
             m.block((s*2.53, 3.19, z-.023), (2.08, .96, .075), "glass")
             for j in range(-3, 4):
@@ -99,6 +175,51 @@ def detail(m, p):
                     [(0, .184), (.72, .174), (.85, .123), (.94, .123), (1, .146)], "zinc", 9, top="steel")
             m.tube([(x+dx, .91+dy, z-.263) for dx, dy in
                     [(-.114, 0), (-.093, .082), (.093, .082), (.114, 0)]], .014, "alloy")
+
+
+def loom_lights(m,y,damaged):
+    # Glazed light scoops on iron angles. One cracked pane has a tin patch.
+    for i,z in enumerate((-4.57,-1.09,2.39)):
+        count=3 if damaged and i==0 else 7
+        for j in range(count):
+            a=(j-3)*.904
+            pane="zinc" if (i,j)==(1,5) else "glass"
+            slope(m,a-.45,a+.45,(y+.031,z),(y+1.087,z+.501),pane,.045)
+        end=(count-3.5)*.904
+        slope(m,-3.164,end,(y+1.082,z+.501),(y+.037,z+1.744),"zinc",.066)
+        for j in range(count+1):
+            a=(j-3.5)*.904
+            m.bar((a,y,z),(a,y+1.116,z+.5),.064,.083,"steel")
+            m.bar((a,y+1.116,z+.5),(a,y,z+1.78),.064,.095,"trim")
+        centre=(end-3.164)/2
+        m.block((centre,y+1.126,z+.5),(end+3.397,.082,.192),"alloy")
+        m.block((centre,y+.533,z+.21),(end+3.203,.044,.093),"steel")
+
+
+def rooftop(m,p,y):
+    if p.name=="Creamery":
+        # A bank of porous cooling jars beside the milk tank and its breather.
+        x,z=-1.735,1.017
+        vat(m,x,z,y-.027,p.height-.422,band="alloy")
+        m.pipe((x,p.height-.44,z),(x,p.height-.141,z),.103,"steel")
+        m.pipe((x,p.height-.141,z),(x,p.height,z),.242,"zinc",tip=.061,n=10)
+        m.tube([(x+.513,y+.528,z),(x+1.169,y+.528,z),(x+1.316,y+.434,z),
+                (x+1.316,y-.021,z)],.08,"alloy",8)
+        for i in range(2):
+            v=.253+1.066*i
+            m.block((1.342,y+.169,v),(2.802,.378,.768),"plank")
+            for j in range(3):
+                jar(m,.42+.928*j,y+.356,v+.061*sin(i+2*j),1.043-.034*(i+j),"rust" if i!=j else "bag")
+        for a in (-1.852,-.58):
+            m.block((a,y+.372,-1.473),(.913,.792,.874),"vent")
+            for j in range(4):
+                m.block((a,y+.31+j*.179,-1.473),(1,.051,.951),"steel")
+            m.block((a,y+.893,-1.473),(1.084,.097,1.031),"cream",.033)
+        return
+    collectors(m,-1.651,y,-1.539)
+    dish(m,2.238,y,.943)
+    for z in (-2.84,2.84):
+        rebar(m,3.461,y,z)
 
 
 def roof(m, p, damaged):
@@ -163,18 +284,26 @@ def barrel(m, p, damaged):
     arch = [(x*sin(i*pi/16), y+1.99*cos(i*pi/16)) for i in range(-8, 9)]
     for i, ((a, h), (b, k)) in enumerate(zip(arch, arch[1:])):
         start = -z if not damaged or i < 9 else -2.73+(i%3)*.66
-        m.bar((a, h, (z+start)/2), (b, k, (z+start)/2), .108, z-start, "zinc" if i%6 else "roof")
-        m.bar((a, h, start), (b, k, start), .147, .115, "rust")
+        if p.salt:
+            # A lime vault with one bay re-covered in folded sheet after a collapse.
+            for j in range(6):
+                lo,hi=max(start,z*(j/3-1)),z*((j+1)/3-1)
+                if hi<=lo: continue
+                tile="zinc" if (j==3 and 1<i<8) else "cream" if j==4 else "plaster"
+                m.bar((a,h,(lo+hi)/2),(b,k,(lo+hi)/2),.108,hi-lo,tile)
+        else:
+            m.bar((a, h, (z+start)/2), (b, k, (z+start)/2), .108, z-start, "zinc" if i%6 else "roof")
+        m.bar((a, h, start), (b, k, start), .147, .115, "cream" if p.salt else "rust")
     for i in range(1, 7):
         at = z*(i/3-1)
-        m.tube([(u, h+.057, at) for u, h in arch], .064, "alloy", 5)
+        m.tube([(u, h+.057, at) for u, h in arch], .064, "cream" if p.salt else "alloy", 5)
     for s in (-1, 1):
         layers = []
         for a, h in arch[8:][::-1]:
             left = -max(.072, a)
             right = .19*a if damaged and s < 0 else -left
             layers.append((h, right-left, .136, 0, (left+right)/2, s*(p.z-.066)))
-        m.hull(layers, "cargo")
+        m.hull(layers, p.wall)
         if damaged and s < 0:
             m.tube([(u, h, -z) for u, h in arch[8:14]], .082, "rust")
             m.bar((1.6, y+1.81, -z), (2.26, y-.33, -z), .079, .094, "steel")
@@ -257,13 +386,13 @@ def dairy(m, p, damaged):
         m.block((a, flat+.49, -1.31), (1, .094, .98), "cream", .029)
 
 
-def vat(m, x, z, lo, hi):
+def vat(m, x, z, lo, hi, band="red"):
     m.lathe((x, lo, z), (x, hi, z),
             [(0, .599), (.82, .599), (.904, .558), (.958, .409), (.981, .178), (1, .16)], "zinc", 14, top="alloy")
     for t in (.22, .76):
         y = lo+(hi-lo)*t
         m.pipe((x, y, z), (x, y+.074, z), .626, "steel", n=14)
-    m.pipe((x, lo+(hi-lo)*.59, z), (x, lo+(hi-lo)*.645, z), .608, "red", n=14)
+    m.pipe((x, lo+(hi-lo)*.59, z), (x, lo+(hi-lo)*.645, z), .608, band, n=14)
 
 
 def loom(m, x, z, y, cloth):
@@ -278,48 +407,77 @@ def loom(m, x, z, y, cloth):
     m.block((x, y+1.29, z), (1.57, .137, .142), "wood")
     slope(m, x-.677, x+.677, (y+.988, z-.69), (y+1.16, z), cloth, .039)
     slope(m, x-.677, x+.677, (y+1.16, z), (y+.988, z+.69), "canvas", .04)
-    for i in range(-5, 6):
-        m.block((x+i*.121, y+.91, z), (.026, .699, .063), "steel")
+    for i in (-1,0,1):
+        m.block((x+i*.38,y+.91,z),(.032,.699,.063),"steel")
 
 
-def furnish(m, p, level):
+def furnish(m,p,level,r,variant):
     y = p.floor
-    if p.name == "LoomWorks":
-        for s in (-1, 1):
-            for i, cloth in enumerate(("cream", "rug", "fabric")):
-                loom(m, s*1.65, (i-1)*2.96, y, cloth)
-    elif p.name == "GoodsHall":
-        for i in range(4):
-            for s in (-1, 1):
-                x, z = s*1.62, i*2.22-3.33
-                if i == 1 and s > 0:
-                    # A stack of cable drums keeps the loading bay legible.
-                    for b in (-.49, .49):
-                        m.pipe((x, y+.045, z+b), (x, y+.974, z+b), .34, "rust", n=9)
-                        for h in (0, .96):
-                            m.pipe((x, y+h, z+b), (x, y+h+.085, z+b), .46, "wood", n=10)
-                        m.pipe((x, y+1.04, z+b), (x, y+1.057, z+b), .084, "night", n=8)
-                    continue
-                for j in (-1, 0, 1):
-                    m.block((x+j*.65, y+.067, z), (.135, .134, 1.15), "log")
-                m.block((x, y+.153, z), (1.61, .059, 1.16), "plank")
-                crates(m, x, z, y+.18)
-    elif p.name == "Smithy":
-        # Cold hearth and hood under the chimney, pleated bellows beside it.
-        x, z = p.flue["x"], p.flue["y"]
-        m.block((x, y+.386, z), (1.46, .772, 1.42), "brick", .077, top="night")
-        m.hull([(y+1.6, 1.45, 1.48, .12, x, z), (y+2.2, 1.08, 1.124, .07, x, z),
-                (p.top, 1.08, 1.124, .07, x, z)], "alloy")
-        m.block((x-.624, y+1.217, z), (.162, .94, 1.44), "brick")
-        m.block((x, y+.249, -.941), (.807, .498, 1.114), "log")
-        m.lathe((x, y+.82, -1.45), (x, y+.82, .13),
-                [(i/12, .073+(.328 if i%2 else .251)*(1-i/12)) for i in range(13)], "rust", 8, smooth=False)
-        m.block((1.61, y+.405, -.714), (1.18, .81, 1.27), "timber", .033, top="steel")
-        m.block((1.435, y+.264, .779), (1.12, .526, 1.33), "wood", .074, top="alloy")
+    side = 1 if variant else -1
+    if p.name=="LoomWorks":
+        # Leave one aisle between the looms and a single bank of folded and bound bolts.
+        x = side*1.576
+        for v,cloth in ((-2.54,"rug"),(-.356,"fabric" if variant else "straw")):
+            v += 1.663*variant
+            r.claim((x-.808,v-.872,x+.808,v+.872),"loom")
+            loom(m,x,v,y,cloth)
+        for i,height in enumerate((2,3,1)):
+            v = -.638+1.211*i-variant*1.283
+            u = -x+side*(.143 if i==0 else -.094)
+            r.claim((u-.636,v-.57,u+.636,v+.57),"woven bales")
+            r.box(u-.633,0,v-.569,u+.633,.12,v+.569,"plank")
+            for j in range(height):
+                h = .12+j*.428
+                r.box(u-.612,h,v-.559,u+.612,h+.428,v+.559,("straw","rug","fabric")[(i+j+variant)%3])
+            for d in (-.342,.342) if height>1 else (0,):
+                r.finish((u+d-.047,v-.558,u+d+.047,v+.558),h+.431,"bag")
+    elif p.name=="GoodsHall":
+        # The cable reels stand together. Two crated machines sit on separate skids.
+        x = side*1.663
+        for u,v,extra in ((x,-2.762+.691*variant,.754),(-x,.953+1.481*variant,0)):
+            r.cover_block((u-.797,v-.918,u+.797,v+.918),.987,"crated machine")
+            for d in (-.573,.573):
+                r.box(u+d-.102,0,v-.917,u+d+.102,.138,v+.917,"timber")
+            r.box(u-.797,.138,v-.918,u+.797,.987,v+.918,"crate")
+            for d in (-.562,.562):
+                r.box(u-.802,.144,v+d-.053,u+.802,.995,v+d+.053,"steel")
+            r.finish((u-.286,v-.438,u+.241,v-.087),1.001,"cream")
+            if extra:
+                r.pieces.append(((u-.735,v-.017,u+.266,v+.87),len(m.verts)))
+                r.box(u-.735,.987,v-.017,u+.266,.987+extra,v+.87,"plank")
+                r.box(u-.262,1,v-.024,u-.181,1.75,v+.876,"steel")
+        for u,v in ((x-.289*side,2.218),(x+.243*side,3.43)):
+            v -= variant*1.061
+            r.claim((u-.525,v-.519,u+.525,v+.519),"cable drum")
+            m.pipe((u,y+.035,v),(u,y+1.116,v),.366,"rust",n=9)
+            for h in (0,1.079):
+                m.pipe((u,y+h,v),(u,y+h+.084,v),.508,"wood",cap="plank",n=9)
+    elif p.name=="Smithy":
+        # The hood sits on the two cheeks of the hearth. Bellows point into its mouth.
+        x = 1.407*side
+        r.claim((x-.579,-.36,x+.579,1.261),"forge")
+        m.block((x,y+.37,.459),(1.143,.74,1.571),"brick",top="night")
+        for d in (-.491,.491):
+            r.box(x+d-.057,.74,.249,x+d+.057,1.521,1.151,"brick")
+        m.hull([(y+1.517,1.141,1.22,.05,x,.601),(y+2.14,.477,.484,.046,x,.704)],"alloy")
+        r.box(x-.167,2.14,.547,x+.167,2.456,.881,"trim")
+        r.claim((x-.371,-1.498,x+.371,-.365),"bellows")
+        r.box(x-.288,0,-1.39,x+.288,.547,-.482,"wood")
+        m.lathe((x,y+.881,-1.482),(x,y+.881,-.37),
+                [(i/8,.077+(.295 if i%2 else .244)*(1-i/9)) for i in range(9)],"rust",7,smooth=False)
+        r.claim((-x-.54,-.85,-x+.54,.429),"anvil")
+        r.box(-x-.394,0,-.69,-x+.394,.552,.348,"log")
+        m.hull([(y+.549,.51,.84,0,-x,-.186),(y+.78,.283,.456,0,-x,-.186),
+                (y+.886,.44,1.19,0,-x,-.19),(y+.99,.44,1.19,0,-x,-.19)],"steel",top="alloy")
+        r.cabinet((-x-.552,.683,-x+.552,1.453),.747,"timber","plank")
     else:
-        for s in (-1, 1):
-            x = s*1.36
-            vat(m, x, .78, y, p.top)
-            m.tube([(x, y+.5, .24), (x, y+.5, -.16), (x, y+.86, -.16), (x, y+.86, -.77)], .069, "steel")
-            m.block((x, y+.389, -.944), (1.088, .778, .929), "zinc", .035, top="steel")
-            m.pipe((x, y+.777, -.949), (x, y+.84, -.949), .384, "alloy", n=12)
+        x = side*1.276
+        r.claim((x-.632,.028,x+.632,1.302),"milk vat")
+        vat(m,x,.665,y,y+1.943,band="alloy" if p.salt else "red")
+        r.cabinet((x-.47,-1.31,x+.47,-.36),.721,"zinc","steel")
+        m.pipe((x,y+.761,-.827),(x,y+.821,-.827),.321,"alloy",n=9)
+        for i in range(3):
+            v=.751*i-.823
+            r.claim((-x-.351,v-.352,-x+.351,v+.352),"milk churn")
+            m.lathe((-x,y,v),(-x,y+.918,v),[(0,.303),(.761,.312),(.91,.186),(1,.206)],
+                    "zinc",8,top="steel")

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using static Siltline.CheckStage;
 
 namespace Siltline.Editor
 {
@@ -9,28 +10,15 @@ namespace Siltline.Editor
     // never cover each other at full or compact size.
     public static class SupplyMapChecks
     {
-        static void Require(bool ok,string message)
+        public static void Run()
         {
-            if (!ok) throw new InvalidOperationException("Supply map check failed: "+message);
-        }
-
-        static void Advance(Skirmish game,int seconds)
-        {
-            for (int i=0;i<seconds*20 && game.Winner==0;++i) game.Tick();
-        }
-
-        public static void Run() => SupplyMap();
-
-        static void SupplyMap()
-        {
-            var game=new Skirmish(Vale.Load());
+            var game=new Skirmish(Vale.Load(),CheckStage.InTheYard());
             var root=new GameObject("Supply chart check",typeof(RectTransform),typeof(CanvasRenderer));
             root.SetActive(false);
             try
             {
-                // PreviewSupply uses the default scale without running FieldGame.Awake.
                 var field=root.AddComponent<FieldGame>();
-                typeof(FieldGame).GetProperty(nameof(FieldGame.Game)).SetValue(field,game);
+                field.BindCheckMatch(game);
                 var hud=root.AddComponent<FieldHud>();
                 hud.BindSupplyCheck(field);
                 StockReports(game,hud);
@@ -105,8 +93,8 @@ namespace Siltline.Editor
 
         static void MovingDelivery(FieldGame field,FieldHud hud)
         {
-            var game=new Skirmish(Vale.Load());
-            typeof(FieldGame).GetProperty(nameof(FieldGame.Game)).SetValue(field,game);
+            var game=new Skirmish(Vale.Load(),CheckStage.InTheYard());
+            field.BindCheckMatch(game);
             var home=game.Sites[0];
             var group=SupplyChecks.MarchingGroup(game,out _);
             var halt=group.Destination;
@@ -126,20 +114,20 @@ namespace Siltline.Editor
 
         static void TruckProduction(FieldGame field,FieldHud hud,Faction faction)
         {
-            var game=new Skirmish(Vale.Load(),new MatchRules(BattleMode.Conquest,alderFaction:faction));
-            typeof(FieldGame).GetProperty(nameof(FieldGame.Game)).SetValue(field,game);
+            var game=new Skirmish(Vale.Load(),CheckStage.InTheYard(alder:faction));
+            field.BindCheckMatch(game);
             var f=game.Company;
             var forward=game.Prebuild(Works.ForwardBase);
-            Require(forward?.Run!=null,"no second dispatch base");
+            Require(forward!=null,"no second dispatch base");
             f.Sites[0].Ammo=0;
-            Advance(game,1);
-            Require(forward.Run.Decided && forward.Run.Destination==forward && forward.Run.Cargo==0 &&
+            AdvanceWhileOpen(game,1);
+            Require(forward.Truck?.Supply?.Destination==forward && forward.Truck.Reserve==0 &&
                 hud.CurrentOffer(hud.CheckSupplyOffer(forward)),"empty opening trip hid a delivery by a loaded truck");
             var opening=game.Sections(1)[2];
             Require(hud.CheckDraft().next==forward.Position,"loaded truck planned a stop at the empty pickup");
             opening.Reserve=0;
             Require(hud.CheckDraft().next==forward.Position,"draft used unreported cargo");
-            game.Headquarters.Receive(new RollCall(opening,game.Ticks+1),game.Ticks+1);
+            game.Headquarters.ReportNow(game.Ticks+1,opening);
             var dry=hud.CheckDraft();
             Require(dry.next==null && dry.wait!=null && dry.row==dry.wait && dry.hint.Contains(dry.wait) &&
                 dry.help?.Contains(dry.wait)==true,"dry pickup disagreement between map, row, hover and assignment");
@@ -156,9 +144,25 @@ namespace Siltline.Editor
                 "draft sent a truck into reported contact");
             forward.Capture=0;
             game.Stop(game.Groups[2]);
-            f.Supplies=(f.FreeTowns ? Profile.FieldBus.Cost : game.FleetPrice)+2*f.UnitCost(Role.Hauler);
+            f.Supplies=(f.FreeTowns ? Profile.FieldBus.Cost : game.Own.FleetPrice)+2*f.UnitCost(Role.Hauler);
+            // Without people the truck can be ordered all the same. The order waits for its crew and takes nothing until then.
+            f.Personnel=0;
             var shortStaff=hud.CheckTruckOrder();
-            Require(shortStaff.purchase==null && shortStaff.wait!=null,"unstaffed truck was offered");
+            Require(shortStaff.purchase.HasValue && shortStaff.wait==null,"a truck that would wait for its crew was not offered");
+            float unspent=f.Supplies;
+            Require(shortStaff.purchase.Value.Apply(game).Ok && f.Queue.Count==1 && !f.Queue[0].Paid && f.Supplies==unspent && f.Personnel==0,
+                "a truck without a crew was paid for");
+            var crewless=hud.CheckTruckOrder();
+            Require(crewless.purchase==null && crewless.order==f.Queue[0] && crewless.wait!=null,"a truck waiting for its crew was offered twice");
+            game.CancelProduction(0);
+            Require(f.Queue.Count==0 && f.Supplies==unspent && f.Personnel==0,"an order that was never paid for gave something back");
+            // Nobody comes once the headquarters is gone, so there it is refused.
+            game.SetBase(f.Sites.IndexOf(forward));
+            f.Sites[0].Lost=true;
+            var stranded=hud.CheckTruckOrder();
+            Require(stranded.purchase==null && stranded.wait!=null,"a truck was offered that no crew will ever come for");
+            f.Sites[0].Lost=false;
+            game.SetBase(0);
             f.Personnel=30;
             // Neither a command bus nor a scheduled convoy is the field truck on this board.
             Require((f.FreeTowns ? game.Enqueue(Profile.FieldBus) : game.Enqueue(Role.Hauler,true))==null,
@@ -290,6 +294,9 @@ namespace Siltline.Editor
                 }
                 Occupy(label.pin);
                 Occupy(label.tag);
+                Require(label.pin.Contains(label.sign.center) && label.pin.width>=label.sign.width &&
+                    label.pin.height>=label.sign.height,"supply sign outside its hit area");
+                if (label.group!=null) Require(label.sign.width>label.sign.height,"group lost its rectangular unit sign");
                 sawHome|=label.site==home;
                 if (label.group?.Role!=Role.Hauler) continue;
                 vehicles++;
@@ -316,10 +323,8 @@ namespace Siltline.Editor
         static void TruckReports(Skirmish game,FieldHud hud,Site post)
         {
             var home=game.Sites[0];
-            var team=game.StageCheck(1,Role.Line,home.Position);
-            var target=game.Groups[team.Id];
-            var driver=game.StageCheck(1,Role.Hauler,game.Groups[2].Position);
-            var g=game.Groups[driver.Id];
+            var (team,target)=game.Stage(1,Role.Line,home.Position);
+            var (driver,g)=game.Stage(1,Role.Hauler,game.Groups[2].Position);
             string Check(string context)
             {
                 var report=hud.CheckTruck(g);
@@ -338,7 +343,7 @@ namespace Siltline.Editor
             var free=Check("free");
             game.Stop(g);
             Require(g.Pending && hud.CheckTruck(g).Fix==FieldHud.TruckFix.None,"offered dispatch before Hold arrived");
-            Advance(game,6);
+            AdvanceWhileOpen(game,6);
             Require(g.Holding && !game.AvailableTruck(g) && hud.CheckTruck(g).Fix==FieldHud.TruckFix.Send,
                 "held truck should allow only explicit dispatch");
             var held=Check("held");

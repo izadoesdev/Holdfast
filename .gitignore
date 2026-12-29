@@ -1,4 +1,6 @@
 /Library/
+# Written by every build: which rules it has.
+/Assets/Resources/Rules.txt*
 /Temp/
 /Logs/
 /Obj/

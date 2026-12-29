@@ -1,0 +1,169 @@
+Boots	Desert	0	B	Wipe your feet.
+Boots	Desert	970	A	There's sand everywhere.
+Boots	Desert	2700	B	I just swept.
+Clean	Board	0	A	Wiped 'em.
+Clean	Board	725	B	I saw.
+Deep	Dig	0	A	Deep enough?
+Deep	Dig	1385	B	How tall are you?
+Sit	Stand	0	A	Soon as I sit down, they'll send me off again.
+Sit	Stand	3185	B	So sit down.
+Again	Stand	0	B	How about sitting down again?
+Again	Stand	1585	A	No thanks.
+Coffee	Halt	0	A	Any coffee left?
+Coffee	Halt	1225	B	Whose was it?
+Sock	March	0	B	Still walking on that stone in your boot?
+Sock	March	1845	A	Other boot now.
+Watch	March	0	A	What time is it?
+Watch	March	1245	B	Two minutes since you last asked.
+Home	March	0	B	My boy's walking now.
+Home	March	1425	A	Already?
+Home	March	2170	B	Yeah. Saw it on video.
+Bread	Halt	0	B	You eaten today?
+Bread	Halt	1080	A	I'm all right.
+Bread	Halt	2485	B	Here. Take half.
+Night	ProneNight	0	B	You asleep?
+Night	ProneNight	745	A	Not anymore.
+Close	Close	0	B	You all right?
+Close	Close	825	A	Give me a second to catch my breath.
+Way	Board	0	A	Do you even know where we're going?
+Way	Board	1590	B	I was gonna ask you.
+Rub	March	0	B	That strap still rubbing?
+Rub	March	1200	A	Yeah. Right under the bandage.
+Tick	March	0	A	What's that clicking all the time?
+Tick	March	1905	B	My spoon. I'll put it away.
+Pace	March	0	B	Slow down a little, will you?
+Pace	March	1320	A	Damn, I thought you were beside me.
+Orange	Halt	0	A	You got a tangerine?
+Orange	Halt	1545	B	Just the peels. Here, have a sniff.
+Hair	Halt	0	B	There's a tuft left back here.
+Hair	Halt	2170	A	Does it show?
+Message	Halt	0	A	So, did she get your message?
+Message	Halt	1985	B	Yeah. She sent me one of the dog snoring.
+Pen	Halt	0	B	You still got my pen?
+Pen	Halt	1405	A	The blue one? It's right there on your sleeve.
+Seam	Bags	0	A	Wait, this one's split at the seam.
+Seam	Bags	1880	B	Here, pull another one over it.
+Knot	Bags	0	B	Too full. I can't tie it.
+Knot	Bags	1690	A	Tip some out in here.
+Gloves	Bags	0	A	Want a pair of gloves?
+Gloves	Bags	1505	B	Give me the left one.
+Knee	Board	0	B	Easy. That's my knee.
+Knee	Board	1880	A	Oh, sorry. Didn't see.
+Window	Board	0	A	Can I crack the window?
+Window	Board	1420	B	Pull up on it first.
+Bag	Board	0	B	Hand me your pack.
+Bag	Board	1200	A	Careful, there are eggs in there.
+Root	Dig	0	B	That root again.
+Root	Dig	1365	A	It's come up over here, too.
+Turn	Dig	0	A	Let me dig.
+Turn	Dig	1380	B	Hold on, let me get this clod out.
+Dirt	Dig	0	B	You're getting it down my collar.
+Dirt	Dig	1560	A	Sorry. I'll throw it over there.
+Ear	Close	0	A	Say it again. In this ear.
+Ear	Close	1905	B	I said you can let go of me.
+Water	Cover	0	B	Unscrew this cap for me?
+Water	Cover	1530	A	Sure. Hold it at the bottom.
+Lost	Close	0	A	I turned around and you were gone.
+Lost	Close	1985	B	I was behind you. I slipped.
+Stars	Night	0	B	Which one did you show me that time?
+Stars	Night	1865	A	See those three in a row?
+Snore	Night	0	A	Did I snore last night?
+Snore	Night	1445	B	Till you rolled over.
+Kitchen	Night	0	B	My dad must be up by now.
+Kitchen	Night	1465	A	Still opens the cafe himself?
+Treads	PassingTank	0	A	You feel that in your teeth.
+Wave	PassingTank	0	B	Hey, that's my cousin in there.
+Wave	PassingTank	3060	A	Well, wave to him.
+Wave	PassingTank	4405	C	He already waved. You missed it.
+Wash	Wash	0	A	Got a mouthful of dust.
+Repeat	AfterRotor	0	B	I couldn't hear a thing after 'sister.'
+Repeat	AfterRotor	2310	A	She got the job. Starts Monday.
+Latch	Door	0	A	It won't shut.
+Latch	Door	1560	B	Your strap's caught.
+Shoes	House	0	A	Look how tiny those boots are.
+Sleeve	Medic	0	A	Don't cut the sleeve, okay?
+Sleeve	Medic	1670	B	I'll go along the seam. Carefully.
+Talk	Medic	0	B	Should I go on with the story?
+Talk	Medic	1365	A	Yeah. So who got the house?
+Back	Return	0	B	There he is.
+Back	Return	1065	A	Oh, hey.
+Seat	Return	0	B	I saved you a spot.
+Seat	Return	1340	A	Move your feet, then.
+Street	Street	0	B	We can quit whispering now.
+Street	Street	1525	A	I've lost my voice.
+Socks	Delivery	0	A	Oh, dry socks!
+Socks	Delivery	1500	B	Any big ones?
+Socks	Delivery	2720	C	Already set yours aside.
+Flavour	Delivery	0	B	Who wants peach?
+Flavour	Delivery	900	C	He likes them.
+Flavour	Delivery	2010	A	I said they were good once.
+Heel	NightMarch	0	A	Sorry, stepped on your heel again.
+Heel	NightMarch	2880	B	Better walk beside me.
+QuietSpoon	NightMarch	0	A	Kinda miss that spoon of yours.
+QuietSpoon	NightMarch	2105	B	Want me to get it out?
+Belt	Belt	0	A	Come on, come on... there.
+Grease	Repair	0	B	My nose itches like crazy.
+Grease	Repair	2405	A	Here, rub it on my sleeve.
+Size	TankRepair	0	B	Give me one size up.
+Size	TankRepair	1425	A	That's the one we don't have.
+Wire	Wire	0	B	You're not standing on it?
+Wire	Wire	1305	A	No, it's... Oh, right.
+Hammer	Hammer	0	A	Stay straight, damn it.
+Turf	StartDig	0	B	Which end's easier for you?
+Turf	StartDig	2025	A	Softer here. I'll start here.
+Step	Board	0	B	Got you. Come on.
+Step	Board	1130	A	Wait, my foot's caught.
+Idle	Idle	0	B	Hear that knocking?
+Idle	Idle	1305	A	I do now.
+Cards	Base	0	C	Who's got the cards?
+Cards	Base	880	B	In my pack.
+Cards	Base	2085	A	Did they ever dry out?
+Cut	Base	0	A	Can you even it up in the back for me?
+Cut	Base	1670	B	Sure. Hold your ears down.
+Cut	Base	3535	A	Both at once?
+RULunch	StartDig	0	A	From here to where?
+RULunch	StartDig	1585	C	From here till lunch.
+RULunch	StartDig	3070	B	Don't worry. I'll take over in a bit.
+RUMilk	Delivery	0	B	Did the condensed milk make it?
+RUMilk	Delivery	1325	A	Give me a spoon. We'll scrape it off the bag.
+RUTea	Halt	0	A	That's straight out of the pot. Water it down.
+RUTea	Halt	1970	B	I like it this strong.
+RUDays	March	0	B	What, forty days till you're out?
+RUDays	March	1980	A	Thirty-eight. I'm not counting today.
+RUBalcony	LongHalt	0	A	I never did get that balcony glassed in.
+RUKey	Repair	0	B	Where'd you put the wrench?
+RUKey	Repair	1990	A	I handed it to you. Left hand.
+RURide	Board	0	B	Didn't we go to the same driving school?
+RURide	Board	2085	A	Oh, we took the retest together!
+RUThermos	Thermos	0	B	Is your thermos on its side?
+RUThermos	Thermos	1545	A	I was wondering why my back was warm.
+RUBench	Night	0	B	They took the bench out of our courtyard.
+RUBench	Night	1845	A	Where does your granddad sit now?
+RUPie	Base	0	A	Want a potato pie?
+RUPie	Base	1060	B	Hang on, let me finish this one.
+RURug	House	0	B	My gran had a rug just like that.
+RURug	House	1805	A	On the wall or the floor?
+RUMushroom	LongMarch	0	A	Did they find any mushrooms?
+RUMushroom	LongMarch	2185	B	Three buckets. Mum sent me a picture.
+RUPatch	Medic	0	B	If it hurt, why didn't you say?
+RUPatch	Medic	1725	A	You had your hands full.
+RUParcel	Delivery	0	B	Did your dad write it himself?
+RUParcel	Delivery	1425	A	Yeah. See, all block letters.
+RURoll	Bags	0	A	Why get them all so straight?
+RURoll	Bags	1625	B	I started. Now I can't stop.
+FLastLight	Dusk	0	B	There's still some light.
+FLastLight	Dusk	1105	A	Enough to finish my letter.
+FDistance	StepOff	0	A	All that way on foot?
+FDistance	StepOff	1345	B	Yeah. Let's go together.
+FRide	WaitingToBoard	0	A	Will we all fit?
+FRide	WaitingToBoard	1125	B	Maybe, with our packs on our laps.
+FGuns	Guns	0	A	Hear that boom?
+FGuns	Guns	1525	B	Yeah. I'd just dozed off.
+FWait	Wait	0	B	At least take your pack off.
+FWait	Wait	1425	A	Then help me get it back on.
+FDawn	Dawn	0	B	There, I can see your face now.
+FDawn	Dawn	2165	A	How bad is it?
+FClimb	Climb	0	A	Still uphill?
+FClimb	Climb	1105	B	A little more.
+FUnload	Unload	0	B	Your pack's under the seat.
+FUnload	Unload	1700	A	Right. I'd have left that.

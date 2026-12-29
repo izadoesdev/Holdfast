@@ -1,12 +1,57 @@
-Alder Reach ground materials
-Adapted from the 1K diffuse and OpenGL normal maps by Poly Haven.
+Ground materials
+Adapted from the diffuse and OpenGL normal maps by Poly Haven.
+The loose sandstone uses Rocky Terrain for split faces and Dry Ground Rocks for the banks of sand.
 https://polyhaven.com/license
 
-Grass Ground — Charlotte Baglioni — CC0
-https://polyhaven.com/a/grass_ground
-Withered Grass — Charlotte Baglioni — CC0
-https://polyhaven.com/a/withered_grass
+Aerial Ground Rock — Rob Tuytel — CC0
+https://polyhaven.com/a/aerial_ground_rock
+Coast Sand 02 — Rob Tuytel — CC0
+https://polyhaven.com/a/coast_sand_02
 Farm Soil — Amal Kumar — CC0
 https://polyhaven.com/a/farm_soil
-Gravel Ground 01 — Rob Tuytel — CC0
-https://polyhaven.com/a/gravel_ground_01
+Aerial Sand — Rob Tuytel — CC0
+https://polyhaven.com/a/aerial_sand
+Dry Ground Rocks — Rob Tuytel — CC0
+https://polyhaven.com/a/dry_ground_rocks
+Aerial Grass Rock — Rob Tuytel — CC0
+https://polyhaven.com/a/aerial_grass_rock
+Rocky Terrain — Amal Kumar — CC0
+https://polyhaven.com/a/rocky_terrain
+Aerial Asphalt 01 — Rob Tuytel — CC0
+https://polyhaven.com/a/aerial_asphalt_01
+Asphalt 04 — Sergej Majboroda, Jenelle van Heerden — CC0
+https://polyhaven.com/a/asphalt_04
+Cracked Concrete — Dimitrios Savva — CC0
+https://polyhaven.com/a/cracked_concrete
+Grass Ground — Charlotte Baglioni — CC0
+https://polyhaven.com/a/grass_ground
+
+House materials
+Adapted from Poly Haven diffuse, OpenGL normal, occlusion and roughness maps.
+https://polyhaven.com/license
+
+Red Brick 03 — Rob Tuytel — CC0
+https://polyhaven.com/a/red_brick_03
+Plastered Wall — Amal Kumar — CC0
+https://polyhaven.com/a/plastered_wall
+Concrete Wall 006 — Charlotte Baglioni (photography), Dario Barresi (processing) — CC0
+https://polyhaven.com/a/concrete_wall_006
+Clay Roof Tiles 02 — Amal Kumar — CC0
+https://polyhaven.com/a/clay_roof_tiles_02
+Corrugated Iron 03 — Charlotte Baglioni — CC0
+https://polyhaven.com/a/corrugated_iron_03
+Old Planks 02 — Rob Tuytel — CC0
+https://polyhaven.com/a/old_planks_02
+Peeling Painted Wall — Dimitrios Savva — CC0
+https://polyhaven.com/a/peeling_painted_wall
+
+Paint grain on steel
+Green Metal Rust — Rob Tuytel — CC0
+https://polyhaven.com/a/green_metal_rust
+
+Fallujah map data © OpenStreetMap contributors, Microsoft. Open Database License (ODbL) 1.0.
+Streets, places of worship, river and bridges — https://www.openstreetmap.org/copyright
+Building footprints — https://github.com/microsoft/GlobalMLBuildingFootprints
+
+Fallujah terrain — https://doi.org/10.5270/ESA-c5d3d65
+produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.

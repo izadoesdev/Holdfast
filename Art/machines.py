@@ -1,7 +1,9 @@
 """Vehicles and the weathered enamel, fabric and hardware shared with field works."""
+from collections import namedtuple
 from functools import lru_cache
-from math import cos, sin, pi, hypot, isfinite, tau
+from math import asin, atan2, cos, sin, pi, hypot, isfinite, sqrt, tau
 
+import bmesh
 import bpy
 
 import numpy as np
@@ -9,20 +11,19 @@ from mathutils import Vector
 from mathutils.geometry import normal
 from PIL import Image, ImageDraw
 
-import marks
-from mesh import ROOT, blender, KIT, Atlas, Model, Part, MODELS, UV_INSET, UV_SPAN, authored, circle, paint, rotation
+from mesh import ROOT, blender, KIT, Atlas, Model, MODELS, UV_INSET, UV_SPAN, circle, paint, rotation
 
 SIDES = (-1, 1)
-# Enamel in sun, shade and road dust, then identification paint and canvas.
+# Enamel in sun, shade and road dust, then canvas.
 LIVERIES = {
-    "": ("bca481", "8e7c60", "78644c", "286eb1", "938364"),
-    "_Rival": ("57664b", "404d3d", "554f3e", "cd502e", "566047"),
-    "_Free": ("69776c", "48554d", "876e52", "ce8e32", "8f8469"),
-    "_China": ("527576", "354d53", "656457", "519c90", "536660"),
-    "_Neutral": ("898b85", "616360", "696356", "b2afa0", "71746d"),
+    "": ("bca481", "8e7c60", "78644c", "938364"),
+    "_Rival": ("57664b", "404d3d", "554f3e", "566047"),
+    "_Free": ("69776c", "48554d", "876e52", "8f8469"),
+    "_China": ("527576", "354d53", "656457", "536660"),
 }
+# Preserve the UV indices of the shared works meshes across the unused cells.
 COLORS = {
-    "hull": 0, "armor": 1, "dust": 2, "team": 3, "canvas": 4, "panel": 0, "band": 3, "flag": 3,
+    "hull": 0, "armor": 1, "dust": 2, "_3": 0, "canvas": 3, "panel": 0, "_6": 0, "_7": 0,
     "glass": "1b3038", "visor": "122026", "night": "171919", "coal": "292a27",
     "tire": "363330", "alloy": "494b45", "steel": "74766f", "silver": "abb0a9",
     "plank": "99744e", "wood": "795538", "log": "65492f", "bag": "978464",
@@ -31,13 +32,21 @@ COLORS = {
     "vent": "282d2b", "hub": 1, "trim": "393c34", "olive": "69674e",
     "crete": "888579", "gravel": "8c7b62", "earth": "68553b", "sod": "757043",
     "roof": 1, "cream": "cfc9ad", "aid": "e2decb", "rib": 0,
-    "pad": "656560", "flap": 4, "tarp": "5c604b", "white": "dfd9bc",
+    "pad": "656560", "flap": 3, "tarp": "5c604b", "white": "dfd9bc",
     "rust": "82583c", "strap": 1, "grille": "222425", "rim": "4a4640",
     "fleck": 0, "rubber": "292927", "serial": "2a302d", "louver": "373d3a",
-    "canvasroll": 4,
+    "canvasroll": 3,
 }
 ATLAS = Atlas("VehicleWorks", COLORS)
 ATLAS.rows = ATLAS.columns  # Square texture, including the unused rows.
+# Only two enamels change on each of these mortars. Use the four vacant
+# cells so the hardware, glass and webbing stay in their original places.
+MORTAR_TILES = {
+    "Rival": {"hull": ATLAS.tiles["_3"], "armor": ATLAS.tiles["_6"]},
+    "Free": {"hull": ATLAS.tiles["_7"], "armor": (0,7)},
+}
+AID_TRACE = ((23,137),(73,137),(95,63),(131,194),(155,108),(174,137),(233,137))
+AID_INK = "17605f"
 
 GUTTER = round(256*UV_INSET)
 SCREW_INSET = 28
@@ -50,7 +59,7 @@ class FleetAtlas(Atlas):
     def side(self, tile, verts, ids):
         if (tile in FRAMED and tile != "panel") or tile in (
                 "glass", "visor", "lamp", "red", "amber", "hub", "vent", "crate",
-                "team", "aid", "band", "flag", "hazard", "canvasroll"):
+                "aid", "hazard", "canvasroll"):
             return self.quad(tile, verts, ids)
 
         points = [Vector(verts[i]) for i in ids]
@@ -105,10 +114,10 @@ class FleetAtlas(Atlas):
 
 # Vehicles and buildings keep a single material. Remap only the vehicles'
 # worn surfaces to the spare rows, preserving the construction mesh UVs.
-# Glazing.shader uses these same offsets for the underlying finishes.
+# Glazing.shader uses these same offsets for glass and weathering.
 FLEET = FleetAtlas(ATLAS.name, COLORS)
 FLEET.rows = ATLAS.rows
-FLEET_TILES = dict(hull=53, armor=54, dust=55, team=56, canvas=57, panel=58, aid=59,
+FLEET_TILES = dict(hull=53, armor=54, dust=55, canvas=57, panel=58, aid=59,
                    glass=61, alloy=62, steel=63)
 for key, index in FLEET_TILES.items():
     FLEET.tiles[key] = (index%8, index//8)
@@ -210,7 +219,19 @@ def surface(key, suffix, vehicle, coords, texture, damage):
     def noise(n, m=None):
         return paint.noise(rng, 256, 256, n, m)
     grain = rng.normal(0, 4, x.shape)
-    wear = 7*noise(5) + 4*noise(26) + grain + 45*texture
+    cloud = noise(5)
+    wear = 7*cloud + 4*noise(26) + grain + 45*texture
+    # Keep the original dry finishes. Bare steel shows through flaked enamel.
+    dull,steel_rough,steel_metal = .8,.58,.46
+    rough,metal = dull,0.
+    if key in ("hull","armor","dust","panel","fleck"):
+        rough = .73
+    elif key in ("bag","canvas","canvasroll","flap","tarp","web","rope","strap"):
+        rough = .9
+    elif key in ("steel","alloy"):
+        rough,metal = steel_rough,steel_metal
+    elif key=="silver":
+        rough,metal = .37,.78
     speckle = noise(73)
     if field_finish:
         wear += 3*speckle
@@ -237,7 +258,7 @@ def surface(key, suffix, vehicle, coords, texture, damage):
     if key in ("earth", "gravel", "sod", "crete", "pad"):
         wear += 11*noise(8) + 11*noise(106) + grain*1.5
         wear+=10*noise(21)+14*noise(142)-22*(grain<-6)
-    if key in ("canvas","flap","tarp","flag","bag") and not canopy:
+    if key in ("canvas","flap","tarp","bag") and not canopy:
         # Folded hems and intermittent thread catches inside the UV gutter.
         wear+=12*(edge==8)-17*((edge==6)|(edge==13))
         wear+=24*((edge==10)&((x+y)%8<5))
@@ -288,28 +309,9 @@ def surface(key, suffix, vehicle, coords, texture, damage):
             draw.rectangle((a+16,65,a+20,191),tuple(base.astype(int)))
         draw.rectangle((185,118,207,137),ink)
         wear -= 54*(noise(106)+.49*noise(20)>.99)
-    if key=="flag" and suffix!="_Neutral":
-        # Both faces of an authored flag use the full UV island, inside the mirrored gutter.
-        span = 256-2*GUTTER
-        tile.paste(marks.flag(suffix,(span,span)),(GUTTER,GUTTER))
-    elif key in ("flag", "band"):
-        if rival:
-            for a in (56,122):
-                draw.polygon([(a,181),(a+29,181),(a+80,75),(a+51,75)],"#ebe9d4")
-        elif china:
-            marks.star(draw,128,128,85,"#f3d572")
-        elif suffix=="_Free":
-            for y in (72,116,160):
-                draw.rectangle((46,y,210,y+23),"#eee9d6")
-        else:
-            draw.line([(60,167),(128,98),(196,167)], "#d9d4bb", 25, joint="curve")
-    if key == "aid" and vehicle:
-        # The vehicle panel has its own swatch. Use the same pulse on both sides.
-        draw.line([(23,137),(73,137),(95,63),(131,194),(155,108),(174,137),(233,137)],
-                  "#17605f", 19, joint="curve")
-    elif key == "aid":
-        draw.rectangle((48,101,208,155), "#b23124")
-        draw.rectangle((101,48,155,208), "#b23124")
+    if key == "aid":
+        # Clinics, aid tents and ambulances all carry the same pulse.
+        draw.line(AID_TRACE, "#"+AID_INK, 19, joint="curve")
     if key in ("panel", "crate", "cargo", "flap", "serial", "louver"):
         corners = (SCREW_INSET, 256-SCREW_INSET)
         for a in corners:
@@ -342,7 +344,7 @@ def surface(key, suffix, vehicle, coords, texture, damage):
         olive = paint.rgb(livery[1])*.54 + paint.rgb("545b42")*.46
         color += (olive-base)*shade[:,:,None]
         color += (paint.rgb(livery[2])*.61-base)*np.clip((-islands-.45)*10,0,1)[:,:,None]
-    if key in ("hull", "armor", "panel", "cargo", "cream", "dust", "olive", "fleck") or (key=="team" and not vehicle):
+    if key in ("hull", "armor", "panel", "cargo", "cream", "dust", "olive", "fleck"):
         # Mineral splashes and rain streaks collect below the seams. Keep the
         # pigments separate from the underlying side colours and markings.
         runs = np.maximum(0, noise(47, 3)+.34*noise(109, 8)-.38)
@@ -369,8 +371,14 @@ def surface(key, suffix, vehicle, coords, texture, damage):
         stain = np.zeros_like(chip)
         for k in range(1,25):
             stain[GUTTER+k:] = np.maximum(stain[GUTTER+k:], chip[GUTTER:-k]*(1-k/25))
-        color += (paint.rgb("844c2c")-color)*(.29*stain)[:,:,None]
-        color += (paint.rgb("635e51")+grain[:,:,None]*3-color)*(.82*chip)[:,:,None]
+        stain *= .29
+        chip *= .82
+        color += (paint.rgb("844c2c")-color)*stain[:,:,None]
+        color += (paint.rgb("635e51")+grain[:,:,None]*3-color)*chip[:,:,None]
+        rough += (dull-rough)*stain
+        metal *= 1-stain
+        rough += (steel_rough-rough)*chip
+        metal += (steel_metal-metal)*chip
     if damage is not None:
         if key in ("alloy","steel"):
             color += damage[:,:,None]*41
@@ -389,7 +397,7 @@ def surface(key, suffix, vehicle, coords, texture, damage):
             primer = paint.rgb("726453")+grain[:,:,None]*2
             color += (primer-color)*np.clip(-damage*2,0,1)[:,:,None]
             color += np.maximum(0,damage)[:,:,None]*32
-    return color
+    return color,cloud,rough,metal
 
 
 def finish_height(key, coords, texture, damage):
@@ -404,7 +412,7 @@ def finish_height(key, coords, texture, damage):
             height += np.clip((SCREW_RADIUS-radius)*.31,0,1)
     if key in ("vent","grille"):
         height += np.interp(y%18,[0,3,6,9,15,18], [0,.9,.9,0,0,0])
-    if key in ("canvas","flap","bag","flag") and damage is None:
+    if key in ("canvas","flap","bag") and damage is None:
         height += .46*np.sin(.075*x+paint.noise(rng,256,256,4)*3)
         height += .055*(np.sin(x*2)+np.sin(y*2))
         height += .36*((edge>6)&(edge<13))
@@ -444,35 +452,47 @@ def swatch_image(data, wrap_u, wrap_v):
     return paint.image(data)
 
 
-@lru_cache(maxsize=1)
-def paint_fleet():
-    normals = Image.new("RGB", (2048, 2048), (128,128,255))
-    sheets = {suffix: Image.new("RGB", normals.size, "#"+livery[1]) for suffix,livery in LIVERIES.items()}
+def works_sheet(suffix="", maps=None):
+    """The shared player sheet, or a full livery for the editable collection."""
+    sheet = Image.new("RGB", (2048, 2048), "#"+LIVERIES[suffix][1])
     y,x = np.mgrid[:256,:256]
     ends = np.minimum(y,255-y)-GUTTER
     frame = np.minimum(ends,np.minimum(x,255-x)-GUTTER)
-    tiles = [(key,xy,False) for key,xy in ATLAS.tiles.items()]
-    tiles.extend((key,FLEET.tiles[key],True) for key in FLEET_TILES)
-    for key, (column, row), vehicle in tiles:
+    tiles = [(key,xy,False,suffix) for key,xy in ATLAS.tiles.items() if not key.startswith("_")]
+    tiles.extend((key,FLEET.tiles[key],True,suffix) for key in FLEET_TILES)
+    if not suffix:
+        tiles.extend((key,xy,False,"_"+army) for army,paintwork in MORTAR_TILES.items()
+                     for key,xy in paintwork.items())
+    for key, (column, row), vehicle, livery in tiles:
         # A finish shared by plates and cylinders can wear at the ends,
         # but has no physical edge where the cylinder closes.
         wrap_u = (key in ("coal","tire","silver","web","rope","lamp","red","amber","hazard",
                           "trim","olive","cream","tarp","rim","rubber","canvasroll") or
-                  vehicle and key in ("hull","armor","dust","team","canvas","alloy","steel"))
+                  vehicle and key in ("hull","armor","dust","canvas","alloy","steel"))
         wrap_v = vehicle and key=="canvas"
         coords = x,y,ends if wrap_u else frame
         texture = relief(key,*coords,wrap_u)
-        worn = (vehicle and key not in ("team","aid")) or key in ("fleck","canvasroll")
+        worn = (vehicle and key!="aid") or key in ("fleck","canvasroll")
         damage = field_wear(key,*coords) if worn else None
         at = column*256, row*256
-        height = finish_height(key,coords,texture,damage)
-        normals.paste(swatch_image(height,wrap_u,wrap_v),at)
-        for suffix in LIVERIES:
-            color = surface(key,suffix,vehicle,coords,texture,damage)
-            sheets[suffix].paste(swatch_image(color,wrap_u,wrap_v),at)
+        color,cloud,rough,metal = surface(key,livery,vehicle,coords,texture,damage)
+        if maps is not None:
+            normals,masks = maps
+            height = finish_height(key,coords,texture,damage)
+            normals.paste(swatch_image(height,wrap_u,wrap_v),at)
+            finish = paint.finish(key,height,cloud,rough,metal)
+            masks.paste(swatch_image(finish,wrap_u,wrap_v),at)
+        sheet.paste(swatch_image(color,wrap_u,wrap_v),at)
+    return sheet
+
+
+@lru_cache(maxsize=1)
+def paint_fleet():
+    normals = Image.new("RGB", (2048, 2048), (128,128,255))
+    masks = Image.new("RGB", normals.size)
+    works_sheet(maps=(normals,masks)).save(MODELS / f"{ATLAS.name}.png")
     normals.save(MODELS / f"{ATLAS.name}_Normal.png")
-    for suffix, sheet in sheets.items():
-        sheet.save(MODELS / f"{ATLAS.name}{suffix}.png")
+    masks.save(MODELS / f"{ATLAS.name}_Mask.png")
 
 
 class FieldModel(Model):
@@ -481,13 +501,14 @@ class FieldModel(Model):
         super().__init__(name, atlas)
 
     def export(self, material):
-        if not all((MODELS / f"{ATLAS.name}{suffix}.png").is_file() for suffix in (*LIVERIES, "_Normal")):
+        if self.atlas.name==ATLAS.name and not all(
+                (MODELS / f"{ATLAS.name}{suffix}.png").is_file() for suffix in ("", "_Normal", "_Mask")):
             paint_fleet.cache_clear()
             paint_fleet()
         group = super().export(material)
         for obj in group.objects:
-            obj.hide_render = obj.name.endswith(("_Site", "_Frame", "_Debris", "_Breach", "_Running_LOD1"))
-            if obj.name.endswith(("_Debris", "_Breach", "_Running_LOD1")):
+            obj.hide_render = obj.name.endswith(("_Site", "_Frame", "_Debris", "_Breach", "_FreightRow", "_Running_LOD1", "_Fallen"))
+            if obj.name.endswith(("_Debris", "_Breach", "_FreightRow", "_Running_LOD1", "_Fallen")):
                 obj.hide_set(True)
         return group
 
@@ -548,19 +569,6 @@ def debris(m, width, depth):
         part.bar((x,.09,z-.95),(x+side*.38,.27,z-.38),.085,.104,"steel")
 
 
-def wheels(m, stations, track, radius, width, *, casing="Field", centre="Patrol"):
-    # The Blender master has a .60 m rolling radius and a .46 m section.
-    wheel = authored("RunningGear", casing, centre)
-    if abs(max(y*y+z*z for _,y,z in wheel.verts)-.60**2)>.00001:
-        raise ValueError(f"{casing}: tread does not match the rolling radius")
-    for s in SIDES:
-        for i, z in enumerate(stations):
-            x = s*track
-            p = m.joint(f"Wheel{int(s>0)}{i}", (x,radius,z))
-            p.fit(wheel, (x,radius,z), (s*width/.46, radius/.60, radius/.60))
-            m.pipe((0,radius,z),(x,radius,z),.145,"coal",n=8)
-
-
 def studs(part, a, b, count, r, tile="alloy", axis=(0, 0, 1)):
     """A row of hex bolt heads from a to b, standing out along `axis`."""
     a, b, axis = Vector(a), Vector(b), Vector(axis)
@@ -592,100 +600,199 @@ def lights(m, x, y, z):
                            [(0,r*.87),(.55,r*.8),(1,r*.57)],tile,10)
 
 
-def fender(m, half, front, back, axle, y, ceiling, gap, tile):
-    """Body cut around the tyre, including travel above the resting contact.
-    A single UV projection across all sections keeps the paint continuous."""
-    arch = [(front,y)]+[(axle-gap*cos(a*pi/14), y+gap*sin(a*pi/14)) for a in range(15)]+[(back,y)]
-    for z,h in arch:
-        k=len(m.verts)
-        m.verts.extend([(-half,h,z),(half,h,z),(half,ceiling,z),(-half,ceiling,z)])
-        if z==front:
-            m.face((k+3,k+2,k+1,k),tile)
+GUN = "Turret Turret_Detail Cradle Emitter "
+ROOF = "RoofTurret RoofCradle RoofEmitter "
+LOADER = "LoaderTurret LoaderCradle LoaderEmitter "
+MISSILES = "Missile?Cradle Missile? "
+CABIN = "CabDoor? "
+TRUCK = CABIN+"Freight Gate Canopy Bow_Detail Bench? "
+DIGGER = "Cab Boom Stick Bucket LiftRam_Detail LiftRod_Detail ReachRam_Detail ReachRod_Detail CurlRam_Detail CurlRod_Detail Cab_Detail Boom_Detail Stick_Detail Bucket_Detail "
+# The driver of a backhoe loader sits in a cab that never turns. His seat does.
+BACKHOE = DIGGER+"Glass Swivel_Detail"
+ROTOR = "Rotor Rotor_Detail Glass Pilot_Detail PilotHead_Detail "
+LIFTER = ROTOR+"TailRotor Copilot_Detail CopilotHead_Detail Slider? Slider?_Glass ChiefL_Detail ChiefLHead_Detail "
+CHIEF = "ChiefR_Detail ChiefRHead_Detail "
+GUNSHIP = ROTOR+"Gimbal Gunner_Detail GunnerHead_Detail DoorPilot Pilot_Glass DoorGunner Gunner_Glass "
+LANDING = "Wheel00 Wheel10 "
+ROPES = "BladeRest TailLight TailAxis Door? Rope? Slider?End "
+PYLONS = "BladeRest TailLight DoorPilotEnd DoorGunnerEnd Missile? Missile?Cradle "
+PODS = "AuxEmitter AuxEmitterR "
+QUADCOPTER = "Gimbal RotorFL RotorFR RotorRL RotorRR Detail"
+LIT = "TailLight LoadingLight"
+
+
+class Card(namedtuple("Card","pitch turn shift front",defaults=({},{},True))):
+    """How a gun or launcher stands on its card: the tube's elevation in degrees,
+    then joints turned (degrees, axis) and moved (metres) out of the bind pose. It
+    is seen from the front unless told otherwise."""
+
+
+class Row(namedtuple("Row","script gear parts seats points bed card loss atlas editor",
+                     defaults=("","TailLight",False,None,"",None,False))):
+    """Everything a vehicle's Blender file must hold, and nothing else. `script` sculpts
+    that file and `loss` breaks an aircraft. `gear` says what it stands on. `?` stands for L and R, `*4` for 0 to 3, `#12` for 00 to 11.
+    Wheels, track links and arms are counted in the file."""
+
+
+# Adding a vehicle is adding its row and its file in Art/Vehicles. U.S. and
+# Chinese vehicles, then Russian and Rebel ones, in the order they are baked.
+VEHICLES = {
+    "Mole": Row("hmee","wheels",BACKHOE,"Driver","TailLight Teeth CabLight"),
+    "Hauler": Row("m1085","wheels",TRUCK,"Driver CabR Passenger*12"),
+    "Tank": Row("abrams","tracks",GUN+ROOF+LOADER+"Sight CommanderHatch CoaxEmitter DriverHatch LoaderHatch Smoke?","Driver Commander Loader Gunner"),
+    "IFV": Row("bradley","tracks",GUN+MISSILES+"Sight CoaxEmitter Smoke? Gate TroopHatch DriverHatch GunnerHatch CommanderHatch",
+               "Driver Gunner Commander Passenger*7",LIT),
+    "AFV": Row("maxxpro","wheels",GUN+CABIN+"Gate","Driver Gunner Passenger*6"),
+    "Ambulance": Row("m997","wheels",CABIN+"Door? Step_Detail","Driver CabR Medic Passenger*4",LIT+" RoofLight"),
+    "Workshop": Row("","wheels","Gate",points="",atlas=FLEET),
+    "ScoutDrone": Row("x2d","air",QUADCOPTER,points=""),
+    "Reaper": Row("mq9","air","Gimbal Propeller Payload",points=""),
+    "Apache": Row("apache","rotor",GUN+GUNSHIP+LANDING+"Blade*4 TailRotor TailWheel Stabilator Store*8 Rocket?#19","Driver Gunner",PYLONS+PODS,loss="apachewreck"),
+    "BlackHawk": Row("blackhawk","rotor",LIFTER+CHIEF+LANDING+"Blade*4 TailWheel Stabilator","Driver Copilot Chief? Passenger*11",ROPES,loss="blackhawk"),
+    "Ka52": Row("ka52","rotor",GUN+GUNSHIP+LANDING+"Blade*3 RotorUpper RotorUpper_Detail UpperBlade*3 NoseWheel Store*12 Rocket?#20",
+                "Driver Gunner",PYLONS+PODS+"UpperBladeRest",loss="rotorwreck"),
+    "Mi8": Row("mi8","rotor",LIFTER+LANDING+"Blade*5 NoseWheel","Driver Copilot ChiefL Passenger*24",ROPES,loss="rotorwreck"),
+    "Z10": Row("z10","rotor",GUN+GUNSHIP+LANDING+"Blade*5 TailRotor TailWheel Stabilator Store*8 Rocket?#19","Driver Gunner",PYLONS+PODS+"TailAxis",loss="rotorwreck"),
+    "Z8L": Row("z8l","rotor",LIFTER+CHIEF+LANDING+"Blade*6 NoseWheel","Driver Copilot Chief? Passenger*27",ROPES,loss="rotorwreck"),
+    "Gazelle": Row("gazelle","rotor",GUNSHIP+"Blade*3 TailRotor Store*4","Driver Gunner",PYLONS+"TailAxis Skid?",loss="gazelle"),
+    "Huey": Row("huey","rotor",LIFTER+CHIEF+"Blade*2","Driver Copilot Chief? Passenger*9",ROPES+"Skid?",loss="huey"),
+    "Badger": Row("m1064","tracks",GUN+ROOF+"DriverHatch CommanderHatch Gate RoofDoorL RoofDoorC RoofDoorR MortarLeg?",
+                  "Driver Commander Loader Gunner","TailLight MortarCollar?",card=Card(-65,front=False)),
+    "Himars": Row("himars","wheels",GUN+CABIN+"CabHatch LiftRam_Detail LiftRod_Detail Tube#6","Driver Commander Gunner",bed=True,card=Card(35)),
+    "ChinaBadger": Row("pll05","wheels",GUN+ROOF+CABIN+"GunnerHatch LoaderHatch Hatch*2 DoorL Sight Smoke?",
+                       "Driver Commander Loader Gunner",card=Card(65)),
+    "ChinaTank": Row("ztz99a","tracks",GUN+ROOF+"Sight CommanderHatch CoaxEmitter GunnerHatch DriverHatch Smoke?","Driver Gunner Commander"),
+    "ChinaIFV": Row("zbl08","wheels",GUN+MISSILES+"Sight CoaxEmitter Smoke? DoorL DriverHatch GunnerHatch CommanderHatch DeckHatch? Step_Detail",
+                    "Driver Gunner Commander Passenger*7"),
+    "ChinaAFV": Row("csk181","wheels",GUN+CABIN+"SideDoor? DoorL Sight","Driver Gunner Passenger*8",LIT),
+    "ChinaAmbulance": Row("ctl181a","wheels",CABIN+"SideDoor? Door? Step_Detail","Driver CabR Medic Passenger*4",LIT+" RoofLight"),
+    "ChinaHauler": Row("eq2102","wheels",TRUCK+"SideDoor?","Driver CabR Passenger*12"),
+    "ChinaMole": Row("sy155w","wheels",DIGGER+"Cab_Glass","Driver","Teeth CabLight"),
+    "ChinaAFT10": Row("aft10","tracks",GUN+"Cradle_Detail Sight HullDriverHatch HullCommanderHatch HullGunnerHatch DoorL",
+                      "Driver Commander Gunner","TailLight Tube#8",card=Card(24,shift={"Sight":(0,0,1.164)})),
+    "ChinaSokol": Row("pcl181","wheels",GUN+CABIN+"Cradle_Detail SideDoor? CabHatch Jack?","Driver CabR Passenger*4",bed=True,
+                      card=Card(35,{"JackL":(-80,"y"),"JackR":(80,"y")})),
+    "ChinaScoutDrone": Row("evo2","air",QUADCOPTER,points=""),
+    "ChinaReaper": Row("gj2","air","Gimbal Propeller Payload Detail",points=""),
+
+    "RivalMole": Row("e195a","wheels",CABIN+DIGGER+"Cab_Glass","Driver Road","TailLight Teeth CabLight",bed=True),
+    "RivalHauler": Row("ural4320","wheels",TRUCK,"Driver CabR Passenger*12",LIT),
+    "RivalTank": Row("proryv","tracks",GUN+ROOF+"Sight CommanderHatch CoaxEmitter GunnerHatch DriverHatch Smoke?","Driver Gunner Commander"),
+    "RivalIFV": Row("bmp3","tracks",GUN+"Sight CoaxEmitter AuxEmitter Smoke? Door? RoofDoor? Bow?Turret Bow?Cradle Bow?Emitter Bow?Hatch "
+                    "DriverHatch GunnerHatch CommanderHatch","Driver Gunner Commander Passenger*7"),
+    "RivalAFV": Row("typhoon","wheels",GUN+CABIN+"SideDoor? DoorL Gate Sight Hatch*2","Driver Commander Passenger*8"),
+    "RivalAmbulance": Row("uaz396295","wheels",CABIN+"SideDoorR Door? Step_Detail","Driver CabR Medic Passenger*4",LIT+" RoofLight"),
+    "RivalWorkshop": Row("","wheels","Door? Gate",points="",atlas=FLEET),
+    "RivalScoutDrone": Row("mavic3e","air",QUADCOPTER,points=""),
+    "RivalReaper": Row("orion","air","Gimbal Propeller Payload",points=""),
+    "RivalSokol": Row("gvozdika","tracks",GUN+"DriverHatch CommanderHatch LoaderHatch DoorL Sight","Driver Commander Loader Gunner",card=Card(35)),
+    "RivalTOS1A": Row("tos1a","tracks",GUN+"LiftRam_Detail LiftRod_Detail Blade Leg? Smoke? DriverHatch GunnerHatch CommanderHatch Sight",
+                      "Driver Commander Gunner","TailLight Tube#24",
+                      card=Card(35,{"Blade":(55,"x")},{"LegL":(0,-.405,-.54),"LegR":(0,-.405,-.54)})),
+    "RivalKatyusha": Row("bm21","wheels",GUN+CABIN+"Sight","Driver CabC CabR","TailLight Tube#40",bed=True,card=Card(35)),
+
+    "FreeWarden": Row("hzj79","wheels",GUN+CABIN+"Gate Glass Bench?","Driver CabC CabR Gunner Passenger*6"),
+    "FreeMole": Row("cx3","wheels",BACKHOE,"Driver","TailLight Teeth CabLight"),
+    "FreeHauler": Row("kamaz43118","wheels",TRUCK,"Driver CabR Passenger*12",LIT),
+    "FreeFieldBus": Row("vicinity","wheels","Glass Door? SideDoor? Mast","Driver CabR Passenger*18"),
+    "FreeTank": Row("t62","tracks",GUN+LOADER+"Sight CommanderHatch CoaxEmitter LoaderHatch DriverHatch","Driver Commander Gunner Loader"),
+    "FreeIFV": Row("mtlb","tracks",GUN+ROOF+"Emitter_Detail Sight Door? DriverVisor CommanderVisor DriverHatch DeckHatch?",
+                   "Driver Commander Gunner Loader Passenger*6","TailLight TwinEmitter"),
+    "FreeAmbulance": Row("hiace","wheels",CABIN+"Slider Gate","Driver CabR Medic Passenger*4",LIT+" RoofLight"),
+    "FreeBranik": Row("type63","wheels",GUN+CABIN+"Glass Gate","Driver CabC CabR","TailLight Tube#12",card=Card(-35)),
+    "FreeSPG9": Row("spg9","wheels",GUN+CABIN+"Glass Gate","Driver CabC CabR Gunner Loader","TailLight Backblast"),
+    "FreeScoutDrone": Row("nazgul","air",QUADCOPTER,points=""),
+    "FreeReaper": Row("shaheen","air","Gimbal Propeller",points=""),
+
+    # Retired from the game. The editor's checks still open them.
+    "FreeDistrictBus": Row("","wheels","",points="",atlas=KIT,editor=True),
+    "FreeLogger": Row("","wheels","",points="",atlas=FLEET,editor=True),
+    "FreeShunter": Row("","rail","",points="",atlas=KIT,editor=True),
+    "FreePassenger": Row("","rail","",points="",atlas=KIT,editor=True),
+    "FreeFreight": Row("","rail","",points="",atlas=KIT,editor=True),
+}
+
+
+def joints(text):
+    """The names a row's shorthand stands for."""
+    for word in text.split():
+        for name in (word.replace("?","L"),word.replace("?","R")) if "?" in word else (word,):
+            stem,mark,count = name.partition("*") if "*" in name else name.partition("#")
+            yield from (f"{stem}{i:0{1+(mark=='#')}}" for i in range(int(count))) if mark else (name,)
+
+
+BATTERIES = [name for name,row in VEHICLES.items() if row.card]
+GUN_CARRIERS = (*BATTERIES,"FreeSPG9")
+HELICOPTERS = {name:row for name,row in VEHICLES.items() if row.gear=="rotor"}
+TUBES = {name for name,row in VEHICLES.items() if "Tube#" in row.parts+row.points}
+AIRCRAFT = ("ScoutDrone","Reaper")
+
+
+def aisle(freight, name):
+    """The load beside seated men: one row of the same cases at their own size, on a pallet cut to it.
+
+    The bed carries two columns. The left one moves to the middle. Whatever lies across both,
+    boards and straps, loses the breadth of the other column."""
+    from armour import islands
+    data = freight.data.copy()
+    mesh = bmesh.new()
+    mesh.from_mesh(data)
+    mesh.verts.ensure_lookup_table()
+    pieces = []
+    for ids in islands(data):
+        points = np.array([data.vertices[i].co for i in ids])
+        pieces.append((ids,points,points.min(0),points.max(0)))
+    # The bulkiest things on the left are its cases.
+    bulk = max((p for p in pieces if p[3][0]<=.02),key=lambda p:np.prod(p[3]-p[2]))
+    column = -(bulk[2][0]+bulk[3][0])/2
+    kept, spare = [], []
+    for ids,points,lo,hi in pieces:
+        middle = (lo[0]+hi[0])/2
+        side = np.sign(points[:,0] if abs(middle)<.05 else middle)
+        points[:,0] -= side*column
+        box = np.r_[points.min(0),points.max(0)]
+        # A bearer under the gap has nothing left to carry. The right cases now stand where the left ones do.
+        if max(-lo[0],hi[0])<column or any(np.allclose(box,other,atol=.01) for other in kept):
+            spare.extend(mesh.verts[i] for i in ids)
             continue
-        for j in range(4):
-            a,b=k+j,k+(j+1)%4
-            ids=(a-4,b-4,b,a)
-            uv = [((w-front)/(back-front), (ceiling-v)/(ceiling-y) if j%2 else .5+.5*u/half)
-                  for u,v,w in (m.verts[i] for i in ids)]
-            m.face(ids,"trim" if j==0 else tile,uv)
-    m.face((k,k+1,k+2,k+3),tile)
-    for side in SIDES:
-        m.detail.tube([(side*(half+.015),h,z) for z,h in arch[1:-1]],.034,"trim",7)
-
-
-
-def weapon_portrait(role, aft, height, length, elevation):
-    """Catalogue silhouettes of BatteryRig in firing position, with full racks."""
-    mount = Part(role+"Armament", atlas=FLEET)
-    pivot = Vector((0,height,aft))
-    tilt = rotation(x=elevation)
-    def point(x,y,z):
-        return pivot + tilt @ Vector((x,y,z))
-
-    mortar = role=="Badger"
-    deck = 2.93 if mortar else 1.36
-    mount.rounded((0,deck+.08,aft), (1.93,.2,1.73) if mortar else (2.14,.2,2.38), "armor")
-    for sign in SIDES:
-        if mortar:
-            mount.rounded((sign*.68,height,aft),(.1,.72,1.34),"armor",rot=rotation(z=-sign*21))
-            mount.block((sign*.74,height+.17,aft),(.12,.14,1.36),"team",rot=rotation(z=-sign*21))
-            mount.rounded((sign*1.13,3.09,.44),(.49,.33,1.46),"crate")
-        else:
-            for end in SIDES:
-                mount.bar((sign*.92,deck+.12,aft+end*1.02),(sign*.42,height-.5,aft+end*.27),.18,.25,"hull")
-            mount.rounded((sign*.52,height-.3,aft),(.24,.77,.6),"panel")
-
-    if not mortar:
-        mount.rounded((0,height-.57,aft),(1.55,.38,1.18),"alloy")
-    if mortar or role=="Sokol":
-        radius = .13 if mortar else .17
-        mount.lathe(pivot,point(0,0,-length),[(0,radius+.08),(.4,radius+.08),(.42,radius),(.94,radius),
-                     (.95,radius+.04),(1,radius+.04)],"steel",top="night")
-        if not mortar:
-            for sign in SIDES:
-                rake = rotation(y=-sign*18)
-                mount.rounded((sign*.72,height+.16,aft-.56),(.78,1.09,.11),"hull",rot=rake)
-                mount.block((sign*.72,height+.44,aft-.56),(.8,.12,.13),"team",rot=rake)
-                mount.pipe(point(sign*.14,.2,0),point(sign*.14,.2,-1.65),.1,"panel",cap="steel")
-                mount.rounded(point(.19*sign,0,-length+.27),(.105,.34,.48),"armor",rot=tilt)
-    else:
-        heavy = role=="Katyusha"
-        lanes, pitch, radius = (8,.285,.117) if heavy else (4,.46,.15)
-        for i in range(lanes):
-            x = (i-(lanes-1)*.5)*pitch
-            mount.bar(point(x,0,.4),point(x,0,-length),.13,.12,"steel")
-            for y in ((-.19,.19) if heavy else (.18,)):
-                mount.pipe(point(x,y,.22),point(x,y,-length+.32),radius,"olive",cap="night")
-                mount.pipe(point(x,y,-length+.32),point(x,y,-length),radius,"silver",tip=.02)
-        for i in range(4 if heavy else 3):
-            z = .2-i*(length-.25)/(3 if heavy else 2)
-            mount.block(point(0,0,z),(lanes*pitch,.13,.14),"alloy",rot=tilt)
-            for sign in SIDES:
-                mount.block(point(sign*lanes*pitch/2,0,z),(.08,.64,.16),"team" if i==0 else "armor",rot=tilt)
-        for sign in SIDES:
-            x = sign*lanes*pitch/2
-            mount.bar(point(x,.29,.27),point(x,.29,-length+.3),.08,.08,"hull")
-    return mount
+        kept.append(box)
+        for i,x in zip(ids,points[:,0]):
+            mesh.verts[i].co.x = x
+    bmesh.ops.delete(mesh,geom=spare,context="VERTS")
+    mesh.to_mesh(data)
+    mesh.free()
+    half = max(abs(v.co.x) for v in data.vertices)
+    if not .35<half<.505:
+        raise ValueError(f"{name}: a row {2*half:.2f} m wide leaves the men no room for their legs")
+    row = bpy.data.objects.new(name,data)
+    row.location = freight.location
+    return row
 
 
 class Vehicle(FieldModel):
     """Append protected metre-scale artwork. Export the flattened bind pose."""
-    def __init__(self, name, atlas=FLEET):
-        super().__init__(name,atlas)
-        self.editor_only = name in AID
-        if name=="RivalTank":
-            # The original Grom predates the damage meshes in the other masters.
-            debris(self,1.91,3.19)
-            breach(self,(.31,1.542,1.98),.74)
+    def __init__(self, name):
+        self.row = VEHICLES[name]
+        super().__init__(name, self.row.atlas or Atlas("Finish"+name, {}))
+        self.editor_only = self.row.editor
 
     def assemble(self, material, group):
-        master = "Grom" if self.name=="RivalTank" else self.name
-        folder = ROOT/"Art" if master=="Grom" else ROOT/"Art"/"Vehicles"
+        master = self.name
+        folder = ROOT/"Art"/"Vehicles"
         with bpy.data.libraries.load(str(folder/(master+".blend"))) as (_, source):
             source.collections = [master]
         rig = source.collections[0]
         if not rig or rig.children:
             raise ValueError(f"{master}: expected a flat collection")
+        if self.atlas in (FLEET,KIT):
+            forbidden = (3,6,7,56) if self.atlas is FLEET else (0,8,40)
+            for data in {o.data for o in rig.objects if o.type=="MESH"}:
+                uv = data.uv_layers["Paint"].data
+                coords = np.empty((len(uv),2),dtype=np.float32)
+                uv.foreach_get("uv",coords.ravel())
+                tiles = np.floor(8*coords[:,0])+8*np.floor(8*(1-coords[:,1]))
+                if np.isin(tiles,forbidden).any():
+                    raise ValueError(f"{data.name}: team marking on a vehicle")
         parts = {obj.name:obj for obj in rig.objects}
         paint = material(self.atlas) if callable(material) else material
         prefix = self.name+"_"
@@ -708,45 +815,41 @@ class Vehicle(FieldModel):
             if not obj or obj.type!=kind:
                 raise ValueError(f"{master}: missing {kind} {name}")
             check(obj)
-            return obj
-
-        def mesh(tag):
-            obj = take(prefix+tag if tag else self.name,"MESH")
-            if (obj.scale-Vector((1,1,1))).length>.0001 or not obj.data.uv_layers.get("Paint") or not obj.data.polygons:
-                raise ValueError(f"{obj.name}: apply scale and provide geometry with Paint UVs")
-            if tag.startswith("Roll") and abs(max(hypot(v.co.y,v.co.z) for v in obj.data.vertices)-rig["radius"])>.001:
-                raise ValueError(f"{obj.name}: rolling radius differs from the tyre")
-            obj.data.materials.clear()
-            obj.data.materials.append(paint)
             group.objects.link(obj)
             x,y,z = obj.location
             return Vector((x,z,-y))
 
-        zones = ["Hull","TrackL","TrackR","Engine"]
-        mesh("")
-        mesh("Detail")
-        if self.name.endswith(("Tank","IFV","Warden","AFV")):
-            zones.append("Turret")
-            for tag in ("Turret","Turret_Detail","Cradle","Emitter"):
-                mesh(tag)
-        if self.name.endswith("Mole"):
-            for tag in ("Cab","Boom","Stick","Bucket"):
-                mesh(tag)
-                zones.append(tag)
-        if self.name.endswith("Hauler"):
-            mesh("Freight")
-            zones.append("Cargo")
-        if self.name.endswith(("Tank","IFV","Mole")):
+        def mesh(tag):
+            name = prefix+tag if tag else master
+            obj = parts.get(name)
+            at = take(name,"MESH")
+            if (obj.scale-Vector((1,1,1))).length>.0001 or not obj.data.uv_layers.get("Paint") or not obj.data.polygons:
+                raise ValueError(f"{obj.name}: apply scale and provide geometry with Paint UVs")
+            if tag.startswith("Roll"):
+                vertices = obj.data.vertices
+                if abs(max(hypot(v.co.y,v.co.z) for v in vertices)-rig["radius"])>.001:
+                    raise ValueError(f"{obj.name}: rolling radius differs from the tyre")
+            obj.data.materials.clear()
+            obj.data.materials.append(paint)
+            return at
+
+        row = self.row
+        ground = row.gear!="air"
+        at = {tag:mesh(tag) for tag in ("",*("Detail",)*ground,*joints(row.parts),*("Breach","Debris")*(ground and not row.editor))}
+        at |= {tag:take(prefix+tag,"EMPTY") for tag in (*("Seat"+seat for seat in joints(row.seats)),*joints(row.points))}
+        if row.gear=="tracks":
             self.tracks(rig,mesh,marker,parts)
-        elif AID.get(self.name)=="rail":
+        elif row.gear=="rotor":
+            self.rotors(at)
+        elif row.gear=="rail":
             # Wagon axles are solid. The shunter has separate left and right wheels.
             axles = [mesh(f"Wheel{i:02}") for i in range(1,5)]
             for i,p in enumerate(axles):
                 if p.y<=0 or abs(p.x)>.001 or i and p.z<=axles[i-1].z:
                     raise ValueError(f"{master}: invalid rail axle {i+1}")
-                if self.name=="FreeShunter" and (mesh(f"Wheel{i+5:02}")-p).length>.001:
+                if master=="FreeShunter" and (mesh(f"Wheel{i+5:02}")-p).length>.001:
                     raise ValueError(f"{master}: split wheelset {i+1}")
-        else:
+        elif row.gear=="wheels":
             count = sum(name.startswith(prefix+"Wheel") for name in parts)
             if count not in (4,6,8):
                 raise ValueError(f"{master}: incomplete axles")
@@ -756,11 +859,18 @@ class Vehicle(FieldModel):
                         (right-Vector((-left.x,left.y,left.z))).length>.001):
                     raise ValueError(f"{master}: misaligned wheel pair {i}")
                 previous = left.z
-        if self.name not in AID and master!="Grom":
-            mesh("Breach")
-            mesh("Debris")
+        if "Freight" in at:
+            freight,gate = at["Freight"],at["Gate"]
+            if abs(freight.y-gate.y)>.002 or not at["Canopy"].z<freight.z<at["Bow_Detail"].z<=gate.z:
+                raise ValueError(f"{master}: cargo bed and cover disagree with the tailgate")
+            group.objects.link(aisle(group.objects[prefix+"Freight"],prefix+"FreightRow"))
+        zones = [*("Hull","Engine")*ground, *("TrackL","TrackR")*(ground and row.gear!="rotor"), *("Bed",)*row.bed,
+                 *("Cargo",)*("Freight" in at), *(tag for tag in ("Turret","Cab","Boom","Stick","Bucket") if tag in at)]
         for zone in zones:
-            box = take("Hit"+zone,"EMPTY")
+            box = parts.pop("Hit"+zone,None)
+            if not box or box.type!="EMPTY":
+                raise ValueError(f"{master}: missing {zone} hit box")
+            check(box)
             size = box.scale * box.empty_display_size
             if box.empty_display_type!="CUBE" or min(size)<=0 or not all(map(isfinite,size)):
                 raise ValueError(f"{master}: invalid {zone} hit box")
@@ -768,28 +878,59 @@ class Vehicle(FieldModel):
                 x,y,z = box.location+Vector((size.x,-size.y,size.z))*sign
                 marker("Hit"+zone+suffix, (x,z,-y))
             bpy.data.objects.remove(box,do_unlink=True)
-        for name in list(parts):
-            if not name.startswith(prefix) or "." in name or name.startswith((prefix+"Hit",prefix+"Wheel")):
-                raise ValueError(f"{master}: unbound or duplicated joint {name}")
-            if parts[name].type=="EMPTY":
-                group.objects.link(take(name,"EMPTY"))
-            else:
-                mesh(name[len(prefix):])
+        if parts:
+            raise ValueError(f"{master}: not in its row: {sorted(parts)}")
         bpy.data.collections.remove(rig)
-        for part in self.parts[1:]:
-            part.object(paint,group)
+
+    def rotors(self, at):
+        name = self.name
+
+        def disc(tag, blade):
+            hub = at[tag]
+            roots = [at[key]-hub for key in at if key.startswith(blade) and key[len(blade):].isdigit()]
+            for i,root in enumerate(roots):
+                a = roots[i-1]
+                if (abs(root.y)>.001 or root.length<.01 or abs(root.length-a.length)>.001 or
+                        abs(a.normalized().dot(root.normalized())-cos(tau/len(roots)))>.001 or
+                        len(roots)>2 and a.cross(root).y*roots[-1].cross(roots[0]).y<=0):
+                    raise ValueError(f"{name}: {blade}{i} off the rotor head")
+            return hub
+
+        hub = disc("Rotor","Blade")
+        if "RotorUpper" in at:
+            upper = disc("RotorUpper","UpperBlade")
+            if upper.y<=hub.y or hypot(upper.x-hub.x,upper.z-hub.z)>.001:
+                raise ValueError(f"{name}: misaligned coaxial rotors")
+        elif hub.z>=at["TailRotor"].z:
+            raise ValueError(f"{name}: tail rotor in front of mast")
+        if "SkidL" in at and (at["SkidL"].x>=0 or at["SkidR"].x<=0):
+            raise ValueError(f"{name}: check skid locations")
+        if "NoseWheel" in at and at["NoseWheel"].z>=hub.z:
+            raise ValueError(f"{name}: nose gear behind mast")
+        if "TailWheel" in at and at["TailWheel"].z<=hub.z:
+            raise ValueError(f"{name}: check wheel stations")
+        if name=="BlackHawk" and (at["TailRotor"].x<=0 or at["TailRotor"].z<=at["TailWheel"].z):
+            raise ValueError(f"{name}: check canted tail rotor")
+        if name=="Apache" and (at["Gimbal"].z>=hub.z or at["TailRotor"].x>=0 or at["TailRotor"].z>=at["TailWheel"].z):
+            raise ValueError(f"{name}: check nose, mast and tail orientation")
+        for door,window in (("SliderL","SliderL_Glass"),("SliderR","SliderR_Glass"),("DoorPilot","Pilot_Glass"),("DoorGunner","Gunner_Glass")):
+            if window in at and (at[door]-at[window]).length>.001:
+                raise ValueError(f"{name}: {door} separated from its window")
+        for tag,store in at.items():
+            if tag.startswith("Store") and store.x*SIDES[int(tag[5:])%2]<=0:
+                raise ValueError(f"{name}: {tag} on wrong wing")
 
     def tracks(self, rig, mesh, marker, parts):
         pitch, radius, stroke = (rig[k] for k in ("pitch","radius","stroke"))
-        if not (0 < pitch < radius and 0 < stroke < radius and isfinite(radius) and rig["teeth"]>0):
+        if not (0 < pitch and 0 < stroke < radius and isfinite(radius) and rig["teeth"]>0):
             raise ValueError(f"{self.name}: invalid track pitch, wheel radius or suspension stroke")
         mesh("Running_LOD1")
         stations = sum(name.startswith(self.name+"_ArmL") for name in parts)
-        if stations not in (5,6):
-            raise ValueError(f"{self.name}: unsupported road wheel count {stations}")
         for side, sign in zip("LR",SIDES):
-            front = mesh("Drive"+side+"_Detail")
-            rear = mesh("Idler"+side+"_Detail")
+            links = 1+sum(name.startswith(self.name+"_Pad"+side) for name in parts)
+            if stations<2 or links<2:
+                raise ValueError(f"{self.name}: incomplete track or suspension")
+            front,rear = sorted((mesh(tag+side+"_Detail") for tag in ("Drive","Idler")),key=lambda p:p.z)
             wheels = []
             for i in range(stations):
                 wheel = mesh(f"Roll{'' if side=='L' else side}{i}_Detail")
@@ -798,17 +939,23 @@ class Vehicle(FieldModel):
                         wheel.z-pin.z<=stroke or wheels and abs(wheel.y-wheels[0].y)>.001):
                     raise ValueError(f"{self.name}: misaligned swing arm {side}{i} or impossible travel")
                 wheels.append(wheel)
-            shoes = [mesh(f"Belt{side}_Detail")]+[mesh(f"Pad{side}{i:02}_Detail") for i in range(1,64)]
+            shoes = [mesh(f"Belt{side}_Detail")]+[mesh(f"Pad{side}{i:02}_Detail") for i in range(1,links)]
             r = wheels[0].y-shoes[0].y
-            hubs = [front,*wheels,rear]
-            perimeter = (rear-front).length + tau*r
-            for a,b in zip(hubs,hubs[1:]):
-                if b.z<=a.z or (b-a).length<=2*radius:
+            drive_r = shoes[links//2].y-rear.y
+            dr = r-drive_r
+            perimeter = (rear-front).length + tau*drive_r + wheels[-1].z-wheels[0].z
+            for a,b in zip(wheels,wheels[1:]):
+                if b.z-a.z<=2*radius:
                     raise ValueError(f"{self.name}: overlapping or reversed wheels on {side}")
-                perimeter += (b-a).length
-            if (sign*front.x<=0 or abs(front.y-rear.y)+abs(front.x-rear.x)>.001 or
+            for hub,wheel,sign_z in ((front,wheels[0],-1),(rear,wheels[-1],1)):
+                d = hub-wheel
+                if d.z*sign_z<=0 or d.length<=max(abs(dr),2*radius-dr):
+                    raise ValueError(f"{self.name}: end wheel overlaps a roller on {side}")
+                angle = atan2(d.y,abs(d.z))+asin(dr/d.length)
+                perimeter += sqrt(d.length_squared-dr*dr)+dr*angle
+            if (pitch>=drive_r or sign*front.x<=0 or abs(front.y-rear.y)+abs(front.x-rear.x)>.001 or
                     abs(front.z+rear.z)+abs(shoes[0].z)+abs(wheels[0].z+wheels[-1].z)>.001 or
-                    abs(tau*r-pitch*rig["teeth"])>.001 or abs(perimeter-len(shoes)*pitch)>.001):
+                    abs(tau*drive_r-pitch*rig["teeth"])>.001 or abs(perimeter-len(shoes)*pitch)>.001):
                 raise ValueError(f"{self.name}: {side} track length or drive pitch mismatch")
             for i,shoe in enumerate(shoes):
                 if abs(shoe.x-front.x)>.001 or abs((shoe-shoes[i-1]).length-pitch)>.004:
@@ -816,20 +963,13 @@ class Vehicle(FieldModel):
         marker("TrackSpec", (pitch,radius,stroke))
 
 
-AID = {"FreeDistrictBus":"municipal", "FreeLogger":"cars", "FreePassenger":"rail",
-       "FreeFreight":"rail", "FreeShunter":"rail"}
-
-
 def aid():
-    for name in AID:
-        yield Vehicle(name, FLEET if name=="FreeLogger" else KIT)
+    return (Vehicle(name) for name,row in VEHICLES.items() if row.editor)
 
 
 def district():
-    for name in ("FreeWarden","FreeMole","FreeHauler","FreeFieldBus"):
-        yield Vehicle(name)
+    return (Vehicle(name) for name,row in VEHICLES.items() if name.startswith("Free") and not row.editor)
 
 
 def models(rival=False):
-    for name in ("Warden","Mole","Hauler","Tank","IFV","AFV","Ambulance","Workshop"):
-        yield Vehicle(("Rival" if rival else "")+name)
+    return (Vehicle(name) for name in VEHICLES if not name.startswith("Free") and name.startswith("Rival")==rival)

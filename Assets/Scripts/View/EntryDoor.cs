@@ -7,7 +7,8 @@ namespace Siltline
     {
         // Only observed crossings drive the entrance. Neither a reservation,
         // a change of window nor someone out of sight can move it.
-        sealed class EntryDoor
+        // Forced by attackers, it flies open and hangs there until the occupants prop it shut.
+        internal sealed class EntryDoor
         {
             readonly Building house;
             readonly List<EntryDoor> moving;
@@ -15,6 +16,7 @@ namespace Siltline
             readonly Vector3 closed, slide;
             readonly Quaternion heading;
             DoorMotion motion;
+            public float Open => motion.Open;
             bool hidden;
 
             public EntryDoor(FieldView view,Building b,Mesh mesh)
@@ -45,7 +47,6 @@ namespace Siltline
                     panel.AddComponent<MeshFilter>().sharedMesh=mesh;
                     var renderer=panel.AddComponent<MeshRenderer>();
                     renderer.sharedMaterial=b.Paint;
-                    panel.layer=DetailLayer;
                     renderer.shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;
                     // The cutaway keeps the moving bottom rail at wall height.
                     view.PrepareCut(b,renderer,false);
@@ -55,16 +56,19 @@ namespace Siltline
 
             public void Pass(in Motion pose)
             {
-                bool active=motion.Active;
                 motion.Pass(house.Data,pose);
-                if (active || !motion.Active) return;
-                Debug.Assert(!moving.Contains(this));
-                moving.Add(this);
+                if (motion.Active) Wake();
+            }
+
+            void Wake()
+            {
+                if (!moving.Contains(this)) moving.Add(this);
             }
 
             public void Damage()
             {
-                bool hide=!house.Data.DoorRemains;
+                if (house.Data.DoorForced) Wake();
+                bool hide=!house.Data.DoorHangs;
                 if (hidden!=hide)
                 {
                     hidden=hide;
@@ -75,9 +79,11 @@ namespace Siltline
 
             public bool Move(float now,float elapsed)
             {
-                if (!motion.Step(now,elapsed)) return motion.Active;
+                bool forced=house.Data.DoorForced;
+                if (!motion.Step(now,elapsed,forced)) return motion.Active || forced;
                 float t=motion.Open;
-                if (house.Data.HasPorch) leaf.rotation=heading*Quaternion.Euler(0,103*t,0);
+                // As it was built: a fallen house no longer counts its porch.
+                if (!mate) leaf.rotation=heading*Quaternion.Euler(0,103*t,0);
                 else
                 {
                     leaf.position=closed+slide*t;
@@ -89,6 +95,7 @@ namespace Siltline
 
         internal struct DoorMotion
         {
+            internal const float ForceTime=1f/9;
             float request,amount,closeAt;
             internal bool Active => request>0 || amount>0;
             internal float Open => Mathf.SmoothStep(0,1,amount);
@@ -109,14 +116,14 @@ namespace Siltline
                 request=Mathf.Max(request,Mathf.Max(.01f,clearance));
             }
 
-            public bool Step(float now,float elapsed)
+            public bool Step(float now,float elapsed,bool forced=false)
             {
                 // Keep the door off the next person's shoulder. Use simulation
                 // time for the latch and both strokes, including pause and 4x.
-                if (request>0) closeAt=now+.34f;
+                if (request>0 || forced) closeAt=now+.34f;
                 bool opening=now<closeAt;
                 if (!opening && amount==0) return false;
-                float next=Mathf.Max(request,Mathf.MoveTowards(amount,opening ? 1 : 0,elapsed*(opening ? 3.4f : 1.6f)));
+                float next=Mathf.Max(request,Mathf.MoveTowards(amount,opening ? 1 : 0,forced ? elapsed/ForceTime : elapsed*(opening ? 3.4f : 1.6f)));
                 request=0;
                 if (next==amount) return false;
                 amount=next;
@@ -124,10 +131,13 @@ namespace Siltline
             }
         }
 
-        float doorTime;
+        internal float DoorOpening(Structure b) =>
+            (uint)b.Id<(uint)buildings.Count && buildings[b.Id].Data==b ? buildings[b.Id].Entry?.Open ?? 0 : 0;
+
+        internal float doorTime;
         int doorRevision=-1;
         readonly List<EntryDoor> movingDoors=new();
-        readonly Dictionary<(string style,float halfWidth,float height,float sash),Mesh> doorPanels=new();
+        readonly Dictionary<(string style,float halfWidth,float height,float sash,bool bazaar),Mesh> doorPanels=new();
 
         void MoveDoors(float tick)
         {
@@ -138,7 +148,7 @@ namespace Siltline
             if (doorRevision!=game.Map.SightRevision)
             {
                 doorRevision=game.Map.SightRevision;
-                foreach (var b in buildings) b.Entry?.Damage();
+                foreach (var b in buildings.Live) b.Entry?.Damage();
             }
             for (int i=movingDoors.Count-1;i>=0;i--)
                 if (!movingDoors[i].Move(now,elapsed)) movingDoors.RemoveAt(i);
@@ -158,10 +168,10 @@ namespace Siltline
             var s=b.Data;
             string style=s.Plan==null ? s.Model : s.HasPorch ? "Shop" : s.Plan.wall=="timber" ? "Barn" : "Industrial";
             float w=s.DoorHalfWidth, h=s.DoorHeight, sash=s.DoorSashX;
-            var key=(style,w,h,sash);
+            var key=(style,w,h,sash,UsesBazaar(s));
             if (!doorPanels.TryGetValue(key,out var mesh))
             {
-                kit.StartDistrict();
+                kit.Start(DistrictGrid(s));
                 if (s.HasPorch)
                 {
                     // Recessed timber panels, rails, iron straps and latch.
@@ -194,7 +204,7 @@ namespace Siltline
                     kit.Box(Finish.Steel,.061f,top*.5f,0,.072f,top-.02f,.081f);
                     kit.Box(Finish.Alloy,.11f,1.13f,-.072f,.038f,.32f,.067f);
                 }
-                mesh=kit.EndDistrict(style+" door");
+                mesh=Bake(kit,style+" door");
                 doorPanels.Add(key,mesh);
             }
             return new EntryDoor(this,b,mesh);

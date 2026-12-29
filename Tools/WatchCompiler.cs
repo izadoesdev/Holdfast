@@ -54,7 +54,7 @@ sealed class WatchCompiler
         string folder=args[0];
         var cache=new Dictionary<string,MetadataReference>();
         var game=new WatchCompiler(Path.Combine(folder,"game.rsp"),cache);
-        var imported=MetadataReference.CreateFromFile(Path.GetFullPath("Library/ScriptAssemblies/Assembly-CSharp.dll"),
+        var imported=MetadataReference.CreateFromFile(Path.GetFullPath("Library/ScriptAssemblies/Siltline.Simulation.dll"),
             MetadataReferenceProperties.Assembly.WithAliases(new[]{"Imported"}));
         game.compilation=game.compilation.AddReferences(imported);
         var editor=new WatchCompiler(Path.Combine(folder,"editor.rsp"),cache);

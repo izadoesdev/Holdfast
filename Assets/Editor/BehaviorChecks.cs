@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using UnityEngine;
 
 namespace Siltline.Editor
@@ -13,28 +14,58 @@ namespace Siltline.Editor
         internal static void Run()
         {
             var flat=CheckTerrain.Flat();
+            LauncherPair();
             var start=new Vector2(25.5f,157.5f);
             Gestures(flat,start);
             FieldWatch(flat);
             NearbyWarning(flat);
             WitnessedCasualty(flat,start);
             FriendlyLanes(flat,start);
+            StrayRounds(flat,start);
+            CloseLanes(flat,start);
+            ShellsAmongFriends(flat,start);
+            InterceptedFire(flat,start);
+            MissedTank(flat,start);
+            VehicleMisses();
+            RifleCrossing(flat,start,false);
+            RifleCrossing(flat,start,true);
+            CloseCover(flat,start);
+            SharedTarget(flat,start);
+            OwnCover();
+            OrderedLobs(flat,start);
+            OverTheWall(flat,start);
+            RifleOverBags(flat,start);
+            ClearBody(flat);
             Contacts(flat,start);
             FireOrders(flat,start);
+            AttackOnMarch();
+            ApproachTarget(flat,start);
+            ReportedLane();
+            WordOnItsWay(flat,start);
+            ExposedCrew(flat,start);
             SightBoundary(flat,start);
+            SightOverCover(flat,start);
             SupportRoles(flat,start);
             SupportOrders(flat);
             MortarCrews(flat);
+            GunsUnderFire(flat);
             SupportSafety(flat);
             DronePosts(flat);
             SuppressionVolunteers(flat,start);
             SuppressiveFire(flat,start);
             MovingFire(flat,start);
+            CloseMarch(flat,start);
             InfantryBursts(flat,start);
             FireDiscipline(flat,start);
+            SustainedFire(flat,start);
+            OwnLuck(new Battlefield(flat));
+            RifleReactions(flat);
+            RifleStrings(flat,start);
+            RiflePause(flat,start);
             TeamRoles(flat,start);
             ShotContacts(flat,start);
             RoofOpening(flat);
+            FlatRoofs(flat,start);
             BunkerContact(flat,start);
             NestContact(flat,start);
             RuinContact(flat,start);
@@ -58,7 +89,7 @@ namespace Siltline.Editor
             ShellWindow(flat,"PostOffice",boarded:true);
             ShellWindow(flat,"Bunker");
             ShellWindow(flat,"MGNest");
-            ShellWindow(flat,"Ruin");
+            ThrowLaw(flat,start);
             GrenadeCover(flat);
             FallingGrenade(flat);
             GrenadeHull(flat,start);
@@ -77,7 +108,9 @@ namespace Siltline.Editor
             BlastWitness(flat,start);
             BlastRecovery(flat,start);
             DiveSpace(flat,start);
+            Evading(flat,start);
             Priorities(flat,start);
+            GunTruck();
             OpenGround(flat,start);
             HoldGround(flat,start);
             ArmorCrossing(flat,start);
@@ -85,9 +118,12 @@ namespace Siltline.Editor
             Displacement(flat,start);
             Triage(flat,start);
             Volunteers(flat,start);
+            OwnManFirst(flat,start);
             TrenchCare(flat,start);
             TrenchTraffic(flat,start);
+            LiftFromGround(flat,start);
             InterruptedPickup(flat,start);
+            RescueUnderFire(flat,start);
             Rendezvous(flat,start);
             SharedCare(flat);
             MobilityDuringRescue(flat,start);
@@ -95,6 +131,7 @@ namespace Siltline.Editor
             TrenchDiversion(flat);
             QueuedCarry(flat);
             Escort(flat,start);
+            Endurance();
             Recovery(flat,start);
         }
 
@@ -113,28 +150,35 @@ namespace Siltline.Editor
             {
                 var game=new Skirmish(flat);
                 var team=game.StageCheck(1,Role.Line,at-Vector2.up*6);
-                foreach (var member in team.People) member.NextRound=int.MaxValue;
+                team.People.HoldShots();
                 var p=team.Leader;
                 StartLeg(game.Map,p,at);
                 p.Facing=Vector2.up;
                 p.NextRound=28;
                 var target=game.StageCheck(-1,Role.Hauler,at+Vector2.up*distance).Leader;
                 int ammo=p.Ammo;
-                while (game.Ticks<80 && p.Ammo==ammo) game.Tick();
+                int deadline=Search(p,target)+80;
+                while (game.Ticks<deadline && p.Ammo==ammo) game.Tick();
                 int aim=p.AimTicks, fired=game.Ticks;
                 var from=p.Position;
                 Check(p.Target==target && p.Ammo<ammo && p.Walking && from.y>at.y+1,"missing shot on the march");
-                for (int i=0;i<45;i++) game.Tick();
+                game.AdvanceTicks(45);
                 Debug.Log($"MARCH at {distance} m fired at tick {fired}, steady {aim} ticks, resumed {p.Position.y-from.y:F2} m");
                 Check(distance==30 ? aim<Person.ContactInterval : aim>=Person.ContactInterval,
                     $"marching rifle took {aim} steady ticks at {distance} m");
                 Check(p.Goal==p.MarchGoal && p.Position.y>from.y+1,"shooting cancelled the march");
             }
 
-            // Count the gap between the two halves actually aiming, not the order to switch.
-            var match=new Skirmish(flat);
+            MarchPast(flat,at,Role.Hauler);
+            MarchPast(flat,at,Role.Warden);
+        }
+
+        static void MarchPast(Vale flat,Vector2 at,Role role)
+        {
+            // The same road and distance, with or without a gun on the truck.
+            var match=flat.Duel(thorn:Faction.FreeTowns);
             var line=match.StageCheck(1,Role.Line,at);
-            var truck=match.StageCheck(-1,Role.Hauler,at+Vector2.up*95).Leader;
+            var truck=match.StageQuiet(-1,role,at+Vector2.up*95).Leader;
             foreach (var p in line.People)
             {
                 StartLeg(match.Map,p,at+Vector2.right*(p.Slot*2));
@@ -142,7 +186,15 @@ namespace Siltline.Editor
                 p.NextRound=90;
             }
             while (!line.Overwatch && match.Ticks<20) match.Tick();
+            Check(line.People.Any(p=>p.Seen?.Key==truck.Key),$"marchers never saw the {role}");
+            if (role==Role.Hauler)
+            {
+                Check(!line.Overwatch,"the unarmed supply truck slowed the march to bounds");
+                return;
+            }
             Check(line.Overwatch,"no covering group on first contact");
+
+            // Count the gap between the two halves actually aiming, not the order to switch.
             int swap=line.NextBound, old=line.Bound, gaps=0, moving=0;
             while (match.Ticks<swap+Person.ContactInterval)
             {
@@ -159,7 +211,7 @@ namespace Siltline.Editor
             }
             Debug.Log($"MARCH handover at {swap}, {gaps} ticks without aim, {moving} advancing");
             Check(line.Overwatch && line.Bound!=old && moving>0 && gaps==0,"handover stalled or left the line unwatched");
-            foreach (var p in line.People) p.NextRound=int.MaxValue;
+            line.People.HoldShots();
             int next=line.NextBound;
             while (match.Ticks<next && line.Relief==null) match.Tick();
             Check(line.Relief!=null,"no incoming rifle to stand down on the next handover");
@@ -178,13 +230,14 @@ namespace Siltline.Editor
             int Hits(float gap,bool moving=false,bool settled=true,Vector2 velocity=default)
             {
                 int hits=0;
+                uint aim=line.People[1].DrawState;
                 for (int i=0;i<trials;i++)
                 {
-                    var actor=new Person("Blue",line,at,21,1) { Experience=0 };
+                    var actor=new Person("Blue",line,at,21,1) { Experience=0, DrawState=aim };
                     var subject=new Person("Red",other,at+Vector2.right*gap,51,1);
                     actor.Acquire(subject,0);
                     if (settled && !moving)
-                        for (int tick=1;tick<=40;tick++) actor.ReadyToFire(tick);
+                        for (int tick=1;tick<=40;tick++) { actor.Acquire(subject,tick); actor.ReadyToFire(tick); }
                     subject.Velocity=velocity;
                     if (moving)
                     {
@@ -193,6 +246,7 @@ namespace Siltline.Editor
                         subject.Velocity=Vector2.up*other.Stats.Speed;
                     }
                     var shot=game.StageShot(actor,subject);
+                    aim=actor.DrawState;
                     if (shot.Hit) hits++;
                     if (shot.Impact.x<=shot.Muzzle.x) reversed++;
                 }
@@ -207,8 +261,7 @@ namespace Siltline.Editor
             Check(snap<medium/2 && crossing<closing && closing>medium*.8f,
                 $"30m aimed {medium}, snap {snap}, crossing {crossing}, closing {closing}");
             line.SuppressionOrdered=true;
-            int suppressed=Hits(5);
-            Check(suppressed>0 && suppressed<near/2,"suppression should reduce hits without guaranteeing immunity");
+            Check(Hits(5)==near,"ordered suppression swept away from a visible contact");
             Check(adjacent>near && near>trials/2 && near<trials*9/10 && near>moving && moving>trials/3 &&
                 moving>medium && medium>distant && distant>0 && reversed==0,$"pose draws {adjacent}, {near}, {moving}, {medium}, {distant}, reversed {reversed}");
             return $"line hits of {trials} adjacent {adjacent}, near {near}, moving {moving}, 30 {medium}, 65 {distant}, 50 {first}, 75 {second}, {Person.RifleRange} {limit}, snap {snap}, crossing {crossing}, closing {closing}, reversed {reversed}";
@@ -217,13 +270,14 @@ namespace Siltline.Editor
         static string CloseResponses(Vale flat,Vector2 at)
         {
             // Vary the arrival phase relative to the ordinary per-person scan.
-            // First response is the first event from each member of the group.
+            // Let each soldier answer in turn. Otherwise the first can kill the last one's target.
             int first=0, latest=0, returned=0, expected=0;
             for (int delay=0;delay<6;delay++)
+            for (int slot=0;slot<Profile.Find(Role.Line).Members;slot++)
             {
                 var match=new Skirmish(flat);
                 var squad=match.StageCheck(1,Role.Line,at);
-                for (int t=0;t<12+delay;t++) match.Tick();
+                match.AdvanceTicks(12+delay);
                 var guests=match.StageCheck(-1,Role.Line,at+Vector2.right*5);
                 for (int i=0;i<squad.People.Length;i++)
                 {
@@ -231,27 +285,24 @@ namespace Siltline.Editor
                     var b=guests.People[i];
                     a.Position=a.Previous=a.Goal=at+Vector2.up*i*2;
                     b.Position=b.Previous=b.Goal=a.Position+Vector2.right*5;
-                    b.NextRound=int.MaxValue;
+                    b.HoldShots();
                     b.Grenades=0;
                 }
                 int start=match.Ticks;
-                expected+=squad.People.Length;
-                var seen=new bool[squad.People.Length];
-                for (int t=1;t<=16;t++)
-                {
-                    match.Tick();
-                    for (int i=0;i<squad.People.Length;i++)
-                    {
-                        if (seen[i] || squad.People[i].FireUntil<=start) continue;
-                        if (i==0) first+=t;
-                        seen[i]=true;
-                        latest=Math.Max(latest,t);
-                        returned++;
-                    }
-                }
+                ++expected;
+                var actor=squad.People[slot];
+                squad.People.HoldShots(actor);
+                int ready=Mathf.Max(Search(actor,guests.People[slot],start),Mathf.Max(Person.RiseTicks,
+                    Posture.TurnTicks(actor.Stance,Vector2.SignedAngle(actor.Facing,Vector2.right))));
+                while (actor.FireUntil<=start && match.Ticks<start+ready+24) match.Tick();
+                if (actor.FireUntil<=start) continue;
+                int elapsed=match.Ticks-start;
+                if (slot==0) first+=elapsed;
+                latest=Math.Max(latest,elapsed-ready);
+                returned++;
             }
-            Check(returned==expected && latest<=5,$"close responses {returned}/{expected}, latest {latest} ticks");
-            return $"first leader mean {first/6f:F2} ticks, last response {latest}, returned {returned}";
+            Check(returned==expected && latest<=5,$"close responses {returned}/{expected}, latest {latest} ticks after he could aim");
+            return $"first leader mean {first/6f:F2} ticks, last response {latest} after he could aim, returned {returned}";
         }
 
         static string CoverArrivals(Vale flat,Vector2 at)
@@ -267,7 +318,8 @@ namespace Siltline.Editor
                 Check(a.Accept(map,at+Vector2.right*21,1),"fixture move rejected");
                 a.Suppress(at+Vector2.right*26,.15f,1);
                 bool left=false;
-                for (int t=1;t<=80;t++)
+                // One near miss doesn't hold him there. Judge the place once he stops in it.
+                for (int t=1;t<=80 && !(left && a.Sheltered && !a.Walking);t++)
                 {
                     a.Step(map,t);
                     left|=a.Duty==Duty.SeekingShelter && t<=10;
@@ -313,21 +365,34 @@ namespace Siltline.Editor
             var neighbour=squad.Leader;
             var far=game.StageCheck(1,Role.Line,at+Vector2.up*28).Leader;
             squad.HoldFire=true;
-            void Advance(int ticks) { for (int i=0;i<ticks;i++) game.Tick(); }
-            Advance(70);
+            game.AdvanceTicks(70);
             var bearing=neighbour.Position-neighbour.Facing*30;
             int sent=game.Ticks;
             caller.See(new Sighting(91,sent,"Observer",bearing,Vector2.down,Role.Line));
-            game.RadioFor(1).Share(caller,false);
+            game.RadioFor(1).Share(caller,caller.DirectReport,false);
             Check(neighbour.Heard==null,"warning outran the original call");
-            Advance(40);
+            game.AdvanceTicks(40);
             Check(neighbour.Heard?.Key==91 && neighbour.Heard?.At==sent && neighbour.Seen==null &&
                 neighbour.Target==null && squad.HoldFire && Vector2.Dot(neighbour.Facing,(bearing-neighbour.Position).normalized)>.95f,
                 $"nearby lookout failed to check a call {neighbour.Heard?.Key} at {neighbour.Facing}");
             Check(far.Heard==null && squad.People[1].Heard==null,"local warning chained or turned the entire section");
-            Advance(100);
+            game.AdvanceTicks(100);
             Check(!neighbour.HasNews(game.Ticks) && Vector2.Dot(neighbour.Facing,neighbour.Outlook)>.99f,
                 "expired call kept a lookout off their lane");
+
+            // A gun beside the listener masks the shout, but not a personal receiver.
+            var listener=caller.Team.People[1];
+            var net=game.RadioFor(1);
+            listener.FireUntil=game.Ticks+100;
+            for (int i=0;i<3;i++)
+            {
+                caller.Team.Radio=i==1 ? 1 : 0;
+                if (i==2) listener.FireUntil=game.Ticks;
+                caller.See(new Sighting(92+i,game.Ticks,"Observer",bearing,Vector2.down,Role.Line));
+                net.Share(caller,caller.DirectReport,false);
+                game.AdvanceTicks(24);
+                Check(listener.Heard?.Key==(i==0 ? 91 : 92+i),"a local call ignored noise, radio or recovery");
+            }
         }
 
         static void WitnessedCasualty(Vale flat,Vector2 at)
@@ -359,11 +424,518 @@ namespace Siltline.Editor
                 "a witnessed hit gave away its source or did not interrupt the exposed crossing");
             Check(medic.UnderFire(0) && medic.NextCheck==1 && !hidden.UnderFire(0) && !far.UnderFire(0) &&
                 hidden.NextCheck==100 && far.NextCheck==100,"casualty warning passed smoke or skipped the local medic");
-            game.Tick();
-            Check(patient.Helper==medic && medic.Duty==Duty.Assisting,"witness did not check for a reachable casualty");
+            // He waits out the fire like anybody else, then goes.
+            bool early=false;
+            while (patient.Helper==null && game.Ticks<500) { bool fire=medic.UnderFire(game.Ticks+1); game.Tick(); early|=fire && patient.Helper==medic; }
+            Check(patient.Helper==medic && medic.Duty==Duty.Assisting && !early,"witness set out under fire or did not check for a reachable casualty");
             while (game.Ticks<500 && (walker.Position-goal).sqrMagnitude>.1f) game.Tick();
-            Check(!walker.UnderFire(game.Ticks) && walker.Goal==goal && (walker.Position-goal).sqrMagnitude<=.1f &&
-                patient.Health==Condition.Fit,"a lull failed to release the march or the medic abandoned treatment");
+            Check(!walker.UnderFire(game.Ticks) && walker.Goal==goal && (walker.Position-goal).sqrMagnitude<=.1f,"a lull failed to release the march");
+            // Pressing and packing a bad wound takes him longer, or he carries the man to a doctor. He never leaves him.
+            while (patient.Health!=Condition.Fit && game.Ticks<4000)
+            {
+                game.Tick();
+                Check(patient.Health==Condition.Fit || patient.Helper==medic,"the medic abandoned treatment");
+            }
+            Check(patient.Health==Condition.Fit,"the medic never got him back on his feet");
+        }
+
+        static void ClearBody(Vale flat)
+        {
+            var at=new Vector2(325.5f,420.5f);
+            const float gap=7.49f;
+            var rear=at-Vector2.right*gap;
+            foreach (var cover in new[]{"open","beside","behind","across","along","window"})
+            {
+                var game=flat.Duel();
+                var map=game.Map;
+                var rifle=game.StageCheck(1,Role.Line,rear).Leader;
+                var man=game.StageCheck(-1,Role.Line,at).Leader;
+                rifle.Put(rear);
+                man.Put(at);
+                man.Stance=Stance.Crouch;
+                man.Change=new(man.Stance);
+                man.Sheltered=true;
+                if (cover is "beside" or "behind")
+                {
+                    var edge=at-Vector2.right;
+                    map.Fence(Works.Sandbags,edge+Vector2.up*(cover=="beside" ? .85f : -6),edge+Vector2.up*6);
+                    Check(Person.Screens(map,at,rear),"bag wall missed the walking probe");
+                }
+                if (cover is "across" or "along")
+                {
+                    var axis=cover=="along" ? Vector2.right : Vector2.up;
+                    map.Excavate(at-axis*12,at+axis*12);
+                    man.InTrench=true;
+                }
+                if (cover=="window")
+                {
+                    var house=map.Raise(at,at+Vector2.down*14);
+                    man.Put(house.Door);
+                    Check(man.Hold(map,house,1),"unavailable window");
+                    for (int i=1;i<=700 && !man.AtPost;i++) man.Step(map,i);
+                    Check(man.AtPost && !house.IsRoof(man.Post),"missed the sill");
+                }
+                float Area() => game.ShotPattern(rifle,man,gap,Weapon.Rifle,0,default).Area;
+                var head=ShotPath.BodyArea(man,man.Stance,0,Vector2.right,true);
+                if (cover is "open" or "beside" or "along")
+                    Check(Area()==ShotPath.FrontArea(Stance.Crouch),$"{cover} hid a clear torso");
+                else if (cover=="window")
+                {
+                    Check(Area()==head,"window exposed a screened chest");
+                    man.Exposed=true;
+                    Check(Area()>head && Area()<=ShotPath.ExposedChest,"window lost protection while firing");
+                }
+                else
+                {
+                    Check(Area()<ShotPath.ExposedChest,$"{cover} exposed a screened torso");
+                    man.Exposed=true;
+                    Check(Area()>0 && Area()<ShotPath.ExposedChest,$"{cover} lost protection while firing");
+                }
+            }
+            CrestExposure(flat,at);
+        }
+
+        static void CrestExposure(Vale flat,Vector2 at)
+        {
+            foreach (var cover in new[]{Works.Sandbags,Works.Barrier,Works.Trench})
+            foreach (float offset in cover==Works.Trench ? new[]{0f} : new[]{.8f,1.25f})
+            {
+                var game=flat.Duel();
+                var map=game.Map;
+                var rifle=game.StageCheck(1,Role.Line,at-Vector2.right*10).Leader;
+                var man=game.StageCheck(-1,Role.Line,at).Leader;
+                man.Put(at);
+                man.Facing=Vector2.left;
+                man.Change=new(man.Stance=Stance.Stand);
+                var distances=new[]{5f,10f,25f,50f,100f};
+                var open=distances.ToDictionary(d=>d,d=>
+                {
+                    rifle.Put(at-Vector2.right*d);
+                    return game.ShotPattern(rifle,man,d,Weapon.Rifle,0,default);
+                });
+                man.Sheltered=true;
+                bool trench=cover==Works.Trench;
+                var edge=at-Vector2.right*offset;
+                if (trench)
+                {
+                    map.Excavate(edge-Vector2.up*12,edge+Vector2.up*12);
+                    man.InTrench=true;
+                }
+                else map.Fence(cover,edge-Vector2.up*6,edge+Vector2.up*6);
+                foreach (float distance in distances)
+                {
+                    rifle.Put(at-Vector2.right*distance);
+                    Laws.Pattern Shot(float y) => game.ShotPattern(rifle,man,distance,Weapon.Rifle,0,default,
+                        muzzle:rifle.Position.World(y));
+                    float crown=man.SightGround(map,at)+Skirmish.AimHeight(map,man,0,out _)+ShotPath.ChestToCrown;
+                    var full=open[distance];
+                    Laws.Pattern last=default;
+                    for (int i=0;i<=32;i++)
+                    {
+                        float y=.5f+i*distance/8;
+                        var shot=Shot(y);
+                        Check(shot.Area<=full.Area && shot.Chance<=full.Chance &&
+                            (i==0 || shot.Area>=last.Area && shot.Chance>=last.Chance),
+                            $"{cover} at {distance} m, muzzle {y} m gave {shot.Area} m² and chance {shot.Chance}");
+                        last=shot;
+                        if (trench)
+                        {
+                            // Bracket the cut and its individual sacks independently with centimetre-spaced shots.
+                            for (int cm=1;cm<=100;cm++)
+                            {
+                                float depth=cm*.01f;
+                                bool clear=ShotPath.First(map,rifle.Position.World(y),at.World(crown-depth)).ReachedAim;
+                                Check(clear ? shot.Area>=ShotPath.VisibleArea(depth-.001f) : shot.Area<=ShotPath.VisibleArea(depth),
+                                    $"trench lip at {distance} m disagreed at {depth} m below the crown");
+                            }
+                            continue;
+                        }
+                        float top=Battlefield.WallHeight(cover);
+                        float face=offset+(y>=top ? -1 : 1)*Battlefield.WallHalfWidth(cover);
+                        float cut=top+(top-y)*face/(distance-face);
+                        float expected=ShotPath.VisibleArea(Mathf.Clamp(crown-cut,0,Skirmish.TorsoHeight(true,man.Stance)+ShotPath.ChestToCrown));
+                        Check(Mathf.Abs(shot.Area-expected)<.001f,$"{cover} at {distance} m showed {shot.Area} instead of {expected}");
+                    }
+                }
+                foreach (var pose in new[]{Stance.Crouch,Stance.Prone,Stance.Crouch})
+                {
+                    int tick=man.Change.End+1;
+                    var from=man.Stance;
+                    man.Stance=pose;
+                    man.Settle(tick);
+                    int ready=tick+Posture.ChangeTicks(from,pose);
+                    Check(!man.Steady(ready-1) && man.Steady(ready),$"{cover} skipped {from} to {pose}");
+                }
+            }
+        }
+
+        static void RifleOverBags(Vale flat,Vector2 at)
+        {
+            var game=flat.Encounter(versus:true);
+            var rifles=game.StageCheck(1,Role.Line,at);
+            var defenders=game.StageCheck(-1,Role.Line,at+Vector2.right*5);
+            var rifle=rifles.Leader;
+            var mark=defenders.Leader;
+            defenders.HoldFire=true;
+            // A member in the bore would rightly stop the shot even after the target stands up.
+            foreach (var p in rifles.People)
+            {
+                var opposite=defenders.People[p.Slot];
+                var point=at+Vector2.up*(p.Slot*2);
+                p.Position=p.Previous=p.Goal=point;
+                opposite.Position=opposite.Previous=opposite.Goal=point+Vector2.right*5;
+                if (p!=rifle) p.HoldShots();
+            }
+            // Leave room for the prone body. At the lip he has to crouch to clear the bags.
+            var bags=mark.Position-Vector2.right*1.4f;
+            game.Map.Fence(Works.Sandbags,bags-Vector2.up*6,bags+Vector2.up*6);
+            // Give the shooter his own cover so he cannot run around the end of the target's bags.
+            var rest=at+Vector2.right*.8f;
+            game.Map.Fence(Works.Sandbags,rest-Vector2.up*6,rest+Vector2.up*6);
+            rifles.OrderedStance=rifle.Stance=Stance.Stand;
+            defenders.OrderedStance=mark.Stance=Stance.Prone;
+            mark.Change=new(Stance.Prone);
+            rifles.DirectFire(0,new Sighting(mark,0,rifle.ReportName));
+            rifle.Grenades=0;
+            rifle.Facing=Vector2.right;
+            int stock=rifle.Ammo;
+            for (int i=0;i<100;i++)
+            {
+                // He would get up for a comrade who needs him.
+                foreach (var p in defenders.People) if (p!=mark) p.Health=Condition.Fit;
+                game.Tick();
+                Check(mark.Stance==Stance.Prone,"the target could not lie flat behind the bags");
+            }
+            Check(rifle.Ammo==stock && mark.Injuries==0,"rifle shot at a body entirely below the bags");
+            Check((rifle.Position-at).sqrMagnitude<.1f && (mark.Position-at-Vector2.right*5).sqrMagnitude<.1f,
+                "the two ends of the sandbag lane moved");
+            defenders.OrderedStance=Stance.Stand;
+            for (int i=0;i<80 && rifle.Ammo==stock;i++) game.Tick();
+            Check(rifle.Ammo<stock,"rifle failed to reacquire a man rising above cover");
+        }
+
+        // A short miss can cross a standing ally well outside the centre line.
+        static void RifleCrossing(Vale flat,Vector2 at,bool sameSquad)
+        {
+            var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true),47093+65537*51);
+            game.StageEncounter(1);
+            var rifles=game.StageCheck(1,Role.Line,at);
+            var gun=rifles.Leader;
+            var runners=sameSquad ? rifles : game.StageCheck(1,Role.Line,at+new Vector2(40,12));
+            var mate=runners.People[1];
+            var guards=game.StageCheck(-1,Role.Guard,at+Vector2.right*55);
+            guards.HoldFire=true;
+            rifles.OrderedStance=runners.OrderedStance=guards.OrderedStance=Stance.Stand;
+            foreach (var p in game.People)
+                if (p!=gun && p.Team.Side==1) p.HoldShots();
+            gun.Position=gun.Previous=gun.Goal=at;
+            var mark=guards.Leader;
+            mark.Position=mark.Previous=mark.Goal=at+Vector2.right*55;
+            rifles.DirectFire(0,new Sighting(mark,0,gun.ReportName));
+            bool resumed=false;
+            for (int i=0;i<240 && !resumed;i++)
+            {
+                bool clear=i>=160;
+                mate.Position=mate.Previous=mate.Goal=at+new Vector2(40,clear ? 8 : 1.45f);
+                mate.Stance=Stance.Stand;
+                game.Tick();
+                foreach (var shot in game.Shots)
+                {
+                    if (shot.Tick!=game.Ticks || shot.Side!=1 || shot.Shooter!=rifles.Id || shot.Slot!=gun.Slot) continue;
+                    Check(shot.StruckSide!=1,$"Rifle miss hit a visible ally at tick {game.Ticks}, same squad {sameSquad}");
+                    resumed=clear;
+                }
+            }
+            Check(resumed && mate.Injuries==0,$"Rifle failed to resume safely, same squad {sameSquad}");
+        }
+
+        static void CloseCover(Vale flat,Vector2 at)
+        {
+            var game=flat.Encounter();
+            var squad=game.StageCheck(1,Role.Line,at);
+            var thrower=squad.Leader;
+            var mate=squad.People.First(p=>p!=thrower);
+            var point=at+Vector2.right*3;
+            foreach (var p in squad.People) p.Position=p.Goal=p.Previous=at-Vector2.right*p.Slot;
+            thrower.NextThrow=game.Ticks;
+            int stock=thrower.Grenades;
+            Check(!game.TryLob(thrower,point),"short throw without a screen");
+            var edge=at+Vector2.right*1.5f;
+            game.Map.Fence(Works.Sandbags,edge-Vector2.up*5,edge+Vector2.up*5);
+            mate.Position=point+Vector2.up;
+            Check(!game.TryLob(thrower,point) && thrower.Grenades==stock && game.AllGrenades.Count==0,
+                "short throw exposed a friend across the wall");
+            mate.Position=at+Vector2.up;
+            Check(game.TryLob(thrower,point) && thrower.Grenades==stock-1 &&
+                game.AllGrenades.Single().Landing.x>edge.x,"short throw failed to clear the wall after the friend returned");
+        }
+
+        // Two keep a pinned man down. The others take his neighbour, who still fires, though he is farther off.
+        static void SharedTarget(Vale flat,Vector2 at)
+        {
+            var game=flat.Encounter();
+            var squad=game.StageCheck(1,Role.Line,at).People;
+            var foes=game.StageCheck(-1,Role.Line,at+Vector2.right*40).People;
+            var (down,active)=(foes[0],foes[1]);
+            down.Strain=1;
+            float Down(Person p) => p.TargetScore(down,30*30,game.Ticks);
+            float Active(Person p) => p.TargetScore(active,60*60,game.Ticks);
+            Check(down.Pinned && !active.Pinned,"the staged man isn't pinned");
+            foreach (var p in squad) p.Acquire(down,game.Ticks);
+            Check(Active(squad[0])<Down(squad[0]) && Down(squad[0])<float.MaxValue,"the whole squad stayed on one pinned man");
+            for (int i=2;i<squad.Length;i++) squad[i].Acquire(active,game.Ticks);
+            Check(Down(squad[0])<Active(squad[0]) && Down(squad[1])<Active(squad[1]),"nobody kept the pinned man down");
+            Check(Active(squad[2])<Down(squad[2]),"a third man went back to him");
+            down.Strain=0;
+            Check(!down.Pinned && Down(squad[2])<Active(squad[2]),"he was still left to two after he got up");
+        }
+
+        // Kneeling behind a stone wall with enemies in the house beyond. The eye clears the wall, the rifle doesn't everywhere.
+        static void OwnCover()
+        {
+            var game=Vale.Load(District.Foundry).Encounter();
+            var at=new Vector2(628.39f,521.73f);
+            var house=game.Map.Structures[575];
+            var guards=game.StageCheck(-1,Role.Line,house.Door);
+            foreach (var p in guards.People) Check(p.Hold(game.Map,house,1),"a guard could not enter");
+            Check(game.AdvanceUntil(900,() => guards.People.All(p => p.AtPost)),"the guards did not reach their windows");
+            var squad=game.StageCheck(1,Role.Line,at);
+            squad.OrderedStance=Stance.Crouch;
+            foreach (var p in squad.People) p.Facing=(house.Center-at).normalized;
+            squad.Leader.Put(at);
+            int fired=0,spent=0;
+            game.AdvanceTicks(400,() =>
+            {
+                foreach (var p in game.People) (p.Health,p.Injuries,p.Strain)=(Condition.Fit,0,0);
+                foreach (var shot in game.AllShots)
+                {
+                    if (shot.Tick!=game.Ticks || shot.Side!=1 || shot.Weapon==Weapon.Launcher) continue;
+                    ++fired;
+                    if ((shot.Impact-shot.Muzzle).sqrMagnitude<=1.5f*1.5f) ++spent;
+                }
+            });
+            Check(fired>0 && spent==0,$"{spent} of {fired} rounds went into the wall the squad kneels behind");
+        }
+
+        static void OverTheWall(Vale flat,Vector2 start)
+        {
+            var map=new Battlefield(flat);
+            var mid=start+Vector2.up*5;
+            var end=start+Vector2.up*10;
+            map.Fence(Works.Sandbags,mid-Vector2.right*16,mid+Vector2.right*16);
+            var p=new Section(1,1,Role.Line,"Cross",start,-1,map,100).Leader;
+            p.Position=p.Previous=start;
+            bool crossed=false;
+            Check(p.Accept(map,end,1),"refused a route across bags");
+            for (int tick=1;tick<=200 && p.Walking;tick++)
+            {
+                map.Routes.NewTick(tick);
+                p.Previous=p.Position;
+                p.Step(map,tick);
+                p.Cover(tick);
+                if (!p.Climbing) continue;
+                Check(!p.WeaponAvailable && !p.CanHandleSmoke && !p.GrenadeReady(tick) && !p.Sheltered &&
+                    !p.Ducked && p.Exposed,"a climber fought or hid during the crossing");
+                if (tick-p.ClimbStart!=p.ClimbTicks/2) continue;
+                crossed=true;
+                p.Dive(map,start,tick+40,tick);
+                float up=p.ClimbRise, chest=Skirmish.TorsoHeight(true,Stance.Stand)+up;
+                var aim=p.Position.World(map.PhysicalHeight(p.Position)+chest);
+                Check(p.DiveUntil<=tick && up>1 && Mathf.Abs(p.EyeHeight(map)-p.Team.Stats.Eye-up)<.001f &&
+                    Mathf.Abs(Skirmish.AimHeight(map,p,tick,out _)-chest)<.001f &&
+                    ShotPath.Remaining(map,start.World(aim.y),aim,false,0,0,target:p,checkTarget:true).Contact==p,
+                    "the climber ducked or his chest remained behind the bags");
+            }
+            Check(crossed && p.Position==end && p.WeaponAvailable && p.ClimbRise==0 &&
+                p.EyeHeight(map)==p.Team.Stats.Eye,"the rifle or sight did not settle on landing");
+        }
+
+        static void OrderedLobs(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat);
+            var squad=game.StageCheck(1,Role.Line,at);
+            var first=squad.People[0];
+            var second=squad.People[1];
+            var mate=squad.People[2];
+            var mark=at+Vector2.right*16;
+            first.Position=at;
+            second.Position=at+Vector2.up;
+            first.NextThrow=game.Ticks+1;
+            second.NextThrow=game.Ticks;
+            int stock=second.Grenades;
+            Check(!game.TryLob(first,mark) && game.TryLob(first,mark,ordered:true),
+                "the ordered throw waited for individual initiative");
+            mate.Position=mark;
+            Check(!game.TryLob(second,mark,ordered:true) && second.Grenades==stock,
+                "the second throw ignored a friend at the mark");
+            mate.Position=at;
+            Check(!game.TryLob(second,mark) && game.TryLob(second,mark,ordered:true) &&
+                game.AllGrenades.Count==2 && game.AllGrenades[0].Explosion==game.AllGrenades[1].Explosion &&
+                second.Grenades==stock-1,"the squad could not throw together after the mark cleared");
+        }
+
+        static void InterceptedFire(Vale flat,Vector2 at)
+        {
+            foreach (var role in new[]{Role.Line,Role.Tank})
+            {
+                var game=new Skirmish(flat);
+                var gun=game.StageCheck(1,role,at).Leader;
+                var target=game.StageCheck(-1,role,at+Vector2.right*24).Leader;
+                var witness=game.StageCheck(-1,role,at+Vector2.right*8).Leader;
+                gun.Position=at;
+                target.Position=at+Vector2.right*24;
+                witness.Position=at+Vector2.right*8;
+                foreach (var p in game.People)
+                    if (p!=gun && p!=target && p!=witness) p.Position+=Vector2.up*20;
+                witness.NextCheck=target.NextCheck=CheckStage.Never;
+                game.IndexPeople();
+                var shot=game.StageShot(gun,target);
+                Check(role==Role.Line ? shot.Strike==Strike.Person && witness.Injuries>0 :
+                    shot.StruckVehicle==witness.Key && witness.NextCheck==game.Ticks+1 && target.NextCheck==CheckStage.Never,
+                    $"{role} interception failed at {shot.Impact}, {shot.Strike}, checks {witness.NextCheck}/{target.NextCheck}");
+                Check(gun.Threatens(witness,game.Ticks) && !gun.Threatens(target,game.Ticks),
+                    $"{role} hit in front of the intended target lost sight of its attacker");
+            }
+        }
+
+        static void MissedTank(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,alderFaction:Faction.FreeTowns));
+            var gun=game.StageCheck(1,Role.AntiArmor,at).Leader;
+            var tank=game.StageCheck(-1,Role.Tank,at+Vector2.right*70).Leader;
+            for (int i=0;i<64;i++)
+            {
+                gun.ThreatenedKey=-1;
+                tank.NextCheck=CheckStage.Never;
+                var shot=game.StageShot(gun,tank);
+                if (shot.Strike!=Strike.Pass || shot.Impact.x<tank.Position.x) continue;
+                Check(shot.Weapon==Weapon.Launcher && new Look(tank,game.Ticks).Sees(game.Map,gun),
+                    "missing visible launcher");
+                Check(!gun.Threatens(tank,game.Ticks) && tank.NextCheck==CheckStage.Never,
+                    "a missile past a tank alerted the crew at launch");
+                return;
+            }
+            throw new InvalidOperationException("No missile passed the tank");
+        }
+
+        static string VehicleMisses()
+        {
+            // Radcliffe (2008), slide 6. Keep the fit to a tenth of a percentage point.
+            foreach (var (metres,expected) in new[]{ (100,.500f),(200,.178f),(300,.084f),(400,.048f),(500,.031f),(600,.022f) })
+            {
+                float distance=metres/Person.FootScale;
+                float chance=Laws.StationaryChance(Weapon.Rifle,distance,Stance.Stand);
+                Check(Mathf.Abs(chance-expected)<.0005f && Laws.StationaryChance(Weapon.Rifle,distance,Stance.Prone)<chance,
+                    $"rifle reference at {metres} m gave {chance:P2}");
+            }
+            // Angular kick vanishes at contact and is independent of the visible patch.
+            float Kick(Weapon weapon,float distance,float area) => Laws.Variance(weapon,distance,1,area:area)-
+                Laws.Variance(weapon,distance,area:area);
+            float head=ShotPath.ExposedChest, full=ShotPath.StandingArea;
+            Check(Mathf.Abs(Kick(Weapon.MountedGun,400/VehicleLibrary.RangeScale,full)-
+                Kick(Weapon.Machinegun,400/Person.FootScale,full))<.00001f,
+                "mounted and foot belts used different angular climb at 400 m");
+            Check(Mathf.Abs(new Laws.Pattern(Laws.Variance(Weapon.Rifle,0,area:head),head).MissChance-BattleMath.Exp(-2))<.00001f,
+                "close aim did not follow the visible disk");
+            foreach (var weapon in new[]{Weapon.Rifle,Weapon.Machinegun})
+            {
+                float kick=Kick(weapon,25,head);
+                Check(Kick(weapon,0,head)==0 && Kick(weapon,0,full)==0 && kick>0 &&
+                    Mathf.Abs(Kick(weapon,50,full)-4*kick)<.00001f,
+                    $"{weapon} burst spread did not scale with distance");
+            }
+            var pattern=new Laws.Pattern(.5f,Mathf.PI);
+            foreach (float q in new[]{0f,.25f,.5f,.99f})
+            {
+                var miss=pattern.Miss(q,q);
+                float outside=BattleMath.Exp(-miss.sqrMagnitude);
+                Check(miss.sqrMagnitude>=.99999f && Mathf.Abs(outside-(1-pattern.Chance)*(1-q))<.00001f,
+                    "miss and hit came from different distributions");
+            }
+            var field=CheckTerrain.Flat();
+            for (int z=240;z<=260;z++)
+            for (int x=200;x<=600;x++) field.levels[z*(field.Size.Width+1)+x]=checked((short)(12*(z-250)));
+            int models=0,hits=0,wide=0,shorts=0,over=0;
+            foreach (Faction faction in Enum.GetValues(typeof(Faction)))
+            {
+                var rules=new MatchRules(BattleMode.Conquest,alderFaction:faction,thornFaction:faction);
+                var game=new Skirmish(field,rules,903);
+                var at=new Vector2(430,250);
+                var park=at+Vector2.up*80;
+                var cannon=game.StageCheck(1,Role.IFV,park).Leader;
+                var launcher=game.StageCheck(1,Role.AntiArmor,park).Leader;
+                cannon.Facing=cannon.TurretFacing=launcher.Facing=Vector2.right;
+                foreach (var profile in Profile.Orders)
+                {
+                    if (profile.Human || !game.Rival.Offers(profile)) continue;
+                    var target=game.StageCheck(-1,profile,at).Leader;
+                    var plates=target.Team.Vehicle.Plates;
+                    ++models;
+                    foreach (int range in new[]{14,42,180})
+                    for (int bearing=0;bearing<360;bearing+=45)
+                    {
+                        target.Position=range==42 ? at : new Vector2(430,180);
+                        target.Facing=Person.Rotate(Vector2.right,bearing);
+                        target.TurretFacing=Person.Rotate(target.Facing,61);
+                        var bed=target.PhysicalBed(game.Map);
+                        Check(range!=42 || bed.Slope.sqrMagnitude>.001f,"missing incline");
+                        // Independently bound every plate by its four roof corners in world space.
+                        var corners=new System.Collections.Generic.List<Vector3>();
+                        void Roof(Bounds part,Vector2 center,Vector2 axis)
+                        {
+                            for (int i=0;i<4;i++)
+                            {
+                                var point=center+axis*((i&1)==0 ? part.min.x : part.max.x)+
+                                    Vector2.Perpendicular(axis)*(i<2 ? part.min.z : part.max.z);
+                                corners.Add(point.World(bed.Height+part.max.y+Vector2.Dot(point-target.Position,bed.Slope)));
+                            }
+                        }
+                        foreach (var part in plates.Fixed) Roof(part,target.Position,target.Facing);
+                        if (target.Payload>0) Roof(plates.Cargo,target.Position,target.Facing);
+                        if (plates.Turret.size.y>0) Roof(plates.Turret,target.Position+target.Facing*plates.Pivot.x+
+                            Vector2.Perpendicular(target.Facing)*plates.Pivot.y,target.TurretAxis);
+                        float front=corners.Min(c=>c.x),rear=corners.Max(c=>c.x),top=corners.Max(c=>c.y);
+                        for (int i=0;i<64;i++)
+                        {
+                            var gun=i<32 ? cannon : launcher;
+                            (i<32 ? launcher : cannon).Position=park;
+                            gun.Position=target.Position-Vector2.right*range;
+                            // All draw a pause. Guided rounds draw their fuse only on plate contact.
+                            uint state=gun.DrawState;
+                            Dice.Roll(ref state);
+                            bool guided=gun==launcher && launcher.ATWeapon.Guided;
+                            bool hit=guided || Dice.Roll(ref state)<game.VehicleEngagementChance(gun,target,range);
+                            if (!hit) { Dice.Roll(ref state); Dice.Roll(ref state); }
+                            var shot=game.StageShot(gun,target);
+                            Check(gun.DrawState==state && shot.Hit==hit && !shot.Dud,
+                                $"{shot.Weapon} against {target.Team.Vehicle.Model} at {range} m, {bearing}° changed a hit or the next roll");
+                            if (hit)
+                            {
+                                Check(shot.Strike==Strike.Armor && shot.StruckVehicle==target.Key,"lost plate contact");
+                                ++hits;
+                                continue;
+                            }
+                            if (shot.Impact.x<=front-2 && shot.Strike==Strike.Ground) { ++shorts; continue; }
+                            var side=Vector2.Perpendicular((shot.Impact-shot.Muzzle).Ground().normalized);
+                            if (side.y*(shot.Impact.z-target.Position.y)<0) side=-side;
+                            if (corners.All(c=>Vector2.Dot((shot.Muzzle-c).Ground(),side)>=.5f)) { ++wide; continue; }
+                            float Height(float x)
+                            {
+                                float t=(x-shot.Muzzle.x)/(shot.Impact.x-shot.Muzzle.x);
+                                return ShotPath.At(shot.Muzzle,shot.Impact,shot.Bend,gun.Launcher ? ShotPath.Clock(t) : t).y;
+                            }
+                            Check(shot.Impact.x>=rear+5 && Mathf.Min(Height(front),Height(rear))>=top+.5f,
+                                $"{target.Team.Vehicle.Model} at {range} m, {bearing}°: miss crossed the vehicle from {shot.Muzzle} to {shot.Impact}");
+                            Check(shot.Strike!=Strike.Pass || shot.Impact.y>game.Map.CollisionFloor(shot.Impact.Ground()),
+                                "a diving missile reached the ground without detonating");
+                            ++over;
+                        }
+                    }
+                    target.Position=park;
+                }
+            }
+            Check(hits>0 && wide>0 && shorts>0 && over>0,"missing hit or miss direction");
+            return $"{models} models, {hits} hits, {wide} wide, {shorts} short, {over} over";
         }
 
         static void FriendlyLanes(Vale flat,Vector2 at)
@@ -380,15 +952,26 @@ namespace Siltline.Editor
             near.Position=near.Previous=near.Goal=at+Vector2.right*40;
             flank.Position=flank.Previous=flank.Goal=at+new Vector2(68,30);
             targets.HoldFire=true;
-            mate.NextRound=int.MaxValue;
+            mate.HoldShots();
             game.Observe(gun);
             Check(gun.Target==flank,"a friendly in the preferred lane prevented taking the open flank");
             pair.DirectFire(0,new Sighting(near,0,gun.ReportName));
             game.Observe(gun);
-            Check(gun.Seen?.Key==near.Key && gun.Target==null,"a fire order shot through an ally or erased the sighting");
-            mate.Position+=Vector2.up*.68f;
             var origin=at.World(1.38f);
             var center=near.Position.World(1.38f);
+            var open=flank.Position;
+            Check(pair.ForcedTarget?.Key==near.Key && gun.Target==flank && gun.Seen?.Key==flank.Key &&
+                ShotPath.Remaining(game.Map,origin,center,false,0,0,game,gun,near,true).Contact==mate &&
+                ShotPath.Remaining(game.Map,origin,open.World(1.38f),false,0,0,game,gun,flank,true).Contact==flank,
+                "a blocked fire order lost the mark or failed to take the clear flank");
+            // Both enemies now stand behind the same friendly. Only the sighting should remain.
+            flank.Position=flank.Previous=flank.Goal=at+Vector2.right*68;
+            game.IndexPeople();
+            game.Observe(gun);
+            Check(gun.Seen?.Key==near.Key && gun.Target==null,"a fire order shot through an ally or erased the sighting");
+            flank.Position=flank.Previous=flank.Goal=open;
+            game.IndexPeople();
+            mate.Position+=Vector2.up*.68f;
             Check(game.FriendlyInLane(gun,origin,center) &&
                 ShotPath.Remaining(game.Map,origin,center,false,0,0,game,gun,near,true).Contact==near,
                 "the gunner ignored dispersion or a clear committed shot struck an enlarged body");
@@ -429,11 +1012,24 @@ namespace Siltline.Editor
             Check(!game.FriendlyInLane(gun,from,aim) &&
                 ShotPath.Remaining(game.Map,from,aim,false,0,0,game,gun,near,true).Contact==mate,
                 "smoke disclosed a hidden ally or made the shot pass through them");
-            // Force the committed shot, bypassing the live fire-control decision.
+            // Force the shot, bypassing the live fire-control decision. The round for a comrade stays in the barrel,
+            // whether he stands before the muzzle or smoke hides one of another squad.
             mate.Position=at+Vector2.right*1.6f;
-            var shot=game.StageShot(gun,near);
-            Check(shot.Strike==Strike.Person && shot.StruckSide==1 && mate.Injuries==1 && near.Injuries==0 &&
-                gun.ThreatenedKey<0,"a committed rifle round skipped a friendly or made them a hostile contact");
+            int stock=gun.Ammo;
+            CheckLuck.Next(gun,.05f,.05f); // Well aimed. A wild round can pass him by.
+            game.StageShot(gun,near);
+            mate.Position=at-Vector2.right*5;
+            var hidden=game.StageCheck(1,Role.Sniper,at+Vector2.right*8).Leader;
+            hidden.Position=hidden.Previous=hidden.Goal=at+Vector2.right*8;
+            game.IndexPeople();
+            CheckLuck.Next(gun,.05f,.05f);
+            game.StageShot(gun,near);
+            Check(gun.Ammo==stock && mate.Injuries==0 && hidden.Injuries==0 && gun.ThreatenedKey<0,"fired into a comrade");
+            // With him out of the way it goes.
+            hidden.Position=hidden.Previous=hidden.Goal=at+Vector2.up*8;
+            game.IndexPeople();
+            game.StageShot(gun,near);
+            Check(gun.Ammo==stock-1 && hidden.Injuries==0,"held fire with nobody in the way");
 
             // A round that passes over a ducking target can still catch a later crossing.
             // Stage both listeners before the tick indexes the formation.
@@ -444,12 +1040,39 @@ namespace Siltline.Editor
             flank=targets.People[1];
             flank.Position=flank.Previous=flank.Goal=near.Position+Vector2.up*1.5f;
             game.Tick();
+            near.Stance=flank.Stance=Stance.Stand;
             var high=near.Position.World(2);
             game.Impact(new Shot(from,high,1,game.Ticks,false,true,Weapon.Rifle,Strike.Pass),near,null,false);
             Check(flank.Strain>0 && flank.Injuries==0 && near.Injuries==0,$"near pass bystander strain {flank.Strain}, injuries {flank.Injuries}/{near.Injuries}");
-            float strain=flank.Strain;
+            float strain=flank.Strain, direct=near.Strain;
             game.Impact(new Shot(from,high+Vector3.up*9,1,game.Ticks,false,true,Weapon.Rifle,Strike.Pass),near,null,false);
             Check(flank.Strain==strain,"a distant flyover suppressed a bystander");
+            game.Impact(new Shot(from,high+Vector3.up*9,1,game.Ticks,false,true,Weapon.Rifle,Strike.Pass),near,null,false,FireMode.Suppress);
+            Check(flank.Strain==strain && near.Strain==direct,"a distant flyover suppressed a bystander or its intended target");
+            near.Strain=0;
+            game.Impact(new Shot(from,high,1,game.Ticks,false,true,Weapon.Machinegun,Strike.Pass),near,null,false,FireMode.Suppress);
+            Check(near.Strain==direct && direct>strain,"the same miss changed with the gun or order");
+            // Hold position and posture fixed, starting with that first pass.
+            void Gap(int ticks)
+            {
+                for (int i=0;i<ticks;i++) near.Strain=Laws.RecoverStrain(near.Strain,Skirmish.Step);
+            }
+            void Pass() => game.Impact(new Shot(from,high,1,game.Ticks,false,true,Weapon.Rifle,Strike.Pass),near,null,false);
+            for (int i=2;i<=4;i++)
+            {
+                Gap(Production.TicksPerSecond);
+                Pass();
+                Check(near.Pinned==(i==4),"wrong onset at one close pass per second");
+            }
+            Gap(3*Production.TicksPerSecond);
+            Check(near.Pinned,"rose before the first sustaining pass");
+            Pass();
+            Gap(3*Production.TicksPerSecond);
+            Check(near.Pinned,"rose between sustaining passes");
+            Gap(1);
+            Check(!near.Pinned,"stayed down after fire ceased");
+            Gap(4*Production.TicksPerSecond);
+            Check(near.Strain==0,"strain survived full recovery");
 
             game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
             var crew=game.StageCheck(1,Role.Warden,at);
@@ -461,6 +1084,7 @@ namespace Siltline.Editor
             targets.OrderedStance=Stance.Prone;
             near=targets.Leader;
             near.Position=near.Previous=near.Goal=aim.Ground();
+            foreach (var p in targets.People) p.Change=new(p.Stance=Stance.Prone);
             game.StageFlight(new Shot(from,aim,1,0,true,true,Weapon.MountedGun,Strike.Person,shooter:crew.Id),near);
             game.Tick();
             exposed.Position=exposed.Previous=exposed.Goal=at+Vector2.right*60;
@@ -469,12 +1093,159 @@ namespace Siltline.Editor
             Check(landed.Strike==Strike.Person && landed.StruckSide==1 && landed.Impact.x>aim.x &&
                 near.Injuries==0 && exposed.Injuries==1 && exposed.InjuryTick==landed.LandingTick,
                 "a crossing ally escaped an overshoot or took damage before contact");
+
+            // A carrier's misses land metres to either side of its target. It waits for anyone on their feet
+            // that close to the line, and fires once they are clear of it.
+            game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
+            var carrier=game.StageCheck(1,Role.IFV,at).Leader;
+            var escort=game.StageCheck(1,Role.Sniper,at+Vector2.right*20);
+            game.StageCheck(-1,Role.Hauler,at+Vector2.right*60);
+            carrier.Facing=Vector2.right;
+            // On Hold it can't step out of the escort's way, so every distance is measured from one place.
+            game.Stop(game.Desk(1).Units[carrier.Team.Id]);
+            escort.HoldFire=true;
+            escort.OrderedStance=Stance.Stand;
+            int Rounds(float offset,float along=20)
+            {
+                int fired=0;
+                for (int i=0;i<160;i++)
+                {
+                    foreach (var p in escort.People)
+                    {
+                        p.Position=p.Previous=p.Goal=at+new Vector2(along,offset+p.Slot*12);
+                        p.Stance=Stance.Stand;
+                    }
+                    game.Tick();
+                    foreach (var round in game.Shots)
+                        if (round.Tick==game.Ticks && round.Side==1 && round.Weapon==Weapon.Autocannon) ++fired;
+                }
+                return fired;
+            }
+            Check(Rounds(4,62)==0,"a burst could strike the escort just behind the truck");
+            int risky=Rounds(1.2f), safe=Rounds(6);
+            Check(risky==0 && safe>0,$"carrier fired {risky} rounds past a comrade 1.2 m off the line and {safe} at 6 m");
+        }
+
+        // Our own squad stands six metres beside the man a tank aims at. For him alone the crew keeps its shell back. With
+        // his whole squad round him, or ours farther off, the same shell is worth it.
+        static void ShellsAmongFriends(Vale flat,Vector2 at)
+        {
+            (int shells,int belt) Fire(int around,float away,int squads=1,bool belts=false)
+            {
+                var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
+                var tank=game.StageCheck(1,Role.Tank,at).Leader;
+                var ours=new Section[squads];
+                for (int i=0;i<squads;i++) ours[i]=game.StageCheck(1,Role.Line,at+Vector2.right*60);
+                var theirs=game.StageCheck(-1,Role.Line,at+Vector2.right*60);
+                var man=theirs.Leader;
+                tank.Facing=Vector2.right;
+                if (!belts) CheckStage.Silence(tank,main:false);
+                foreach (var p in game.People)
+                    if (p!=tank) { p.HoldShots(); p.Grenades=0; }
+                (int shells,int belt) fired=default;
+                for (int i=0;i<200 && man.Mobile;i++)
+                {
+                    for (int k=0;k<squads;k++)
+                        foreach (var p in ours[k].People) p.Position=p.Previous=p.Goal=at+new Vector2(58+p.Slot,away+k);
+                    foreach (var p in theirs.People) p.Position=p.Previous=p.Goal=at+(p.Slot<around ? new Vector2(60,-p.Slot) : new Vector2(260,-60));
+                    game.Map.Smoke.Clear(); // A squad under shells screens itself.
+                    game.Tick();
+                    foreach (var shot in game.Shots)
+                    {
+                        if (shot.Tick!=game.Ticks || shot.Side!=1) continue;
+                        if (shot.BlastRound) ++fired.shells;
+                        else if (shot.Weapon==Weapon.MountedGun) ++fired.belt;
+                    }
+                    Check(!man.Mobile || i<40 || tank.Target?.Team==theirs,"a tank lost sight of the man beside our own people");
+                }
+                return fired;
+            }
+            var alone=Fire(1,6);
+            Check(alone.shells==0,$"a tank fired {alone.shells} shells at one man with our own squad six metres beside him");
+            Check(Fire(1,60).shells>0,"a tank kept its shell back from a man with nobody of ours near him");
+            Check(Fire(6,6).shells>0,"a tank kept its shell back from a whole squad beside our own");
+            // This close the machine gun could hit them as well. Two squads farther out only the shell still can.
+            var held=Fire(1,14,squads:2,belts:true);
+            Check(held.shells==0 && held.belt>0,$"the machine gun fell silent with the main gun: {held.shells} shells, {held.belt} rounds from the belt");
+        }
+
+        // The gunner's line is clear, but a round that strays would strike one of ours. It stays in the barrel and costs nothing.
+        static void StrayRounds(Vale flat,Vector2 at)
+        {
+            foreach (var role in new[]{Role.IFV,Role.Tank,Role.AFV})
+            {
+                var game=new Skirmish(flat);
+                var gun=game.StageCheck(1,role,at).Leader;
+                var target=game.StageCheck(-1,Role.Line,at+Vector2.right*40).Leader;
+                var beside=game.StageCheck(1,Role.Line,at+Vector2.right*30).People;
+                foreach (var p in target.Team.People) if (p!=target) p.Position=at-Vector2.right*(20+2*p.Slot);
+                gun.Facing=gun.TurretFacing=Vector2.right;
+                gun.Target=target;
+                int kept=0, fired=0;
+                void Volley(bool near)
+                {
+                    foreach (var p in beside) p.Position=p.Previous=at+new Vector2(26+2*p.Slot,near ? p.Slot%2==0 ? .5f : -.5f : 30);
+                    game.IndexPeople();
+                    for (int i=0;i<200;i++)
+                    {
+                        gun.Ammo=9;
+                        gun.NextRound=0;
+                        int burst=gun.Burst;
+                        float worn=gun.PersonalFeed.BarrelLoad;
+                        var shot=game.StageShot(gun,target);
+                        if (shot.Muzzle!=default)
+                        {
+                            Check(gun.Ammo==8 && (shot.Strike!=Strike.Person || beside.All(p=>(p.Position-shot.Impact.Ground()).magnitude>.6f)),
+                                $"{role} fired into his own men");
+                            ++fired;
+                            continue;
+                        }
+                        Check(near && gun.Ammo==9 && gun.Burst==burst && gun.PersonalFeed.BarrelLoad==worn && gun.NextRound==game.Ticks+5,
+                            $"{role} paid for a round he kept, or kept one with nobody near");
+                        ++kept;
+                    }
+                }
+                Volley(true);
+                Check(kept>0,$"{role} never held a round with six men beside the line");
+                fired=0;
+                Volley(false);
+                Check(fired==200,$"{role} kept rounds with everybody 30 m away");
+            }
+        }
+
+        static void CloseLanes(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
+            var pair=game.StageCheck(1,Role.Sniper,at);
+            var target=game.StageCheck(-1,Role.Sniper,at);
+            target.HoldFire=true;
+            target.People[1].Health=Condition.Dead;
+            var enemy=target.Leader;
+            void Place(Person p,Vector2 delta)
+            {
+                p.Position=p.Previous=p.Goal=at+delta;
+                p.Change=new(p.Stance=Stance.Crouch);
+                p.Facing=delta.x>0 ? Vector2.left : Vector2.right;
+            }
+            Place(enemy,new(.73f,.03f));
+            Place(pair.Leader,new(-.06f,-.01f));
+            Place(pair.People[1],new(1.47f,-.25f));
+            foreach (var p in pair.People)
+            {
+                game.Observe(p);
+                Check(p.Target==enemy,"a comrade beyond arm's reach kept both rifles silent");
+            }
+            Place(pair.Leader,new(-2,0));
+            game.Observe(pair.Leader);
+            Check(pair.Leader.Target==enemy,"a comrade behind the target blocked a longer approach");
+            Place(pair.People[1],new(-.06f,-.01f));
+            game.Observe(pair.Leader);
+            Check(pair.Leader.Target==null,"a comrade between muzzle and target did not stop the shot");
         }
 
         static void FieldWatch(Vale flat)
         {
             var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,teamCount:4));
-            void Advance(int ticks) { for (int i=0;i<ticks;i++) game.Tick(); }
             Section Deploy(int side,Vector2 origin)
             {
                 var team=game.StageCheck(side,Role.Line,origin);
@@ -491,7 +1262,7 @@ namespace Siltline.Editor
             var a=Deploy(1,at);
             var b=Deploy(1,at+Vector2.up*16);
             var north=Deploy(2,Skirmish.Home(flat,2)+Vector2.down*160);
-            Advance(100);
+            game.AdvanceTicks(100);
             var front=a.Leader.Facing;
             var flank=b.Leader.Facing;
             Check(Vector2.Dot(front,flank)<.85f && Vector2.Dot(front,Vector2.one.normalized)>.8f &&
@@ -503,7 +1274,7 @@ namespace Siltline.Editor
                         p=>$"{p.Slot} {p.Facing}/{p.Outlook} rear={squad.RearWatch==p} {p.Duty} quiet={p.QuietGuard(game.Ticks)}")));
             var blocked=north.Leader.Facing;
             game.Map.BlockSite(north.Position+blocked*12,2,8);
-            Advance(64);
+            game.AdvanceTicks(64);
             Check(Vector2.Dot(blocked,north.Leader.Facing)<.85f && game.Map.ClearView(north.Position,
                 north.Stats.Eye,north.Position+north.Leader.Facing*Person.WatchRange,1),"guard kept watching a new wall");
             Check(Vector2.Dot(front,a.Leader.Facing)>.99f && Vector2.Dot(flank,b.Leader.Facing)>.99f,
@@ -511,7 +1282,7 @@ namespace Siltline.Editor
 
             foreach (var squad in new[]{a,b})
                 game.Map.Excavate(squad.Position-Vector2.right*2,squad.Position+Vector2.right*10);
-            Advance(80);
+            game.AdvanceTicks(80);
             Person Guard(Section squad) => Array.Find(squad.People,p=>p.Vigil==Vigil.Watching);
             var guard=Guard(a);
             var other=Guard(b);
@@ -520,14 +1291,17 @@ namespace Siltline.Editor
                 Array.Exists(a.People,p=>p.Vigil==Vigil.Resting),"parallel trenches lost their shared fields of watch");
 
             // The sentry has to turn and see for themselves before returning fire.
-            var truck=game.StageCheck(-1,Role.Hauler,guard.Position-guard.Facing*36).Leader;
+            // It stands off the line of the trench, where no comrade is in the way of the shot.
+            var truck=game.StageCheck(-1,Role.Hauler,guard.Position-Vector2.one.normalized*36).Leader;
             Check(!new Look(guard,game.Ticks).Sees(game.Map,truck),"watch granted rear sight");
             guard.Suppress(truck.Position,.04f,game.Ticks);
-            Advance(40);
+            game.AdvanceTicks(40);
             Check(guard.Target==truck && Vector2.Dot(guard.Facing,(truck.Position-guard.Position).normalized)>.95f,
                 "rear fire failed to interrupt trench watch");
+            // Nobody is left in it to climb out and be a threat of his own.
+            truck.Team.CrewOut=true;
             truck.Wound(true,game.Ticks,100);
-            Advance(300);
+            game.AdvanceTicks(300);
             Check(Guard(a) is Person fresh && fresh.Target==null && Vector2.Dot(fresh.Facing,Vector2.one.normalized)>.45f,
                 "cleared rear threat held the trench facing home");
 
@@ -546,6 +1320,142 @@ namespace Siltline.Editor
                         Vector2.Dot(game.Map.Outward(army.Side,mid),away)>0,"backwards bank beyond midfield for "+army.Side);
                 }
             }
+        }
+
+        static void ExposedCrew(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true,thornFaction:Faction.Union));
+            var line=game.StageCheck(1,Role.Line,at);
+            var rifle=line.Leader;
+            foreach (var p in line.People)
+            {
+                p.Grenades=0;
+                p.Facing=p==rifle ? Vector2.left : Vector2.right;
+                if (p!=rifle) CheckStage.Silence(p);
+            }
+            // Outside the close alarm the loader can safely come back up.
+            var tank=game.StageCheck(-1,Role.Tank,at+Vector2.right*80).Leader;
+            var far=game.StageCheck(-1,Role.Tank,at+Vector2.right*350).Leader;
+            tank.Team.HoldFire=far.Team.HoldFire=true;
+            var selection=new System.Collections.Generic.List<Group>{game.Groups[line.Id]};
+            var from=line.Leader.Aperture;
+            Check(!new Look(rifle,game.Ticks).Sees(game.Map,tank),"the rifle already saw the ordered hatch behind him");
+            Check(game.ObservedCrew(tank.Key,from) && !game.ObservedCrew(far.Key,from) &&
+                line.Leader.CanFireAt(tank) && game.DirectFire(selection,tank.Key,false,out int accepted,out _)==null &&
+                accepted==1,"rifles missed a visible loader or observed a hidden one");
+            tank.ShelterCrewUntil=40;
+            for (int t=1;t<=12;t++) tank.AdvanceCrew(t);
+            Check(!game.ObservedCrew(tank.Key,from) && !line.Leader.CanFireAt(tank) &&
+                game.DirectFire(selection,tank.Key,false,out _,out var said)==null && said==Section.NoWeaponForIt && line.Watching,
+                "a closed hatch still offered a rifle target, or nobody watched it");
+            int ammo=rifle.Ammo;
+            while (game.Ticks<38) game.Tick();
+            Check(rifle.Ammo==ammo && rifle.DirectedTarget?.Key==tank.Key && Vector2.Dot(rifle.Facing,Vector2.right)>.9f,
+                "a rifle ignored the ordered bearing or shot through the closed hatch");
+            while (game.Ticks<180 && rifle.FireUntil<=game.Ticks) game.Tick();
+            Check(rifle.FireUntil>game.Ticks && rifle.Target==tank,"rifle failed to engage when the ordered loader reappeared");
+        }
+
+        // Told to pull back, a squad fires at its mark until it hears that. A mark it was given in the meantime stays.
+        static void WordOnItsWay(Vale flat,Vector2 at)
+        {
+            foreach (bool newer in new[]{false,true})
+            {
+                var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
+                var squad=game.StageCheck(1,Role.Line,at);
+                var enemy=game.StageCheck(-1,Role.Guard,at+Vector2.right*60);
+                foreach (var team in new[]{squad,enemy})
+                    foreach (var member in team.People) member.NextRound=member.NextThrow=int.MaxValue;
+                game.Tick();
+                var unit=game.Groups[squad.Id];
+                var target=new BattleOrder(Request.ForceTarget,value:enemy.Leader.Key){Teams=new System.Collections.Generic.List<Group>{unit}};
+                Check(target.Apply(game).Ok && game.Withdraw(unit)==null && squad.AwaitingOrder(unit),"no order on its way");
+                game.Tick();
+                Check(squad.AwaitingOrder(unit) && squad.ForcedTarget.HasValue,"dropped its mark before the word to pull back had arrived");
+                if (newer) Check(target.Apply(game).Ok,"a new mark was refused");
+                for (int i=0;i<100 && squad.AwaitingOrder(unit);i++) game.Tick();
+                Check(!squad.AwaitingOrder(unit) && squad.ForcedTarget.HasValue==newer,
+                    newer ? "an older order took away a newer mark" : "kept its mark after the word to pull back");
+            }
+        }
+
+        static void AttackOnMarch()
+        {
+            var game=CheckTerrain.Flat().Duel();
+            var at=new Vector2(190,290);
+            var (team,unit)=game.Stage(1,Role.Line,at);
+            team.HoldFire=true;
+            var enemy=game.StageQuiet(-1,Role.Line,at+Vector2.right*23);
+            Check(game.Move(unit,at+Vector2.up*50),"march refused");
+            game.AdvanceSeconds(3);
+            int march=unit.Issued;
+            var order=new BattleOrder(Request.ForceTarget,value:enemy.Leader.Key){Teams=new(){unit}};
+            Check(order.Apply(game).Ok && game.Wait(()=>team.People.Any(p=>p.OnMarch && p.Target?.Team==enemy &&
+                p.FireUntil>game.Ticks),5) && unit.Issued==march,"marched past a direct fire order or lost the route");
+        }
+
+        static void ReportedLane()
+        {
+            var game=CheckTerrain.Flat().Duel(Faction.FreeTowns,Faction.Frontier);
+            var at=game.Map.Size.Center;
+            var (gun,unit)=game.Stage(1,Role.SPG9,at);
+            var target=game.StageQuiet(-1,Role.IFV,at+Vector2.right*80).Leader;
+            Check(game.ClearLaneFor(unit,target.Key)==null,"unreported vehicle gave a firing lane");
+            game.OwnDesk.Receive(new Sighting(target,game.Ticks,"Patrol"),game.Ticks);
+            Check(game.ClearLaneFor(unit,target.Key)==at,"a clear shot sent the gun away");
+            game.Map.Raise(at+Vector2.right*24,at);
+            var before=game.LanFingerprint();
+            var lane=game.ClearLaneFor(unit,target.Key);
+            Check(lane.HasValue && lane.Value!=at && game.Map.Routes.Reachable(at,lane.Value,Travel.Wheel) &&
+                game.LanFingerprint()==before,"no reachable firing lane round the house, or looking changed the battle");
+            target.Put(at-Vector2.right*50);
+            Check(game.ClearLaneFor(unit,target.Key)==lane,"lane followed an unreported move");
+            target.Put(at+Vector2.right*80);
+            gun.Leader.Put(lane.Value);
+            gun.Leader.Facing=(target.Position-lane.Value).normalized;
+            Check(game.Wait(()=>gun.Leader.FireUntil>game.Ticks && gun.Leader.Target==target,15),
+                "the gun could not fire from its previewed lane");
+        }
+
+        static void ApproachTarget(Vale flat,Vector2 at)
+        {
+            Skirmish game;
+            // He lies down on their way there. Riflemen, who reach farther than they make out a man lying down, go on until they do.
+            foreach (var role in new[]{Role.Scout,Role.Line})
+            {
+                game=flat.Duel();
+                // The opening squads would have him before they arrive.
+                foreach (var other in game.Teams(1)) other.HoldFire=true;
+                var (team,unit)=game.Stage(1,role,at);
+                var (held,guard)=game.Stage(1,role,at+Vector2.up*12);
+                var enemy=game.StageQuiet(-1,Role.Line,at+Vector2.right*(team.Leader.Range+2*Skirmish.LocalReach));
+                game.StageQuiet(1,Role.Line,enemy.Position+Vector2.up*18);
+                game.Stop(guard);
+                var mark=enemy.Leader;
+                var order=new BattleOrder(Request.ForceTarget,value:mark.Key){Teams=new(){unit}};
+                int prior=unit.Issued;
+                Check(order.Apply(game).Directed==1 && team.ForcedTarget?.Key==mark.Key && unit.Issued==prior &&
+                    !team.MembersInTransit,"focus turned into a march towards a distant mark");
+                order.Flag=true;
+                order.Teams=new(){guard};
+                int serial=guard.Issued;
+                Check(order.Apply(game).Error=="Holding position · No clear shot" && guard.Issued==serial &&
+                    !held.ForcedTarget.HasValue,"a blocked fire order displaced Hold");
+                order.Teams.Add(unit);
+                Check(order.Apply(game).Directed==1 && unit.Order==Intent.Move && team.ForcedTarget?.Key==mark.Key,
+                    "a distant enemy seen by a neighbour did not bring them into range");
+                Check(game.AdvanceUntil(60*Production.TicksPerSecond,()=>team.People.Any(p=>p.Target==mark && p.FireUntil>game.Ticks)) &&
+                    held.Holding && guard.Issued==serial && !held.MembersInTransit,"ordered to attack, they never fired or a held unit moved");
+            }
+
+            game=flat.Duel();
+            var (pair,anti)=game.Stage(1,Role.AntiArmor,at);
+            var truck=game.StageQuiet(-1,Role.Hauler,at+Vector2.right*60).Leader;
+            var foot=game.StageQuiet(-1,Role.Line,at+new Vector2(30,18));
+            pair.People.HoldShots();
+            Check(game.DirectFire(new(){anti},truck.Key,false,out _,out _)==null &&
+                game.AdvanceUntil(Person.ContactMemory,()=>pair.Leader.Target==truck &&
+                    pair.People.Skip(1).Any(p=>p.Target?.Team==foot)),"the escort ignored infantry while the launcher aimed");
         }
 
         static void FireOrders(Vale flat,Vector2 at)
@@ -575,15 +1485,21 @@ namespace Siltline.Editor
             Check(silence.Apply(game).Directed==1 && squad.HoldFire && actor.Target==null,"hold fire refused");
             int ammo=actor.Ammo;
             actor.NextRound=0;
-            for (int i=0;i<32;i++) game.Tick();
+            game.AdvanceTicks(32);
             Check(actor.Ammo==ammo && actor.Target==null && actor.Seen.HasValue,"hold fire shot or stopped observation");
-            actor.NextRound=int.MaxValue;
+            actor.HoldShots();
             Check(order.Apply(game).Ok && !squad.HoldFire,"targeting did not release hold fire");
             game.Tick();
             Check(actor.Target==far.Leader,"lost the designated soldier on release");
             far.Isolated=true;
             game.Tick();
             Check(actor.Target==null && squad.ForcedTarget.HasValue,"fired on memory or switched immediately");
+            for (int i=0;i<Person.ContactInterval && actor.Target==null;i++) game.Tick();
+            Check(actor.Target?.Team==close && squad.ForcedTarget?.Key==far.Leader.Key,"waited for the mark to expire before defending");
+            far.Isolated=false;
+            for (int i=0;i<Person.ContactInterval && actor.Target!=far.Leader;i++) game.Tick();
+            Check(actor.Target==far.Leader,"kept firing at the fallback when the mark returned");
+            far.Isolated=true;
             for (int i=0;i<100 && squad.ForcedTarget.HasValue;i++) game.Tick();
             game.Tick();
             Check(!squad.ForcedTarget.HasValue && actor.Target?.Team==close,"did not resume after losing contact");
@@ -592,9 +1508,14 @@ namespace Siltline.Editor
             far.Isolated=false;
             game.Tick();
             Check(order.Apply(game).Ok && !squad.SuppressionOrdered,"targeting did not end suppression");
+            // Only he fires. The switch to suppression had let the others shoot again.
+            foreach (var member in squad.People) member.NextRound=member.NextThrow=int.MaxValue;
             actor.NextRound=0;
-            for (int i=0;i<36 && actor.Ammo==ammo;i++) game.Tick();
-            Check(actor.Ammo<ammo && actor.Target==far.Leader,"did not fire on the selected soldier");
+            var chosen=far.Leader;
+            // The squad's load can top him up on the tick of his shot. That shot may fell the man it was meant for.
+            int search=Search(actor,chosen,game.Ticks);
+            for (int i=0;i<search+36+actor.ProneAimTicks && actor.FireUntil<=game.Ticks;i++) game.Tick();
+            Check(actor.FireUntil>game.Ticks && (actor.Target==chosen || !chosen.Mobile),"did not fire on the selected soldier");
 
             var crew=game.StageCheck(1,Role.Mortar,at+Vector2.up*6);
             crew.LaidAt=game.Ticks;
@@ -627,6 +1548,9 @@ namespace Siltline.Editor
             actor.Facing=Vector2.down;
             actor.FireUntil=10;
             actor.ShotFacing=actor.LookFacing;
+            // A stationary sight line needs a settled posture at both ends.
+            actor.Change=new(actor.Stance);
+            contact.Change=new(contact.Stance);
             contact.Position+=Vector2.right*4;
             actor.Track(game.Map,2);
             var pose=new Motion(actor,1,2);
@@ -652,7 +1576,8 @@ namespace Siltline.Editor
             var patrol=new Skirmish(flat);
             var rifle=patrol.StageCheck(1,Role.Line,at).Leader;
             var tank=patrol.StageCheck(-1,Role.Tank,at+Vector2.right*16).Leader;
-            rifle.NextRound=tank.NextRound=int.MaxValue;
+            CheckStage.Silence(rifle);
+            CheckStage.Silence(tank);
             rifle.Acquire(tank,0);
             rifle.NextThrow=rifle.NextCheck=0;
             rifle.Team.NextAreaEvent=2;
@@ -674,26 +1599,90 @@ namespace Siltline.Editor
                 "a nearby teammate reacted to friendly fire as a hostile contact");
         }
 
+        static void SightOverCover(Vale flat,Vector2 at)
+        {
+            var map=new Battlefield(flat);
+            var a=new Section(0,1,Role.Line,"Near",at,-1,map,0).Leader;
+            var b=new Section(0,-1,Role.Line,"Far",at,-1,map,160).Leader;
+            a.Position=a.Previous=at;
+            b.Position=b.Previous=at+Vector2.right*40;
+            a.Facing=Vector2.right;
+            b.Facing=Vector2.left;
+            void Sight(bool visible,string why)
+            {
+                Check(new Look(a,100).Sees(map,b)==visible,why+" looking out");
+                Check(new Look(b,100,true).Sees(map,a)==visible,why+" looking in");
+            }
+            a.Stance=Stance.Prone;
+            Sight(true,"prone on flat ground");
+            var lip=at+Vector2.right*4;
+            map.Fence(Works.Sandbags,lip-Vector2.up*5,lip+Vector2.up*5);
+            Sight(false,"prone behind sandbags");
+            a.Stance=Stance.Stand;
+            Sight(true,"standing behind sandbags");
+            a.Stance=Stance.Prone;
+            a.Change=new(Stance.Stand) { To=Stance.Prone, Since=100 };
+            Sight(true,"just starting to go down");
+            a.Change.Since-=Posture.ChangeTicks(Stance.Stand,Stance.Prone);
+            Sight(false,"settled behind sandbags again");
+            a.Change=default;
+            a.Position=a.Previous=lip-Vector2.right*.8f;
+            a.Stance=Stance.Crouch;
+            Sight(true,"rifle at its sandbag rest");
+
+            a.Position=a.Previous=at+Vector2.up*24;
+            b.Position=b.Previous=a.Position+Vector2.right*40;
+            for (int i=-6;i<6;i++) map.Excavate(a.Position+Vector2.up*i,a.Position+Vector2.up*(i+1),1);
+            a.InTrench=true;
+            a.SetVigil(Vigil.Resting,1);
+            Sight(false,"resting below the trench bank");
+            a.SetVigil(Vigil.Watching,2);
+            Sight(true,"watching over the bank");
+        }
+
         static void SightBoundary(Vale flat,Vector2 at)
         {
             var map=new Battlefield(flat);
             var observer=new Section(0,1,Role.Line,"Observer",at,-1,map,0).Leader;
-            var subject=new Section(0,-1,Role.Line,"Subject",at,-1,map,30).Leader;
+            var subject=new Section(0,-1,Role.Line,"Subject",at,-1,map,160).Leader;
             observer.Position=at;
             observer.Facing=Vector2.up;
+            subject.Position=at+Vector2.up*(observer.Sight*.9f);
+            subject.Stance=Stance.Crouch;
+            Check(!new Look(observer,100).Sees(map,subject) && !new Look(observer,100,true).Sees(map,subject),
+                "the camera or the soldier resolved a crouching man near the standing limit");
             subject.Position=at+Vector2.up*(observer.Sight-1);
             subject.Stance=Stance.Stand;
             Check(new Look(observer,100).Sees(map,subject),"standing contact at the sight boundary");
+            var delta=subject.Position-at;
+            subject.Velocity=Vector2.up*3;
+            // Six observers, because the quickest finds either of them at once.
+            int Search()
+            {
+                int sum=0;
+                foreach (var eye in observer.Team.People) sum+=Laws.SearchTicks(eye,subject,delta,100);
+                return sum;
+            }
+            int radial=Search();
+            subject.Velocity=Vector2.right*3;
+            Check(Search()<radial,"a crossing target gave no motion cue");
+            subject.Velocity=default;
             observer.See(new Sighting(subject.Key,100,"Observer",subject.Position,Vector2.down,Role.Line));
             subject.Position+=Vector2.up*2;
             Check(new Look(observer,101).Sees(map,subject) && !new Look(observer,101,true).Sees(map,subject),
                 "lost a known contact or gave new contacts the retention margin");
-            subject.Witness=observer;
+            subject.SightAt(0).Witness=observer;
             Check(new Look(observer,101,true).Sees(map,subject) &&
                 !new Look(observer,100+Person.ContactMemory).Sees(map,subject),"personal memory never expired");
             map.BlockSite((observer.Position+subject.Position)*.5f,4,8);
             Check(!new Look(observer,102).Sees(map,subject) && !new Look(observer,102,true).Sees(map,subject),
                 "retained a live contact through a wall");
+
+            // A later squad looking from the flank must not evict the first pair's wall.
+            int wall=Person.SightBlocker(observer,subject).Cell;
+            var flank=new Section(1,1,Role.Line,"Flank",subject.Position+Vector2.right*20,-1,map,128).Leader;
+            Check(new Look(flank,102,true).Sees(map,subject) && wall!=0 &&
+                Person.SightBlocker(subject,observer).Cell==wall,"a clear flank displaced another pair's cover");
 
             // A hidden service blocks combat immediately. Its shadow only joins
             // the presentation survey after the site report arrives.
@@ -712,7 +1701,7 @@ namespace Siltline.Editor
             site.Seen=true;
             hidden.Refresh(forces,1);
             Check(!look.Sees(map,point,subject.Team.Stats.Eye,survey:hidden) &&
-                map.SightTraces==traces && map.SightRevision==revision && subject.Witness==observer,
+                map.SightTraces==traces && map.SightRevision==revision && subject.SightAt(0).Witness==observer,
                 "reported base stayed transparent or the survey changed live sight");
             Check(!look.Sees(map,point,subject.Team.Stats.Eye),"survey removed a combat obstruction");
 
@@ -735,8 +1724,11 @@ namespace Siltline.Editor
         {
             var encounter=new Skirmish(flat);
             var specialist=encounter.StageCheck(-1,Role.AntiArmor,at).People[0];
-            // A gun already trained on the launcher can pin it before it finishes kneeling.
-            encounter.StageCheck(1,Role.Warden,at-Vector2.right*17).Leader.TurretFacing=Vector2.up;
+            // The riflemen can disable the open crew before the specialist has a shot.
+            foreach (var other in specialist.Team.People)
+                if (other!=specialist) CheckStage.Silence(other);
+            // Its gun could pin him before he finishes kneeling.
+            CheckStage.Silence(encounter.StageCheck(1,Role.Warden,at-Vector2.right*17).Leader);
             bool responded=false;
             for (int i=0;i<80 && !responded;i++)
             {
@@ -749,13 +1741,19 @@ namespace Siltline.Editor
 
             var game=new Skirmish(flat);
             var team=game.StageCheck(-1,Role.Mortar,at);
-            for (int i=0;i<Skirmish.LayTicks+20;i++) game.Tick();
+            game.AdvanceTicks(Skirmish.LayTicks+20);
             Check(team.Mission==null,"automatic mission without a report");
             var point=at+Vector2.up*190;
-            game.ResidentDesk.Receive(new Sighting(9001,game.Ticks,"Scout",point,Vector2.down,Role.Line),game.Ticks);
-            for (int i=0;i<300 && team.Mission==null;i++) game.Tick();
+            // The scout keeps the squad in view. A target nobody reports any more is not worth the rounds.
+            void Watched()
+            {
+                if (game.Ticks%Production.TicksPerSecond==0)
+                    game.ResidentDesk.Receive(new Sighting(9001,game.Ticks,"Scout",point,Vector2.down,Role.Line),game.Ticks);
+                game.Tick();
+            }
+            for (int i=0;i<300 && team.Mission==null;i++) Watched();
             Check(team.Mission is { Ordered:false } && team.Mission.Target==point,"rival ignored a valid team report");
-            for (int i=0;i<600 && game.Shells.Count==0;i++) game.Tick();
+            for (int i=0;i<600 && game.Shells.Count==0;i++) Watched();
             var group=game.ResidentDesk.Units[team.Id];
             Check(game.Shells.Count>0 && group.OnMission && !group.Pending,
                 $"automatic mission interrupted: {group.Task} {group.Feedback}, active={group.OnMission}, setup={team.LaidAt}, at {team.Position}");
@@ -774,10 +1772,11 @@ namespace Siltline.Editor
             Check(new Look(observer,fired+39).Sees(game.Map,gunner) && !new Look(observer,fired+40).Sees(game.Map,gunner),
                 "mortar report failed to expose the gunner briefly");
             observer.Position=observer.Previous=gunner.Position+Vector2.up*10;
-            foreach (var p in observer.Team.People) p.NextRound=int.MaxValue;
-            foreach (var p in team.People) if (p!=gunner) p.NextRound=int.MaxValue;
+            observer.Team.People.HoldShots();
+            team.People.HoldShots(gunner);
             team.DirectFire(game.Ticks,new Sighting(observer,game.Ticks,gunner.ReportName));
-            for (int i=0;i<24 && gunner.FireUntil==0;i++) game.Tick();
+            int search=Search(gunner,observer,game.Ticks);
+            for (int i=0;i<search+24 && gunner.FireUntil==0;i++) game.Tick();
             Check(new Motion(gunner,1,game.Ticks).Firing && Tube().Fired==fired && game.Shells.Count==1,
                 "direct fire triggered another tube kick or lost the rifle gesture");
             gunner.Health=Condition.Unable;
@@ -788,16 +1787,22 @@ namespace Siltline.Editor
         static void MortarReports(Skirmish game,Section crew,Section spare)
         {
             var reports=game.Headquarters.Contacts;
-            var first=new Vector2(90,240);
             var cluster=new Vector2(150,240);
+            var first=new Vector2(2*crew.Baseplate.x-cluster.x,cluster.y);
             var corner=cluster-Vector2.one*.25f;
             void Report(int key,Vector2 at,int age=0,Role role=Role.Line) =>
                 reports[key]=new Sighting(key,game.Ticks-age,"Scout",at,Vector2.down,role);
             void Expect(Vector2 at,string reason) =>
-                Check(game.MortarTarget(crew,out var target) && target==at,"mortar reports: "+reason);
+                Check(game.MortarTarget(crew,out var target) && target==at,$"mortar reports: {reason}, got {target}, expected {at}");
+            var truck=new Section(0,-1,Role.Hauler,"Truck",first,-1,game.Map,9010).Leader;
+            reports[truck.Key]=new Sighting(truck,game.Ticks,"Listener",first);
+            Check(!game.MortarTarget(crew,out _),"a mortar took an engine sound as a firing point");
+            reports[truck.Key]=new Sighting(truck,game.Ticks,"Lookout");
+            Expect(first,"missed the same truck once seen");
+            reports.Remove(truck.Key);
             Report(9010,first);
             Report(9011,cluster);
-            Report(9012,cluster+Vector2.right*15);
+            Report(9012,cluster-Vector2.right*15);
             Report(9013,cluster,role:Role.Medic);
             Report(9014,cluster,role:Role.Tank);
             Expect(first,"tie order, exclusions or exact 15 m boundary changed");
@@ -811,19 +1816,78 @@ namespace Siltline.Editor
             Expect(first,"danger-close group acquired");
             spare.Leader.Position=original;
             Report(9012,corner,400);
-            Expect(corner,"age 400 must remain eligible without boosting the fresher report");
+            Expect(cluster,"a report abruptly stopped supporting its neighbor at 20 seconds");
             Report(9012,corner,401);
+            Expect(cluster,"a report abruptly stopped supporting its neighbor after 20 seconds");
+            int age=401;
+            while (reports[9012].Located(game.Ticks)) Report(9012,corner,++age);
             Expect(first,"expired report kept boosting a cell");
-            var near=crew.Baseplate+Vector2.up*(Skirmish.MortarMinimum+6);
+            var near=crew.Baseplate+Vector2.up*(crew.Stats.RangeFor(crew.Equipment).max-21);
             Report(9011,near,1);
-            Report(9012,near-Vector2.up*2);
+            Report(9012,near+Vector2.up*2);
             Expect(near,"an out-of-range neighbor stopped supporting an in-range aim point");
             for (int key=9010;key<=9014;key++) reports.Remove(key);
         }
 
         static void MortarCrews(Vale flat)
         {
-            var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
+            // The whole crew rests together. Laying the tube here would replace
+            // the march with three short walks to its firing stations.
+            var march=new Skirmish(flat);
+            var startPoint=new Vector2(145,155);
+            var goal=startPoint+Vector2.right*65;
+            var tired=march.StageCheck(1,Role.Mortar,startPoint);
+            march.Tick();
+            Check(march.Move(march.Groups[tired.Id],goal,arrival:Vector2.right),"mortar march refused");
+            for (int i=0;i<300 && tired.Position.x<startPoint.x+12;i++) march.Tick();
+            Check(tired.Leader.Walking && tired.LaidAt<0,"crew never stepped off");
+            foreach (var man in tired.People) man.Fatigue=.96f;
+            march.AdvanceTicks(40);
+            Check(tired.Leader.Duty==Duty.Resting && tired.MembersInTransit && tired.LaidAt<0 &&
+                (tired.Leader.Goal-goal).sqrMagnitude<1,"resting crew lost its destination");
+            // Recover from .96 to .50 before timing the rest of the walk and setup.
+            Check(march.Wait(()=>tired.People.All(p=>p.Health==Condition.Fit),180),"exhausted mortar crew never recovered");
+            for (int i=0;i<1200+Skirmish.LayTicks && (tired.LaidAt<0 || march.Ticks<tired.LaidAt);i++) march.Tick();
+            Check(tired.LaidAt>=0 && march.Ticks>=tired.LaidAt && (tired.Baseplate-goal).sqrMagnitude<4,
+                "resting crew failed to set up at the ordered place");
+            Check(tired.Lay==Vector2.right && tired.Leader.Goal==goal &&
+                (tired.Position-goal).sqrMagnitude<.25f,"first setup moved the gunner off his post");
+
+            // A blocked tube position must fall back to the unobstructed side.
+            var corner=march.StageCheck(1,Role.Mortar,startPoint+Vector2.up*20);
+            corner.Heading=Vector2.left;
+            corner.ArrivalOrder=corner.LastOrder;
+            corner.Leader.Facing=Vector2.right;
+            var blocked=corner.Position+new Vector2(-.8f,.5f);
+            var cell=new Vector2(Mathf.FloorToInt(blocked.x)+.5f,Mathf.FloorToInt(blocked.y)+.5f);
+            march.Map.Routes.Block(cell,.3f,Travel.Foot);
+            march.Tick();
+            Check(corner.LaidAt>0 && march.Map.Routes.Free(corner.Baseplate,Travel.Foot) &&
+                (corner.Baseplate-blocked).sqrMagnitude>1,"first setup placed the tube inside an obstacle");
+
+            var trench=flat.Encounter(versus:true);
+            var bay=flat.Size.Center;
+            trench.Map.Dig(bay-Vector2.up*16,bay+Vector2.up*16,side:1);
+            var (team,unit)=trench.Stage(1,Role.Mortar,bay-Vector2.right*26);
+            var selection=new System.Collections.Generic.List<Group>{unit};
+            var posts=new System.Collections.Generic.List<Vector2>();
+            trench.Tick();
+            Check(trench.PlanOccupation(selection,bay,posts)==team.People.Length &&
+                trench.OccupyTrench(selection,posts,false),"mortar trench order refused");
+            Check(trench.Wait(()=>team.People.All(p=>p.AtTrench) && team.LaidAt>=0 && trench.Ticks>=team.LaidAt,60) &&
+                TrenchWalk.OnFloor(trench.Map,team.Position,team.Baseplate),"mortar setup lost its trench posts");
+            var plate=team.Baseplate;
+            int stock=team.AvailableRounds;
+            Check(trench.FireMission(unit,bay+Vector2.Perpendicular(team.Lay)*300)==null &&
+                trench.Wait(()=>team.AvailableRounds<stock,60) && team.Baseplate==plate &&
+                team.People.All(p=>p.InTrench && posts.Contains(p.Position)),"traverse pulled the crew out of the trench");
+            Check(trench.Move(unit,bay-Vector2.right*26) && trench.Wait(()=>team.LaidAt<0,10) &&
+                trench.Wait(()=>team.LaidAt>=0 && team.People.All(p=>!p.InTrench),60),"mortar never packed and moved on");
+
+            // Use the tube whose minimum reaches beyond the friendly safety circle.
+            var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true,alderFaction:Faction.China));
+            // The oldest report below must have been observed after the match began.
+            game.AdvanceTicks(400);
             Section Ready(int side,Vector2 at)
             {
                 var crew=game.StageCheck(side,Role.Mortar,at);
@@ -841,7 +1905,7 @@ namespace Siltline.Editor
             var third=Ready(1,start+new Vector2(12,-20));
             var rival=Ready(-1,flat.Size.Mirror(start));
             // The tightest cluster is below the first tube's minimum range.
-            var close=start+Vector2.up*65;
+            var close=start+Vector2.up*(first.Stats.RangeFor(first.Equipment).min-5);
             var pair=start+Vector2.up*190;
             var single=pair+Vector2.right*60;
             Report(1,9101,close);
@@ -852,13 +1916,64 @@ namespace Siltline.Editor
             Report(1,9106,single);
             Report(-1,9101,flat.Size.Mirror(single));
             game.Tick();
-            Check(first.PendingAssignment==pair+Vector2.up && second.PendingAssignment==close &&
+            Check(first.PendingAssignment==pair && second.PendingAssignment==close &&
                 third.PendingAssignment==single && rival.PendingAssignment==flat.Size.Mirror(single),
-                "shared mortar scores lost range, age 400, tie order, reservations or side isolation");
+                $"mortar reports lost range, tie order, reservations or side isolation: {first.PendingAssignment}, {second.PendingAssignment}, {third.PendingAssignment}, {rival.PendingAssignment}");
             var later=Ready(-1,flat.Size.Mirror(start+Vector2.right*16));
             Report(-1,9101,flat.Size.Mirror(pair));
             game.Tick();
             Check(later.PendingAssignment==flat.Size.Mirror(pair),"the next mortar pass kept a moved report in its old cell");
+        }
+
+        static void GunsUnderFire(Vale flat)
+        {
+            foreach (var role in new[]{Role.Mortar,Role.Badger})
+            {
+                var game=flat.Encounter(versus:true);
+                var at=flat.Size.Center;
+                var (crew,group)=game.Stage(1,role,at);
+                var target=at+Vector2.right*300;
+                var enemy=game.StageCheck(-1,Role.Mortar,target);
+                game.AdvanceTicks(40);
+                if (crew.LaidAt<0) crew.Baseplate=crew.Position;
+                game.Headquarters.Contacts[enemy.Leader.Key]=new Sighting(enemy.Leader,game.Ticks,"Scout");
+                Check(game.MortarTarget(crew,out var mark) && mark==enemy.Position,role+" ignored a lone fresh report");
+                game.Headquarters.Contacts.Remove(enemy.Leader.Key);
+                Vector2 origin;
+                void Land(Section source)
+                {
+                    game.QueueShell(source,new FireMission { Effect=true },source.Position.World(1),
+                        origin+Vector2.up*(Skirmish.DangerClose-1),2,true,true);
+                    game.AdvanceTicks(2);
+                }
+                game.Stop(group);
+                Check(game.Wait(()=>group.Holding && crew.Holding && !crew.MembersInTransit,15),role+" did not accept Hold");
+                origin=crew.Position;
+                var post=crew.Baseplate;
+                Land(enemy);
+                game.AdvanceTicks(crew.Stats.PackTicks+Production.TicksPerSecond);
+                Check(crew.Holding && crew.Position==origin && crew.Baseplate==post && crew.Mission==null,
+                    $"{role} ignored Hold under fire, moved {(crew.Position-origin).magnitude}");
+                Check(game.FireMission(group,target)==null && game.Wait(()=>crew.LaidAt>=0 && crew.Mission!=null,10),
+                    role+" never began setting up");
+                var mission=crew.Mission;
+                origin=crew.Position;
+                Land(crew);
+                Check(crew.LaidAt>=0,role+" packed after friendly fire");
+                game.QueueShell(crew,new FireMission { Effect=true },origin.World(1),target,5,true,true);
+                Land(enemy);
+                Check(crew.LaidAt>=0,role+" packed with a round still in flight");
+                game.AdvanceTicks(3);
+                Land(enemy);
+                Check(crew.LaidAt<0 && crew.PackUntil==game.Ticks+crew.Stats.PackTicks && crew.Mission==mission,
+                    role+" lost the mission or skipped packing under fire");
+                game.AdvanceTicks(crew.Stats.PackTicks-1);
+                Check(crew.Position==origin && crew.LaidAt<0,role+" left or set up before packing finished");
+                Check(game.Wait(()=>crew.LaidAt>=0,90) && (crew.Position-origin).magnitude>25 && crew.Mission==mission &&
+                    crew.LaidAt>=game.Ticks+crew.Stats.SetTicks,role+" failed to set up again with the same mission");
+                int stock=crew.AvailableRounds;
+                Check(game.Wait(()=>crew.AvailableRounds<stock,60),role+" did not resume fire");
+            }
         }
 
         static void SupportOrders(Vale flat)
@@ -868,11 +1983,10 @@ namespace Siltline.Editor
             var point=at+Vector2.up*214;
             var a=game.StageCheck(1,Role.Mortar,at);
             var b=game.StageCheck(1,Role.Mortar,at+Vector2.right*8);
-            void Advance(int ticks) { for(int i=0;i<ticks;i++) game.Tick(); }
-            Advance(Skirmish.LayTicks-10);
+            game.AdvanceTicks(Skirmish.LayTicks-10);
             MortarReports(game,a,b);
             game.Headquarters.Receive(new Sighting(9001,game.Ticks,"Test",point,Vector2.down,Role.Line),game.Ticks);
-            Advance(150);
+            game.AdvanceTicks(150);
             Check((a.Mission!=null) != (b.Mission!=null),"one automatic report must get one assignment");
             var assigned=a.Mission!=null?a:b;
             var spare=assigned==a?b:a;
@@ -882,36 +1996,36 @@ namespace Siltline.Editor
             int serial=group.Issued;
             Check(game.FireMission(group,point)!=null && group.Issued==serial && !group.Pending,
                 "empty team accepted a job");
-            spare.Leader.Ammo=spare.Stats.PersonalStores;
+            spare.Leader.Ammo=spare.Stats.StoresFor(spare.Equipment);
             Check(game.FireMission(group,point)==null && game.MissionPoint(group)==point,
                 "resupplied team could not override automatic assignment");
-            Advance(120);
+            game.AdvanceTicks(120);
             Check(spare.Mission is { Ordered:true },"manual assignment lost");
             game.Stop(group);
-            Advance(150);
+            game.AdvanceTicks(150);
             Check(!group.Pending && game.MissionPoint(group)==null,"acknowledged hold kept an old job");
             Check(game.FireMission(group,point)==null,"new job refused after hold");
             game.Stop(group);
-            Advance(150);
+            game.AdvanceTicks(150);
             Check(!group.Pending && game.MissionPoint(group)==null,"late reply revived a cancelled job");
             game.Headquarters.Receive(new Sighting(9002,game.Ticks,"Test",point+Vector2.right*60,Vector2.down,Role.Line),game.Ticks);
-            Advance(160);
+            game.AdvanceTicks(160);
             Check(spare.Holding && spare.Mission==null && !spare.PendingAssignment.HasValue,
                 "automatic assignment bypassed hold");
             int held=spare.LastOrder;
             spare.DirectFire(game.Ticks,hold:true);
             Check(game.FireMission(group,point)==null,"held team refused a new assignment");
             foreach (var p in spare.People) p.Ammo=0;
-            Advance(160);
+            game.AdvanceTicks(160);
             Check(group.Holding && spare.Holding && spare.HoldFire && game.MissionPoint(group)==null &&
                 group.Acknowledged==group.Issued && spare.LastOrder==held &&
                 Array.TrueForAll(spare.People,p=>!p.Mobile || p.HoldingStation),
                 "failed replacement lost the previous hold");
-            spare.Leader.Ammo=spare.Stats.PersonalStores;
+            spare.Leader.Ammo=spare.Stats.StoresFor(spare.Equipment);
             var replacement=point+Vector2.right*40;
             Check(game.FireMission(group,point)==null && game.FireMission(group,replacement)==null,
                 "could not replace pending order");
-            Advance(160);
+            game.AdvanceTicks(160);
             Check(!group.Pending && !spare.Holding && !spare.HoldFire && spare.Mission?.Target==replacement,
                 "accepted replacement lost to an earlier hold or reply");
 
@@ -924,15 +2038,64 @@ namespace Siltline.Editor
             prior.Rounds=3;
             spare.Lay=(prior.Target-spare.Baseplate).normalized;
             spare.NextMortar=game.Ticks;
-            spare.Leader.Ammo=spare.Stats.PersonalStores;
+            spare.Leader.Ammo=spare.Stats.StoresFor(spare.Equipment);
             Check(game.FireMission(group,point)==null && spare.HoldFire,"dispatch released a held salvo");
             spare.DirectFire(game.Ticks);
-            Advance(1);
+            game.AdvanceTicks(1);
             Check(spare.Mission==prior && prior.Rounds==3,"old salvo fired during delivery");
             spare.DirectFire(game.Ticks,hold:true);
-            Advance(120);
+            game.AdvanceTicks(120);
             Check(spare.Mission?.Target==point && spare.HoldFire && prior.Rounds==3,
                 "mission delivery overrode a newer hold or discharged at the old point");
+        }
+
+        static void GroundPatrol()
+        {
+            var game=CheckTerrain.Flat().Duel(seed:17);
+            var (team,unit)=game.Stage(1,Role.Drone,new Vector2(211,211));
+            var watch=team.Position+Vector2.right*90;
+            Check(game.Move(unit,team.Position+Vector2.up*70) &&
+                game.Wait(()=>unit.FlightState==DroneState.Grounded && team.Leader.Velocity.sqrMagnitude>1,30),"no marching drone crew");
+            var order=new BattleOrder(Request.Patrol,unit){Point=watch,Ticket=unit.Issued};
+            var refused=order;
+            refused.Point=team.Position+Vector2.right*(VehicleLibrary.DroneLink+1);
+            Check(!refused.Apply(game).Ok && unit.Issued==order.Ticket,"an unreachable patrol stopped the crew");
+            var result=order.Apply(game);
+            Check(result.Ok && game.Wait(()=>unit.Scouting && team.DroneTask==Patrol.Orbit && team.PatrolCenter==watch &&
+                team.DronePoint==game.PatrolPoint(team),30),
+                "one patrol order did not stop, launch and fly: "+result.Error);
+
+            Check(game.Move(unit,team.Position+Vector2.up*70) &&
+                game.Wait(()=>unit.FlightState==DroneState.Recalling,30),"march did not recall the scout");
+            var next=team.Position+Vector2.left*60;
+            var again=new BattleOrder(Request.Patrol,unit){Point=next,Ticket=unit.Issued};
+            Check(again.Apply(game).Ok && team.DroneTask==Patrol.Returning &&
+                game.Wait(()=>unit.FlightState==DroneState.Grounded,30) &&
+                game.Wait(()=>unit.Scouting && team.DroneTask==Patrol.Orbit && team.PatrolCenter==next &&
+                    team.DronePoint==game.PatrolPoint(team),30),"the patrol given during recall did not fly after landing");
+        }
+
+        // A break in the flight does not lose the place it was given. A new order to the crew does.
+        static void DroneReturns(Vale flat)
+        {
+            var game=new Skirmish(flat);
+            var pilots=game.StageCheck(1,Role.Drone,new Vector2(211,211));
+            var unit=game.Groups[pilots.Id];
+            for (int i=0;i<300 && !unit.Scouting;i++) game.Tick();
+            var place=pilots.Position+Vector2.right*90;
+            game.Desk(1).Receive(new Sighting(9001,game.Ticks,"Scout",place,Vector2.left,Role.Tank),game.Ticks);
+            Check(game.SetPatrol(unit,place,true)==null,"drone patrol refused");
+            game.AdvanceSeconds(15);
+            Check(pilots.DroneTask==Patrol.Hover && pilots.PatrolCenter==place && pilots.DronePoint==place,
+                "Player hover moved off the ordered tank mark");
+            pilots.Drone.DroneTask=Patrol.Returning;
+            for (int i=0;i<900 && pilots.Flight>0;i++) game.Tick();
+            Check(pilots.Flight==0,"drone did not land");
+            for (int i=0;i<900 && pilots.DronePoint!=place;i++) game.Tick();
+            Check(pilots.DroneTask==Patrol.Hover && pilots.DronePoint==place,"drone forgot its place after landing");
+            Check(game.Move(unit,pilots.Position+Vector2.up*12),"drone crew refused to move");
+            game.AdvanceSeconds(60);
+            Check(unit.Scouting && pilots.DroneTask==Patrol.Local,"drone kept an old place after a new order");
         }
 
         static void DronePosts(Vale flat)
@@ -949,17 +2112,53 @@ namespace Siltline.Editor
             game.Complete(new Assignment { Type=Works.Outpost,Side=1,Start=center,End=center });
             Launch(map.Structures[^1]);
 
+            var patrol=new Skirmish(flat);
+            var pilots=patrol.StageCheck(1,Role.Drone,new Vector2(211,211));
+            var unit=patrol.Groups[pilots.Id];
+            for (int i=0;i<300 && !unit.Scouting;i++) patrol.Tick();
+            var desk=patrol.Desk(1);
+            var tank=patrol.StageCheck(-1,Role.Tank,pilots.Position+Vector2.right*95).Leader;
+            tank.Team.HoldFire=true;
+            var watchPoint=tank.Position-Vector2.right*VehicleLibrary.DroneOrbit;
+            var road=pilots.Position+Vector2.up*90;
+            patrol.EnableDuel();
+            var report=new Sighting(tank,patrol.Ticks,"Scout");
+            desk.Receive(report,patrol.Ticks);
+            Review(Patrol.Hover,watchPoint);
+            desk.Contacts.Remove(report.Key);
+            desk.Receive(new Sighting(9002,patrol.Ticks,"Scout",road,Vector2.down,Role.Line),patrol.Ticks);
+            Review(Patrol.Orbit,road);
+            desk.Receive(report,patrol.Ticks);
+            Review(Patrol.Hover,watchPoint);
+            Check(patrol.Wait(()=>pilots.DronePoint==watchPoint,10) &&
+                patrol.PatrolError(unit,watchPoint,planned:true)==null && patrol.DroneSees(pilots,tank),
+                "Scout failed to reach the near-side hover and see the tank over a live link");
+            Check(patrol.Wait(()=>pilots.DroneTask==Patrol.Orbit && pilots.DronePoint!=watchPoint,2) &&
+                patrol.DroneSees(pilots,tank),"The scout parked after its first look or lost what it was watching");
+            GroundPatrol();
+            DroneReturns(flat);
+
+            void Review(Patrol task,Vector2 point)
+            {
+                patrol.ScoutAhead(patrol.CompanyAI,pilots,unit);
+                Check(pilots.DroneTask==task && pilots.PatrolCenter==point,
+                    $"Drone patrol expected {task} at {point}, got {pilots.DroneTask} at {pilots.PatrolCenter}");
+            }
+
             void Launch(Structure post)
             {
                 var team=game.StageCheck(1,Role.Drone,post.Door);
                 var group=game.Groups[team.Id];
                 Check(game.Garrison(group,post),"drone crew refused "+post.Model);
-                for (int i=0;i<500 && group.FlightState!=DroneState.Launching;i++) game.Tick();
+                // One after the other up the stairs, and a while to get it into the air.
+                float furthest=Vector2.Distance(post.Door,post.Doorway)+Enumerable.Range(0,post.Holders.Length).Max(i=>post.Far(0,post.Mark(i)));
+                int ticks=200+team.People.Sum(p=>BuildingChecks.WalkTicks(p,furthest));
+                for (int i=0;i<ticks && (group.FlightState!=DroneState.Launching || team.Garrison!=post);i++) game.Tick();
                 Check(group.FlightState==DroneState.Launching && team.Garrison==post &&
-                    Array.Exists(team.People,p=>p.AtPost && p.Position==team.PreviousDronePoint &&
+                    Array.Exists(team.People,p=>p.AtPost && p.Position==team.Drone.PreviousDronePoint &&
                         (post!=house || post.IsRoof(p.Post))) &&
                     game.DronePose(group,1,out var pose) && pose.y>map.Natural(post.Center)+post.Floor+
-                    (post==house ? Structure.RoofLevel : 0),"drone did not lift off the occupied "+post.Model);
+                    (post==house ? house.RoofLevel : 0),"drone did not lift off the occupied "+post.Model);
                 foreach (var p in team.People)
                     if (post!=house || post.IsRoof(p.Post)) p.DiveUntil=game.Ticks+1;
                 Check(!team.CanScout(game.Ticks),"a covered or indoor operator launched a drone");
@@ -973,31 +2172,33 @@ namespace Siltline.Editor
             var point=at+Vector2.up*214;
             var crew=game.StageCheck(1,Role.Mortar,at);
             var drone=game.StageCheck(1,Role.Drone,at+Vector2.right*20);
-            void Advance(int ticks) { for (int i=0;i<ticks;i++) game.Tick(); }
-            Advance(Skirmish.LayTicks);
+            game.AdvanceTicks(Skirmish.LayTicks);
             var group=game.Groups[drone.Id];
             Check(group.Scouting,"idle operators did not start scouting");
             drone.Leader.Strain=1;
-            Advance(1);
+            game.AdvanceTicks(1);
             Check(group.Scouting,"one operator could not keep scouting");
             foreach (var p in drone.People) p.Strain=1;
-            Advance(1);
+            game.AdvanceTicks(1);
             Check(!group.Scouting,"scouting continued with every operator pinned");
             foreach (var p in drone.People) p.Strain=0;
             // Recover from the forced rest, then allow the normal launch animation.
             int rested=game.Ticks;
             foreach (var p in drone.People) rested=Mathf.Max(rested,p.RestUntil);
-            Advance(rested-game.Ticks+3*Production.TicksPerSecond+2);
+            game.AdvanceTicks(rested-game.Ticks+Mathf.CeilToInt(VehicleLibrary.DroneClimbSeconds*Production.TicksPerSecond)+2);
             Check(group.Scouting,$"recovered operators did not resume scouting: {drone.Leader.Duty}, flight {drone.Flight}");
 
             var desk=game.Headquarters;
             int stock=crew.AvailableRounds;
             desk.Receive(new Sighting(9101,game.Ticks,"Scout",point,Vector2.down,Role.Medic),game.Ticks);
             desk.Receive(new Sighting(9102,game.Ticks,"Scout",point,Vector2.down,Role.Ambulance),game.Ticks);
-            Advance(150);
+            game.AdvanceTicks(150);
             Check(crew.Mission==null && !crew.PendingAssignment.HasValue && crew.AvailableRounds==stock,
                 "medical reports alone triggered automatic support");
         }
+
+        static int Search(Person eye,Person target,int tick=0) =>
+            Laws.SearchTicks(eye,target,target.Aperture-eye.Aperture,tick);
 
         static void SuppressionVolunteers(Vale flat,Vector2 at)
         {
@@ -1011,31 +2212,62 @@ namespace Siltline.Editor
             steady.Experience=resolute.Experience;
             steady.Acquire(contact,0);
             resolute.Acquire(contact,0);
-            Check(!steady.ShouldSuppress(contact,50) && resolute.ShouldSuppress(contact,50),
+            int search=Mathf.Max(Search(steady,contact),
+                Search(resolute,contact));
+            int ready=search+50;
+            Check(steady.Ready(ready) && resolute.Ready(ready),"volunteers still searching");
+            Check(!steady.ShouldSuppress(contact,ready) && resolute.ShouldSuppress(contact,ready),
                 "equally ready volunteers ignored composure");
             resolute.Velocity=Vector2.up;
-            Check(steady.ShouldSuppress(contact,50),"moving volunteer prevented covering fire");
+            Check(steady.ShouldSuppress(contact,ready),"moving volunteer prevented covering fire");
             resolute.Velocity=Vector2.zero;
             contact.Ducked=true;
-            Check(!resolute.ReadyToFire(50),"volunteer fired at a hidden target");
+            Check(!resolute.ReadyToFire(ready),"volunteer fired at a hidden target");
             contact.Ducked=false;
-            resolute.LastSuppression=0;
-            Check(steady.ShouldSuppress(contact,50) && !resolute.ShouldSuppress(contact,50),
+            resolute.LastSuppression=search;
+            Check(steady.ShouldSuppress(contact,ready) && !resolute.ShouldSuppress(contact,ready),
                 "recent volunteer never handed over");
             resolute.Fatigue=1;
             resolute.Health=Condition.Exhausted;
-            Check(steady.ShouldSuppress(contact,160) && !resolute.ShouldSuppress(contact,160),
+            Check(steady.ShouldSuppress(contact,search+160) && !resolute.ShouldSuppress(contact,search+160),
                 "exhausted volunteer blocked a handover");
-            pressured.Wound(true,161);
-            Check(!pressured.Pinned && !new PersonReport(pressured,161).Pinned,
+            pressured.Wound(true,search+161);
+            Check(!pressured.Pinned && !new PersonReport(pressured,search+161).Pinned,
                 "incapacitated member still counted as pinned");
         }
 
         static void SuppressiveFire(Vale flat,Vector2 at)
         {
+            foreach (int gap in new[]{5,10,20,50,100})
+            {
+                (float chance,float strain,Shot shot) Fire(bool volunteer)
+                {
+                    var game=flat.Duel();
+                    var gun=game.StageCheck(1,Role.Guard,at).Leader;
+                    var target=game.StageCheck(-1,Role.Line,at+Vector2.right*gap).Leader;
+                    foreach (var p in game.People)
+                        if (p!=gun && p!=target) p.Put(p.Position+Vector2.up*20);
+                    gun.Put(at);
+                    target.Put(at+Vector2.right*gap);
+                    game.IndexPeople();
+                    if (volunteer) gun.Team.People[1].Suppress(target.Position,1,game.Ticks);
+                    Check(new Look(gun,game.Ticks).Sees(game.Map,target) && gun.ShouldSuppress(target,game.Ticks)==volunteer,
+                        "wrong volunteer or no visible target");
+                    var pattern=game.ShotPattern(gun,target,gap,Weapon.Machinegun,0,default);
+                    var shot=game.StageShot(gun,target);
+                    Check(gun.SuppressiveBurst==volunteer && shot.Weapon==Weapon.Machinegun,"lost the volunteer's burst");
+                    return (pattern.Chance,target.Strain,shot);
+                }
+                var normal=Fire(false);
+                var cover=Fire(true);
+                Check(cover.chance>=normal.chance && cover.shot.Impact==normal.shot.Impact &&
+                    cover.shot.Hit==normal.shot.Hit && cover.strain>=normal.strain,
+                    $"covering fire lost aim or pressure at {gap} m");
+            }
+
             void Automatic(int side,Role role)
             {
-                var match=new Skirmish(flat);
+                var match=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
                 // Mirror both ends of the lane. Reversing the shot alone clamps the
                 // target to the map edge and puts some members inside grenade range.
                 var origin=side>0 ? at : flat.Size.Mirror(at);
@@ -1047,7 +2279,8 @@ namespace Siltline.Editor
                 contact.DirectFire(match.Ticks,hold:true);
                 pressured.Suppress(contact.Position,1,match.Ticks);
                 bool automatic=false, normal=false, resumed=false, reported=false;
-                for (int t=0;t<160;t++)
+                // The volunteer's final round can fall just after the leader collected his report.
+                for (int t=0;t<160+3*Production.TicksPerSecond;t++)
                 {
                     match.Tick();
                     if (side>0)
@@ -1060,7 +2293,7 @@ namespace Siltline.Editor
                         {
                             ++supporting;
                             Check(p.PersonalFeed.Mode==FireMode.Suppress,"volunteer fired at ordinary cadence");
-                            automatic|=FieldHud.Status(new PersonReport(p,match.Ticks))=="Suppressing";
+                            automatic|=FieldHud.Status(new PersonReport(p,match.Ticks))=="Covering";
                         }
                         else if (p.FireUntil==match.Ticks+Person.FireGestureTicks)
                         {
@@ -1080,80 +2313,526 @@ namespace Siltline.Editor
             Automatic(1,Role.Line);
             Automatic(-1,Role.Guard);
 
-            var game=new Skirmish(flat);
-            var squad=game.StageCheck(1,Role.Line,at);
-            var crew=game.StageCheck(1,Role.Guard,at+Vector2.up*120);
-            var medic=game.StageCheck(1,Role.Medic,at+Vector2.up*130);
-            var selection=new System.Collections.Generic.List<Group> { game.Groups[medic.Id] };
-            Check(game.ToggleSuppression(selection)==null,"medics offered suppressive fire");
-            selection.Add(game.Groups[squad.Id]);
-            Check(game.SuppressionOrdered(selection)==false && game.ToggleSuppression(selection)==true,
-                "squad did not switch from automatic decisions");
-            selection.Add(game.Groups[crew.Id]);
-            Check(game.ToggleSuppression(selection)==true && squad.SuppressionOrdered && crew.SuppressionOrdered && !medic.SuppressionOrdered,
-                "mixed selection toggled the wrong teams");
+            // Whether four seconds pin anybody is luck. What each round does to those it passes is not, nor is how many go out
+            // and how wide they are spread.
+            const int span=80;
+            int pins=0, fired=0, owed=0, near=0, sent=0;
+            float close=0, chance=0;
+            for (int seed=1;seed<=32;seed++) if (Ordered(seed)) ++pins;
+            Check(pins>0,"suppression pinned nobody in 32 matches");
+            Check(fired>=owed,$"the squads fired {fired} rounds in four seconds, their clocks give at least {owed}");
+            // The men stand close together, so a round meant for one often passes another nearer.
+            Check(near>=close-3*Mathf.Sqrt(chance),
+                $"{near} of {sent} suppressing rounds went within {Laws.PassRadius} m of a contact, their spread gives {close:F1}");
 
-            var contacts=game.StageCheck(-1,Role.Line,at+Vector2.right*14);
-            foreach (var p in contacts.People) p.NextRound=int.MaxValue;
-            // A refill may top up the leader on the last tick.
-            int ammo=squad.Leader.Ammo, grenades=squad.Leader.Grenades;
-            bool spent=false;
-            bool pinned=false;
-            for (int i=0;i<80;i++)
+            bool Ordered(int seed)
             {
-                game.Tick();
-                spent|=squad.Leader.Ammo<ammo;
-                foreach (var p in contacts.People)
+                var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest),seed);
+                var squad=game.StageCheck(1,Role.Line,at);
+                var crew=game.StageCheck(1,Role.Guard,at+Vector2.up*120);
+                var medic=game.StageCheck(1,Role.Medic,at+Vector2.up*130);
+                var selection=new System.Collections.Generic.List<Group> { game.Groups[medic.Id] };
+                Check(game.ToggleSuppression(selection)==null &&
+                    new BattleOrder(Request.Suppress){Teams=selection}.Apply(game).Error=="Select infantry able to suppress",
+                    "medics offered suppressive fire or got no explanation");
+                selection.Add(game.Groups[squad.Id]);
+                Check(game.SuppressionOrdered(selection)==false && game.ToggleSuppression(selection)==true,
+                    "squad did not switch from automatic decisions");
+                selection.Add(game.Groups[crew.Id]);
+                Check(game.ToggleSuppression(selection)==true && squad.SuppressionOrdered && crew.SuppressionOrdered && !medic.SuppressionOrdered,
+                    "mixed selection toggled the wrong teams");
+
+                var contacts=game.StageCheck(-1,Role.Line,at+Vector2.right*14);
+                contacts.People.HoldShots();
+                // What the law gives each round, with the kick of those before it in the string.
+                game.SmallArmsSample+=Spread;
+                void Spread(Section target,Laws.Pattern pattern,bool _)
                 {
-                    if (p.Pinned && FieldHud.Status(new PersonReport(p,game.Ticks))=="Pinned") pinned=true;
+                    float share=1-Mathf.Pow(pattern.MissChance,Mathf.PI*Laws.Square(Laws.PassRadius)/pattern.Area);
+                    close+=share;
+                    chance+=share*(1-share);
+                }
+                // Four seconds of suppression against a squad already found.
+                foreach (var p in squad.People)
+                {
+                    var known=contacts.People[p.Slot];
+                    p.See(known,game.Ticks);
+                    p.Acquire(known,game.Ticks);
+                }
+                int grenades=squad.Leader.Grenades;
+                bool spent=false;
+                bool pinned=false;
+                var tracked=new int[squad.People.Length];
+                var stock=Array.ConvertAll(squad.People,p=>p.Ammo);
+                for (int i=0;i<span;i++)
+                {
+                    var before=Array.ConvertAll(contacts.People,p=>(strain:p.Strain,pinned:p.Pinned,stance:p.Shape(game.Ticks),middle:Middle(p)));
+                    game.Tick();
+                    spent|=squad.Leader.FireUntil>game.Ticks;
+                    foreach (var p in squad.People)
+                        if (p.Ammo<stock[p.Slot] && p.Target?.Mobile==true) ++tracked[p.Slot];
+                    foreach (var shot in game.Shots)
+                    {
+                        if (shot.Tick!=game.Ticks || shot.Side!=1) continue;
+                        ++sent;
+                        if (shot.Shooter==squad.Id) ++fired;
+                        // Along its line, wherever it met the ground.
+                        var line=(shot.Impact-shot.Muzzle).normalized*100;
+                        if (shot.Hit || Array.Exists(before,p=>Laws.MissSquared(shot.Muzzle,line,line.sqrMagnitude,
+                            p.middle,out _)<Laws.Square(Laws.PassRadius))) ++near;
+                    }
+                    foreach (var p in contacts.People)
+                    {
+                        // What the rounds of this tick give him, and nothing else. Whoever is hit goes down between two of them.
+                        if (!p.Mobile) continue;
+                        var was=before[p.Slot];
+                        var least=Felt(was,p,(a,b)=>Mathf.Min(a,b));
+                        var most=Felt(was,p,(a,b)=>Mathf.Max(a,b));
+                        Check(p.Strain>=least.strain-.001f && p.Strain<=most.strain+.001f && (p.Pinned ? most.pinned : !least.pinned),
+                            $"match {seed}, tick {i}: contact {p.Slot} went from a strain of {was.strain:F3} to {p.Strain:F3}, {(p.Pinned ? "" : "not ")}pinned. The rounds that passed him give {least.strain:F3} to {most.strain:F3}");
+                        if (p.Pinned && FieldHud.Status(new PersonReport(p,game.Ticks))=="Pinned") pinned=true;
+                    }
+                }
+                game.SmallArmsSample-=Spread;
+                // A hit can end a burst. Only charge the clock while there is a live target.
+                foreach (var p in squad.People)
+                {
+                    if (tracked[p.Slot]==0) continue;
+                    var clock=FireClock.For(p.MemberRole==Role.Guard ? FireClass.Squad : FireClass.Rifle,FireMode.Suppress,roll:0);
+                    int time=Mathf.Max(0,tracked[p.Slot]-Person.ContactInterval), period=clock.Period(clock.Burst);
+                    owed+=clock.Burst*(time/period)+Mathf.Min(clock.Burst,1+time%period*2*(clock.Burst-1)/period);
+                }
+                Check(spent && squad.Leader.Grenades==grenades,"the leader left the suppression to his squad or threw a grenade");
+                Check(game.ToggleSuppression(selection)==false && !squad.SuppressionOrdered && !crew.SuppressionOrdered,
+                    "automatic decisions did not resume");
+                // Returning to automatic fire leaves the distant guard in range too.
+                Check(game.DirectFire(selection,null,true,out int held,out _)==null && held==selection.Count,
+                    "mixed selection did not hold fire");
+                // Nor may the opening squads nearby keep them down.
+                foreach (var other in game.Teams(1)) if (other!=squad && other!=crew) other.DirectFire(game.Ticks,hold:true);
+                for (int i=0;i<130;i++)
+                {
+                    game.Tick();
+                    foreach (var shot in game.Shots)
+                        Check(shot.Tick!=game.Ticks || shot.Side!=1 || shot.Shooter!=squad.Id && shot.Shooter!=crew.Id,
+                            "suppressing team fired after Hold fire");
+                }
+                foreach (var p in contacts.People) Check(!p.Pinned,"contact stayed pinned after fire stopped");
+                return pinned;
+
+                (float strain,bool pinned) Felt((float strain,bool pinned,Stance stance,Vector3 middle) was,Person p,Func<float,float,float> pick)
+                {
+                    float strain=Laws.RecoverStrain(was.strain,Skirmish.Step);
+                    bool held=Laws.HeldDown(strain,was.pinned);
+                    var middle=Middle(p);
+                    foreach (var shot in game.Shots)
+                    {
+                        if (shot.Tick!=game.Ticks || shot.Side!=squad.Side) continue;
+                        var line=shot.Impact-shot.Muzzle;
+                        float Dose(Vector3 at,Stance stance) => Laws.PassStrain(Mathf.Sqrt(Laws.MissSquared(shot.Muzzle,line,
+                            Mathf.Max(.0001f,line.sqrMagnitude),at,out _)),held)*Laws.ExposedShare(stance,false);
+                        strain=Laws.AddStrain(strain,pick(Dose(was.middle,was.stance),Dose(middle,p.Shape(game.Ticks))),held);
+                        held=Laws.HeldDown(strain,held);
+                    }
+                    return (strain,held);
+                }
+
+                // A round is felt by how near it comes to the middle of the body.
+                Vector3 Middle(Person p)
+                {
+                    var middle=p.Position.World(game.Map.Elevation(p.Position)+Skirmish.AimHeight(game.Map,p,game.Ticks,out var stance));
+                    return middle+(stance==Stance.Prone ? (p.Facing*.4f).World(.04f) : Vector3.up*.235f);
                 }
             }
-            Check(pinned && spent && squad.Leader.Grenades==grenades,
-                $"suppression did not pin a contact using ordinary ammo: pinned={pinned}, ammo={squad.Leader.Ammo}/{ammo}, reserve={squad.Reserve}, grenades={squad.Leader.Grenades}/{grenades}");
-            Check(game.ToggleSuppression(selection)==false && !squad.SuppressionOrdered && !crew.SuppressionOrdered,
-                "automatic decisions did not resume");
-            // Returning to automatic fire leaves the distant guard in range too.
-            Check(game.DirectFire(selection,null,true,out int held)==null && held==selection.Count,
-                "mixed selection did not hold fire");
-            for (int i=0;i<130;i++)
-            {
-                game.Tick();
-                foreach (var shot in game.Shots)
-                    Check(shot.Tick!=game.Ticks || shot.Side!=1 || shot.Shooter!=squad.Id && shot.Shooter!=crew.Id,
-                        "suppressing team fired after Hold fire");
-            }
-            foreach (var p in contacts.People) Check(!p.Pinned,"contact stayed pinned after fire stopped");
         }
 
         static void InfantryBursts(Vale flat,Vector2 at)
         {
-            const int trials=1024;
+            const int trials=16384; // Quarter the sampling error of the 1,024-contact run.
             var game=new Skirmish(flat);
             var other=new Section(0,-1,Role.Line,"Red",at+Vector2.right*5,-1,game.Map,50);
-            (int touched,int stopped) OpeningBurst(Role role,float gap)
+            // The target stays upright for this entire burst. One severe hit or two hits
+            // of any kind stop him. Track only the two ways to remain on his feet.
+            (double hit,double stopped) Expected(Person actor,Person subject,float gap,Weapon weapon)
+            {
+                int count=Person.AimedString(actor.Team.Role,actor.MemberRole,gap).Burst;
+                int aim=Mathf.Max(actor.AimTicks,actor.MinimumAim);
+                float optic=weapon==Weapon.Rifle ? actor.Issue.AimPower : 1;
+                float area=ShotPath.BodyArea(subject,subject.Stance,game.Ticks,Vector2.right,false);
+                var round=actor.PersonalWeapon.Round;
+                var point=Vector3.zero;
+                float severe=subject.Issue.Plates && !subject.DirectHitCue(game.Ticks,ref point) ? round.Plated : round.Bare;
+                double untouched=1, wounded=0;
+                for (int n=0;n<count;n++)
+                {
+                    float variance=Laws.Variance(weapon,gap,n,aimTicks:aim,optic:optic,area:area);
+                    double hit=new Laws.Pattern(variance,area).Chance;
+                    wounded=wounded*(1-hit)+untouched*hit*(1-severe);
+                    untouched*=1-hit;
+                }
+                return (1-untouched,1-untouched-wounded);
+            }
+
+            int OpeningBurst(Role role,Weapon weapon,float gap,int wait=0)
             {
                 var team=new Section(0,1,role,"Blue",at,-1,game.Map,20);
                 int touched=0, stopped=0;
+                (double hit,double stopped) expected=default;
+                // Reset health and the firing clock, but keep drawing from both streams.
+                uint aim=team.Leader.DrawState, wounds=other.People[1].DrawState;
                 for (int i=0;i<trials;i++)
                 {
-                    var actor=new Person("Blue",team,at,20,0) { Experience=0 };
-                    var subject=new Person("Red",other,at+Vector2.right*gap,51,1);
+                    var actor=new Person("Blue",team,at,20,0) { Experience=0, DrawState=aim };
+                    var subject=new Person("Red",other,at+Vector2.right*gap,51,1) { DrawState=wounds };
+                    if (role==Role.Sniper)
+                    {
+                        actor.Facing=Vector2.right;
+                        for (int tick=0;tick<wait;tick++) { actor.Acquire(subject,tick); actor.ReadyToFire(tick); }
+                        Check(actor.AimTicks==wait,"marksman spent part of the aim time turning");
+                    }
+                    if (i==0) expected=Expected(actor,subject,gap,weapon);
                     do game.StageShot(actor,subject);
                     while (actor.Burst>0 && subject.Mobile);
+                    aim=actor.DrawState;
+                    wounds=subject.DrawState;
                     if (subject.Injuries>0) touched++;
                     if (!subject.Mobile) stopped++;
                 }
-                return (touched,stopped);
+                void Compare(int actual,double chance,string outcome) =>
+                    Check(Math.Abs(actual-trials*chance)<=3*Math.Sqrt(trials*chance*(1-chance)),
+                        $"{role} at {gap} m after {wait} ticks {outcome} {actual}/{trials}, expected {chance:P3}");
+                Compare(touched,expected.hit,"hit");
+                Compare(stopped,expected.stopped,"stopped");
+                return touched;
             }
 
-            var line=OpeningBurst(Role.Line,48);
-            var guard=OpeningBurst(Role.Guard,5);
-            var marksman=OpeningBurst(Role.Sniper,80);
-            Check(line.touched>trials/25 && line.touched<trials/8 &&
-                marksman.touched>trials/5 && marksman.touched<trials/3,
-                $"opening contact hits in {trials} bursts: line {line.touched}, marksman {marksman.touched}");
-            Check(guard.touched>trials*2/3 && guard.stopped>trials/3 && guard.stopped<trials*2/3,
-                $"close gunner bursts in {trials} contacts: {guard.touched} hit, {guard.stopped} stopped");
+            int line=OpeningBurst(Role.Line,Weapon.Rifle,48);
+            OpeningBurst(Role.Guard,Weapon.Machinegun,5);
+            int snap=OpeningBurst(Role.Sniper,Weapon.Marksman,80);
+            int marksman=OpeningBurst(Role.Sniper,Weapon.Marksman,80,Laws.SettledAim);
+            Check(snap<marksman,$"marksman hit {snap} at once, {marksman} after aiming");
+            Check(line>trials/25 && line<trials/8 && marksman>trials/5 && marksman<trials/3,
+                $"opening contact hits in {trials} bursts: line {line}, marksman {marksman}");
+        }
+
+        // What one soldier draws tells nothing about the draws of the man opposite, nor about any in the next match.
+        static void OwnLuck(Battlefield map)
+        {
+            const int matches=200, squads=4;
+            Section Squad(int match,int side,int id) =>
+                new Section(id,side,Profile.Roster[(int)Role.Line],"Luck",map.Size.Center,-1,map,0,matchSeed:match);
+            void Unrelated(string whom,Func<int,int,(Section a,Section b)> pair)
+            {
+                double sum=0,left=0,right=0;
+                int n=0;
+                for (int match=0;match<matches;match++)
+                for (int id=0;id<squads;id++)
+                {
+                    var (a,b)=pair(match,id);
+                    foreach (var p in a.People)
+                    for (int recruit=0;recruit<2;recruit++)
+                    {
+                        double x=new Person("A",a,p.Position,0,p.Slot,recruit).Roll()-.5, y=new Person("B",b,p.Position,0,p.Slot,recruit).Roll()-.5;
+                        sum+=x*y; left+=x*x; right+=y*y;
+                        n++;
+                    }
+                }
+                // Independent draws scatter round zero by one over the root of their number.
+                double shared=sum/Math.Sqrt(left*right);
+                Check(Math.Abs(shared)<4/Math.Sqrt(n),$"{whom} share their luck: correlation {shared:F3} over {n} pairs of first draws");
+            }
+            Unrelated("opposing squads with the same number",(match,id)=>(Squad(match,1,id),Squad(match,-1,id)));
+            Unrelated("neighbouring matches",(match,id)=>(Squad(match,1,id+1),Squad(match+1,1,id)));
+            Unrelated("neighbouring squads",(match,id)=>(Squad(match,1,id),Squad(match,1,id+1)));
+        }
+
+        static void RifleReactions(Vale flat)
+        {
+            var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true,
+                alderFaction:Faction.Union,thornFaction:Faction.Union),seed:17);
+            var front=(game.Map.Size.Center-game.Company.Yard).normalized;
+            foreach (var team in game.Teams(1))
+            foreach (var p in team.People)
+            {
+                var q=game.Teams(-1)[team.Id].People[p.Slot];
+                Check(p.Key!=q.Key && p.ScanTurn==q.ScanTurn && p.CombatTiming==q.CombatTiming && p.DrawState!=q.DrawState &&
+                    p.NextCheck==q.NextCheck && Radio.Reaction(p,p.Slot,1)==Radio.Reaction(q,q.Slot,1),
+                    team.Role+" opening schedule depends on creation order, or its luck is shared with the squad opposite");
+                if (team.Stats.Human)
+                {
+                    Check(p.Facing.Equals(front) && q.Facing.Equals(-front),"opening ranks must face out from mirrored yards");
+                    Check(p.Kit.Carried==q.Kit.Carried && p.Kit.Load==q.Kit.Load,"personal kit depends on creation order");
+                }
+            }
+            var west=game.Teams(1)[0].People;
+            var east=game.Teams(-1)[0].People;
+            float sum=0,squares=0;
+            const int orders=128;
+            for (int serial=1;serial<=orders;serial++)
+            {
+                int arrivals=0;
+                foreach (var p in west)
+                {
+                    uint draw=p.DrawState;
+                    int lag=Radio.Reaction(p,p.Slot,serial);
+                    Check(draw==p.DrawState && lag==Radio.Reaction(east[p.Slot],p.Slot,serial),
+                        "order preview spent a combat draw or changed between seats");
+                    if (p!=p.Team.Leader) arrivals|=1<<lag;
+                    float seconds=lag*Skirmish.Step;
+                    sum+=seconds;
+                    squares+=seconds*seconds;
+                }
+                Check((arrivals & (arrivals-1))!=0,"an entire squad reacted together");
+            }
+            float average=sum/(west.Length*orders);
+            float spread=Mathf.Sqrt(squares/(west.Length*orders)-average*average);
+            Check(Mathf.Abs(average-.62723f)<Skirmish.Step && Mathf.Abs(spread-.19934f)<.02f,
+                $"response to a spoken order took {average:F3} s with spread {spread:F3} s");
+            int turns=0;
+            foreach (var a in west)
+            {
+                var b=east[a.Slot];
+                int turn=a.NextTurn(0);
+                Check(turn==b.NextTurn(0) && (turns & (1<<turn))==0,"unequal or bunched opening scans");
+                turns|=1<<turn;
+                int other=(a.Slot+1)%west.Length;
+                Check(a.TargetScore(east[other],60*60,0)==b.TargetScore(west[other],60*60,0),
+                    "target preference depends on which army was created first");
+                a.Sheltered=b.Sheltered=true;
+                a.Stance=b.Stance=Stance.Crouch;
+                a.NextRound=b.NextRound=100;
+                for (int tick=1;tick<=10;tick++)
+                {
+                    float pressure=.05f+tick*.005f;
+                    a.Suppress(b.Position,pressure,tick);
+                    b.Suppress(a.Position,pressure,tick);
+                    Check(a.LastImpact==b.LastImpact,"one starting army flinched at a weaker near miss");
+                }
+                for (int tick=10;tick<=56;tick++)
+                    Check(new Motion(a,0,tick).Ducked==new Motion(b,0,tick).Ducked,
+                        "one starting army stayed down longer after equal fire");
+            }
+            var hash=game.StateHash();
+            var wire=game.LanFingerprint();
+            uint own=west[0].DrawState;
+            float first=west[0].Roll();
+            Check(hash!=game.StateHash() && wire!=game.LanFingerprint(),"a spent combat draw went unrecorded");
+            west[1].Roll();
+            east[0].Roll();
+            Check(Dice.Roll(ref own)==first && Dice.Roll(ref own)==west[0].Roll(),
+                "another rifleman took the next shot's draw");
+
+            game.StageEncounter(0);
+            var center=new Vector2(210,211);
+            var left=game.StageCheck(1,Role.Line,center-Vector2.right*30).Leader;
+            var right=game.StageCheck(-1,Role.Line,center+Vector2.right*30).Leader;
+            foreach (var p in new[]{left,right})
+            {
+                p.Position=p.Goal=p.Previous=center-Vector2.right*p.Team.Side*3;
+                p.Target=p==left ? right : left;
+                p.NextRound=p.NextCheck=0;
+                p.NextThrow=200;
+                // Pause, hit, severity and fate. Both first rounds are lethal, and nobody else fires.
+                CheckLuck.Next(p,.02f,.02f,.02f,.02f);
+                foreach (var other in p.Team.People) if (other!=p) other.NextRound=other.NextThrow=int.MaxValue;
+            }
+            game.Tick();
+            Check(left.Health==Condition.Dead && right.Health==Condition.Dead,
+                $"the first casualty lost a shot due on the same tick {left.Health} {right.Health} {left.Ammo} {right.Ammo} {left.WoundSite} {right.WoundSite} {left.NextRound} {right.NextRound} {left.Injuries} {right.Injuries} {left.NextCheck} {right.NextCheck} {left.Issue.Plates}");
+        }
+
+        // Riflemen on an area order fire a string, then watch. While the order is fresh they do it at the pace of bursts.
+        static void RifleStrings(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat);
+            FireClock Strings(bool steady)
+            {
+                var squad=game.StageCheck(1,Role.Line,at);
+                squad.SuppressArea=new AreaFire { steady=steady };
+                var p=squad.Leader;
+                p.Sheltered=true;
+                var clock=FireClock.For(FireClass.Rifle,FireMode.Suppress,steady);
+                int stock=p.Ammo, fired=0;
+                for (int i=0;i<9;i++)
+                {
+                    int start=p.NextRound, tick, rounds=0;
+                    do
+                    {
+                        tick=p.NextRound;
+                        p.AdvanceReload(tick);
+                        Check(p.Ready(tick) && p.SpendRound(),"rifle string outran the magazine");
+                        p.Cycle(tick,55,.5f,null,true,out _);
+                        ++rounds;
+                    }
+                    while (p.Burst>0);
+                    fired+=rounds;
+                    bool empty=p.PersonalFeed.Loaded==0;
+                    Check(rounds==clock.Burst || empty && rounds<clock.Burst,"rifle changed the size of the sweep");
+                    Check(tick-start<=Laws.RefreshSeconds*Production.TicksPerSecond && p.NextRound-tick>=tick-start &&
+                        (empty || p.NextRound-start==clock.Period(rounds)),"rifle failed to alternate fire and observation");
+                }
+                Check(p.Ammo==stock-fired,"sustained rifle fire lost rounds");
+                return clock;
+            }
+            Check(Strings(steady:false).Rate>Strings(steady:true).Rate,"rifles don't slow down when an area order settles");
+        }
+
+        static void RiflePause(Vale flat,Vector2 at)
+        {
+            var game=flat.Encounter(versus:true);
+            var team=game.StageCheck(1,Role.Line,at);
+            var rifle=team.Leader;
+            var watch=game.StageCheck(-1,Role.Line,at+Vector2.right*60).Leader;
+            var bags=at+Vector2.right*.8f;
+            game.Map.Fence(Works.Sandbags,bags-Vector2.up*6,bags+Vector2.up*6);
+            var sentry=team.People[2];
+            sentry.Position=sentry.Previous=sentry.Goal=at+Vector2.up*4;
+            sentry.Sheltered=true;
+            sentry.Stance=Stance.Crouch;
+            sentry.Suppress(at+Vector2.right*60,.1f,1);
+            float screened=sentry.Strain;
+            sentry.Suppress(at-Vector2.right*60,.1f,2);
+            Check(screened>0 && sentry.Strain-screened>2*screened && sentry.Sheltered,
+                "a remembered sandbag protected the open side or was forgotten under crossfire");
+            // A single rifle shot or a belt burst has no string pause to wake the shooter.
+            foreach (var p in new[]{team.People[1],team.People.Last()})
+            {
+                p.Position=p.Previous=p.Goal=at+Vector2.up*(p.SquadGunner ? 2 : -2);
+                p.Sheltered=true;
+                p.Stance=Stance.Crouch;
+                if (p.SquadGunner) p.Hear(new Sighting(watch,0,rifle.ReportName));
+                else p.See(watch,0);
+                bool raised=false;
+                for (int tick=1;tick<=Person.ContactMemory;tick++)
+                {
+                    p.Cover(tick);
+                    if (Skirmish.BodyStance(game.Map,p,tick)==Stance.Stand)
+                    {
+                        raised=true;
+                        float eye=p.EyeHeight(game.Map)-Battlefield.BagHeight;
+                        Check(eye>0 && eye<.1f,"lookout raised his shoulders over the bags");
+                    }
+                    Check(!p.ReadyToFire(tick),"a report alone authorized a shot");
+                }
+                Check(raised,"a crouched shooter never checked the reported lane");
+                for (int tick=100;tick<100+Person.ContactMemory;tick++)
+                {
+                    p.Cover(tick);
+                    Check(!p.Exposed,"a stale report exposed the shooter");
+                }
+            }
+            rifle.Position=rifle.Previous=rifle.Goal=at;
+            rifle.Sheltered=true;
+            rifle.Facing=Vector2.right;
+            watch.Facing=Vector2.left;
+            // Bursts on a fresh order follow each other too fast to get down in between.
+            team.SuppressArea=new AreaFire { at=watch.Position, steady=true };
+            int Sweep()
+            {
+                // This fixture advances the feed directly, without the step that brings the rifle back up.
+                rifle.Stance=Stance.Crouch;
+                do
+                {
+                    int tick=rifle.NextRound;
+                    rifle.AdvanceReload(tick);
+                    Check(rifle.SpendRound(),"rifle failed to fire a sweep");
+                    rifle.Cycle(tick,60,.5f,null,true,out _);
+                    float bore=Skirmish.AimHeight(game.Map,rifle,tick,out _);
+                    Check(bore>Battlefield.BagHeight && bore<Battlefield.BagHeight+.13f &&
+                        ShotPath.First(game.Map,at.World(bore),watch.Position.World(.37f)).Passed,
+                        "rested rifle did not clear the bags");
+                } while (rifle.Burst>0);
+                int low=rifle.FireUntil;
+                rifle.Cover(low);
+                Check(rifle.Ducked && rifle.Stance==Stance.Prone && !rifle.ReadyToFire(low) &&
+                    !new Look(watch,low).Sees(game.Map,rifle),"paused rifle remained visible over the bags");
+                return low;
+            }
+            Sweep();
+            rifle.Step(game.Map,rifle.NextRound-7);
+            rifle.Cover(rifle.NextRound-7);
+            Check(!rifle.Ducked && rifle.Exposed && new Look(watch,rifle.NextRound-7).Sees(game.Map,rifle),
+                "rifle failed to look over the bags after resting");
+            int pause=Sweep();
+            watch.Position=at+Vector2.right*20;
+            team.People[1].See(watch,pause+1);
+            rifle.Cover(pause+1);
+            Check(!rifle.Ducked && rifle.Ready(pause+1),"close contact failed to break a rifle pause");
+
+            pause=Sweep();
+            var runner=team.People[2];
+            team.LastOrder=team.MarchOrder=team.RunOrder=1;
+            runner.MarchGoal=runner.Position+Vector2.up*14;
+            Check(runner.Accept(game.Map,runner.MarchGoal,1),"runner could not start");
+            for (int i=1;i<30 && !runner.Running;i++) runner.Step(game.Map,pause+i);
+            rifle.Cover(pause+30);
+            Check(runner.Running && !rifle.Ducked && rifle.NextRound==pause+30,
+                "rifleman stayed down while a squadmate ran");
+        }
+
+        static void SustainedFire(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat);
+            var target=game.StageCheck(-1,Role.Line,at+Vector2.right*35).Leader;
+            // Fire at an area opens fast. Once that is over, and on a target that is no longer new, a gun makes its load last.
+            void Measure(Role role,int slot,int rounds,int service,bool area=false,bool steady=false)
+            {
+                var team=game.StageCheck(1,role,at);
+                var p=team.People[slot];
+                p.Ammo=rounds+200;
+                p.NextRound=Skirmish.SearchedInVain; // by then the target is no longer new to him
+                float rate=team.Vehicle?.Gun?.Sustained(35) ?? Person.Sustained(role,p.MemberRole,slot,team.Equipment,35);
+                if (steady) team.SuppressArea=new AreaFire { at=target.Position, steady=true };
+                if (area)
+                    rate=FireClock.For(role==Role.Line ? FireClass.Squad : FireClass.Medium,FireMode.Suppress,steady)
+                        .Sustained(p.PersonalWeapon.Feed(p.Ammo),p.PersonalWeapon.Rpm);
+                for (int i=1;i<=rounds;i++)
+                {
+                    int tick=p.NextRound;
+                    p.AdvanceReload(tick);
+                    Check(p.Ready(tick) && p.SpendRound(),"sustained fire stalled");
+                    p.Cycle(tick,35,.5f,target,area,out _);
+                    if (service==0 || i%100!=0) continue;
+                    var change=p.Reloading((float)tick);
+                    Check(change.belt && change.span==(i%service==0 ? 10 : 7) && !p.Ready(p.PersonalFeed.ReloadUntil-1),
+                        $"{role} missed a belt or barrel change at round {i}");
+                }
+                Check(Mathf.Approximately(rate,rounds/((p.NextRound-Skirmish.SearchedInVain)*Skirmish.Step)),
+                    $"{role} expected {rate*60:F2} rpm, fired {rounds} rounds in {p.NextRound-Skirmish.SearchedInVain} ticks");
+            }
+            Measure(Role.Line,5,500,500,area:true,steady:true);
+            Measure(Role.Line,5,200,200,area:true);
+            Measure(Role.Line,5,500,500);
+            Measure(Role.Guard,0,1000,1000,area:true,steady:true);
+            Measure(Role.Guard,0,400,400,area:true);
+            Measure(Role.Guard,0,1000,1000);
+            Measure(Role.Sniper,0,20,0);
+            Measure(Role.AFV,0,60,0);
+
+            foreach (Faction nation in Enum.GetValues(typeof(Faction)))
+            {
+                var field=new Skirmish(flat,new MatchRules(BattleMode.Conquest,alderFaction:nation));
+                var gunner=field.StageCheck(1,Role.IFV,at).Leader;
+                var gun=gunner.Team.Vehicle.Gun;
+                var mark=field.StageCheck(-1,Role.Line,at+Vector2.right*30).Leader;
+                foreach (int distance in new[]{30,100,200})
+                {
+                    mark.Position=gunner.Position+Vector2.right*distance;
+                    int ticks=0;
+                    for (int i=0;i<gun.Burst;i++)
+                    {
+                        var shot=field.StageShot(gunner,mark);
+                        Check(ticks*FireClock.TickMs+shot.OffsetMs==i*60000/gun.Rpm,
+                            $"{nation} autocannon round {i+1} lost its cyclic time");
+                        ticks+=gunner.NextRound-field.Ticks;
+                    }
+                    int flight=new Shot(Vector3.zero,Vector3.right*distance,1,0,false,true,Weapon.Autocannon,Strike.Pass).FlightTicks;
+                    int elapsed=(gun.Burst-1)*60000/gun.Rpm/FireClock.TickMs;
+                    Check(gunner.Burst==0 && ticks-elapsed==flight+Laws.MessageTicks(2)+gun.SettleTicks &&
+                        Mathf.Approximately(gun.Sustained(distance),gun.Burst/(ticks*Skirmish.Step)),
+                        $"{nation} autocannon at {distance} m took {ticks} ticks per burst");
+                }
+            }
         }
 
         static void FireDiscipline(Vale flat,Vector2 at)
@@ -1164,24 +2843,37 @@ namespace Siltline.Editor
             var steady=Array.Find(squad.People,p=>p.Temper==Disposition.Steady);
             var careful=Array.Find(squad.People,p=>p.Temper==Disposition.Careful);
             var impulsive=Array.Find(squad.People,p=>p.Temper==Disposition.Impulsive);
+            var opponent=target.Team.People[1];
+            FireMode Reply(int tick)
+            {
+                var man=new Person("Reply",squad,at,30,steady.Slot);
+                return man.Cycle(tick,25,.5f,opponent,false,out _);
+            }
+            opponent.Cover(1);
+            opponent.FireUntil=8;
+            Check(Reply(1)==FireMode.Measured,"a simultaneous shot changed the answering burst");
+            opponent.Cover(2);
+            Check(Reply(2)==FireMode.Rapid,"the next step missed the firing cue");
+
             FireMode Fire(Person p,int tick,float range)
             {
                 p.AdvanceReload(tick);
                 Check(p.Ready(tick) && p.SpendRound(),"failed to pay for a scheduled round");
-                return p.Cycle(tick,range,.5f,target,p.ShouldSuppress(target,tick));
+                return p.Cycle(tick,range,.5f,target,p.ShouldSuppress(target,tick),out _);
             }
 
             target.Velocity=Vector2.up;
-            Check(Fire(steady,0,25)==FireMode.Rapid && steady.Burst==3 && steady.NextRound==2 &&
+            Check(Fire(steady,0,25)==FireMode.Rapid && steady.Burst==3 && steady.NextRound==5 &&
                 Fire(careful,0,25)==FireMode.Measured && careful.Burst==1,"moving contact ignored temperament");
             target.Velocity=default;
             var watch=new Person("Watch",steady.Team,at,25,0);
             Check(Fire(watch,0,Person.RifleRange*.8f)==FireMode.Single && watch.Burst==0,
                 "rifleman fired a burst at a distant point target");
             steady.Acquire(target,2);
+            int found=2+Laws.SearchTicks(steady,target,target.Aperture-steady.Aperture,2);
             steady.Experience=Profile.Grades[2].xp;
             target.Sheltered=true;
-            Check(Fire(steady,steady.NextRound+10,35)==FireMode.Single && steady.Burst==0,
+            Check(Fire(steady,Mathf.Max(steady.NextRound+10,found),35)==FireMode.Single && steady.Burst==0,
                 "experienced rifleman rushed a covered target");
             target.Sheltered=false;
             steady.Ammo=Person.Refill;
@@ -1212,14 +2904,81 @@ namespace Siltline.Editor
                 Fire(shaken,shaken.NextRound,50)==FireMode.Measured && shaken.PersonalFeed.Accuracy==1,
                 "interrupted rush bypassed recovery or lost unfired ammunition");
 
+            // A 75 ms cycle alternates between one and two ticks.
+            var belt=game.StageCheck(1,Role.Line,at).People[5];
+            for (int i=0;i<6;i++)
+            {
+                int tick=belt.NextRound;
+                Check(belt.SpendRound(),"empty squad gun");
+                belt.Cycle(tick,55,.5f,null,true,out byte offset);
+                Check(tick*50+offset==i*75,"M250 lost time within its burst");
+            }
             var mg=game.StageCheck(1,Role.Guard,at).Leader;
             target.Velocity=Vector2.up;
-            Check(Fire(mg,0,50)==FireMode.Grazing && mg.Burst==4,"crossing target did not draw grazing fire");
+            Check(Fire(mg,0,50)==FireMode.Measured && mg.Burst==11,"somebody breaking cover did not draw the longest burst");
             mg.Team.SuppressionOrdered=true;
             Check(Fire(mg,mg.NextRound,50)==FireMode.Suppress && mg.Burst>7,"suppress order did not extend the burst");
             var marksman=game.StageCheck(1,Role.Sniper,at).Leader;
             Check(Fire(marksman,0,10)==FireMode.FollowUp && marksman.Burst==1 &&
                 marksman.NextRound>Person.BurstInterval,"missing measured close follow-up");
+        }
+
+        static void CloseMarch(Vale flat,Vector2 at)
+        {
+            int Rounds(bool march,int distance,int seed,bool live,ref int rifleTicks)
+            {
+                var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest),seed);
+                game.StageEncounter(0);
+                var line=game.StageCheck(1,Role.Line,at);
+                foreach (var p in line.People)
+                {
+                    var from=at+Vector2.right*(2*p.Slot);
+                    if (march) StartLeg(game.Map,p,from);
+                    else p.Position=p.Previous=p.Goal=from;
+                    p.Facing=Vector2.up;
+                    p.Grenades=0;
+                }
+                game.AdvanceTicks(30);
+                var enemy=game.StageCheck(-1,Role.Medic,line.Position+Vector2.right*5+Vector2.up*distance);
+                foreach (var p in enemy.People) p.Grenades=0;
+                // Moving targets are spotted sooner. Measure halts to fire before casualties can thin either line.
+                if (!live) enemy.People.HoldShots();
+                int rounds=0;
+                for (int i=0;i<10*Production.TicksPerSecond;i++)
+                {
+                    // Count the opportunity at the start of the tick, including the last exchange.
+                    bool engaged=!live || Array.Exists(enemy.People,p=>p.Mobile);
+                    if (live && engaged)
+                        foreach (var p in line.People)
+                            if (p.Mobile && p.Member.HandWeapon==Weapon.Rifle) ++rifleTicks;
+                    game.Tick();
+                    if (!engaged) continue;
+                    foreach (var shot in game.AllShots)
+                        if (shot.Tick==game.Ticks && shot.Side==line.Side && shot.Weapon==Weapon.Rifle) ++rounds;
+                }
+                return rounds;
+            }
+
+            // A section bounds by halves. Across approaches at least the covering half should answer.
+            foreach (bool live in new[]{false,true})
+            {
+                int moving=0,standing=0,movingTicks=0,standingTicks=0;
+                for (int seed=0;seed<16;seed++)
+                foreach (int distance in new[]{7,12,16,20})
+                {
+                    moving+=Rounds(true,distance,seed,live,ref movingTicks);
+                    standing+=Rounds(false,distance,seed,live,ref standingTicks);
+                }
+                if (!live)
+                    Check(standing>0 && moving*2>=standing,$"close rifle fire on the march {moving}, stationary {standing}");
+                else
+                {
+                    double marchRate=moving*Production.TicksPerSecond/(double)movingTicks;
+                    double standRate=standing*Production.TicksPerSecond/(double)standingTicks;
+                    Check(movingTicks>0 && standingTicks>0 && standRate>0 && marchRate*2>=standRate,
+                        $"under fire, rounds per mobile rifleman-second on the march {marchRate:F3}, stationary {standRate:F3}");
+                }
+            }
         }
 
         static void MovingFire(Vale flat,Vector2 at)
@@ -1232,12 +2991,12 @@ namespace Siltline.Editor
             team.RunOrder=team.LastOrder;
             // Beyond the partner’s rifle range so the contact survives the run.
             game.StageCheck(-1,Role.Hauler,at+Vector2.up*(Person.RifleRange+18));
-            for (int i=0;i<20;i++) game.Tick();
+            game.AdvanceTicks(20);
             Check(actor.Target!=null && actor.Position.y>at.y+1 && actor.FireUntil==0,
                 "run order stopped for a shot or ignored the contact");
             team.RunOrder=-1;
-            int settled=0;
-            for (int i=0;i<80 && actor.FireUntil==0;i++)
+            int settled=0, search=Search(actor,actor.Target,game.Ticks);
+            for (int i=0;i<search+80 && actor.FireUntil==0;i++)
             {
                 game.Tick();
                 var motion=new Motion(actor,1,game.Ticks);
@@ -1246,37 +3005,288 @@ namespace Siltline.Editor
             Check(actor.FireUntil>0 && settled>=6 && actor.Walking,
                 $"marksman failed to stop and aim on the march ({settled} still ticks)");
             var paused=actor.Position;
-            for (int i=0;i<38;i++) game.Tick();
+            game.AdvanceTicks(38);
             Check(actor.Position.y>paused.y+1 && actor.Goal==actor.MarchGoal,"firing lost the route");
 
-            game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
+            foreach (Faction faction in Enum.GetValues(typeof(Faction))) MarchingLauncher(flat,at,faction);
+
+            LocalLauncher(flat,at,Role.Tank);
+            LocalLauncher(flat,at,Role.IFV);
+        }
+
+        static void LocalLauncher(Vale flat,Vector2 at,Role target)
+        {
+            var game=new Skirmish(flat);
+            var team=game.StageCheck(1,Role.AntiArmor,at-Vector2.up*5);
+            var actor=team.People[0];
+            StartLeg(game.Map,actor,at);
+            var goal=actor.Goal;
+            actor.MarchGoal+=Vector2.right*4; // A local leg, short of the formation's destination.
+            actor.Facing=Vector2.up;
+            var vehicle=game.StageCheck(-1,target,at+Vector2.up*55).Leader;
+            CheckStage.Silence(vehicle);
+            team.Accepted.Purpose=MovePurpose.Withdraw;
+            // His load sets his pace, but he may not slow to a halt for a shot.
+            for (int i=0;i<16;i++)
+            {
+                float speed=actor.Velocity.y;
+                game.Tick();
+                Check(!actor.OnMarch && actor.Duty==Duty.Moving && actor.AimTicks==0 && (actor.Velocity.y>speed || actor.Velocity.y>1),
+                    "a vehicle interrupted a local withdrawal");
+            }
+            Check(actor.Target==vehicle,"the withdrawing launcher missed the vehicle");
+            team.Accepted.Purpose=MovePurpose.Other;
+            int search=Search(actor,vehicle,game.Ticks);
+            for (int i=0;i<search+100 && actor.FireUntil==0;i++) game.Tick();
+            Check(actor.FireUntil>game.Ticks && actor.Target==vehicle && actor.Walking && actor.Goal==goal,
+                "a local launcher did not stop for a clear vehicle or lost its route");
+        }
+
+        static void LauncherPair()
+        {
+            var sand=Vale.Load(District.RedSalt);
+            Array.Clear(sand.levels,0,sand.levels.Length);
+            sand.props=Array.Empty<Vale.Prop>();
+            foreach (Faction army in Enum.GetValues(typeof(Faction)))
+            foreach (var role in new[]{ Role.AirDefense, Role.AntiArmor })
+            foreach (var pose in new[]{ Stance.Stand,Stance.Crouch,Stance.Prone })
+            {
+                var game=new Skirmish(sand,new MatchRules(BattleMode.Conquest,versus:true,alderFaction:army));
+                game.StageEncounter(0);
+                var at=game.Map.Size.Center;
+                var team=game.StageCheck(1,role,at);
+                var gun=team.People[0];
+                if (gun.Member.LauncherDown(pose,false)) continue;
+                var loader=team.People[^1];
+                loader.Position=loader.Previous=loader.Goal=at+Vector2.up*5;
+                gun.Facing=gun.PreviousFacing=Vector2.right;
+                game.SetPosture(game.Groups[team.Id],pose);
+                for (int i=0;i<2;i++)
+                {
+                    var target=game.StageCheck(-1,role==Role.AirDefense ? Role.BlackHawk : Role.Tank,
+                        at+Vector2.right*70+Vector2.up*(24*i));
+                    target.HoldFire=true;
+                    if (target.Vehicle?.SmokeBanks>0) target.Leader.Crew.SmokeSpent=target.Vehicle.SmokeBanks; // Behind smoke there is no second shot.
+                    target.Leader.Flight?.SetLevel(Laws.LowHeight,0);
+                }
+                int first=0,second=0;
+                bool transferred=false;
+                string label=$"{army} {role} {pose}";
+                while (game.Ticks<1200 && second==0)
+                {
+                    game.Tick();
+                    foreach (var shot in game.AllShots)
+                    {
+                        if (shot.Tick!=game.Ticks) continue;
+                        if (shot.Shooter!=team.Id || shot.Slot!=gun.Slot || shot.Weapon!=Weapon.Launcher) continue;
+                        if (first==0) first=shot.Tick;
+                        else second=shot.Tick;
+                    }
+                    if (!gun.Paired)
+                    {
+                        Check(!gun.TakingTube || !gun.Reloading(game.Ticks),label+" began loading before contact");
+                        continue;
+                    }
+                    Check(gun.Stance==pose && loader.Stance==pose && gun.InReach(game.Map,loader.Position) &&
+                        gun.Steady(game.Ticks) && loader.Steady(game.Ticks) && !loader.Walking &&
+                        Vector2.Dot(loader.Facing,gun.LoaderFacing)>.9999f,$"{label} out of reach at {game.Ticks}");
+                    if (transferred || gun.Loading!=Person.Tube.Received) continue;
+                    transferred=true;
+                    var mate=new Motion(loader,1,game.Ticks,forView:true,friendly:true);
+                    var hidden=new Motion(loader,1,game.Ticks,forView:true);
+                    var receiver=new Motion(gun,1,game.Ticks,forView:true,friendly:true);
+                    Check(receiver.AssistedReload && mate.AssistedReload && !hidden.AssistedReload && !hidden.CarriesTube &&
+                        Vector2.Dot(receiver.DisplayFacing,mate.DisplayFacing)<-.9999f &&
+                        receiver.ReloadAge>=receiver.ReloadSpan*.5f && receiver.ReloadSpan>0 &&
+                        (role!=Role.AirDefense || !mate.CarriesTube),$"{label} tube ownership at handover");
+                }
+                Check(transferred && first>0 && second>first,$"{label} no exchange between shots {first} and {second}");
+            }
+            InterruptedLoad(sand);
+            LoaderGround(sand);
+            LauncherOrRifle(sand);
+            var watch=new Skirmish(CheckTerrain.Flat());
+            var house=watch.Structures[0];
+            var crew=watch.StageCheck(1,Role.AntiArmor,house.Door);
+            crew.LastOrder=1;
+            foreach (var man in crew.People)
+                Check(man.Hold(watch.Map,house,1),"loader denied a post");
+            var sentry=crew.People[0];
+            for (int i=0;i<800 && !(sentry.AtPost && sentry.Loader.AtPost);i++) watch.Tick();
+            Check(sentry.AtPost && sentry.Loader.AtPost,"launcher did not enter");
+            sentry.BlastAmmo--;
+            sentry.Launched(watch.Ticks,house.Door);
+            int carried=sentry.Sling;
+            for (int i=0;i<sentry.ATWeapon.ReloadTicks && sentry.Loading!=Person.Tube.Solo;i++) watch.Tick();
+            Check(sentry.Loading==Person.Tube.Solo && sentry.Sling==carried,"reached through the house for another man's tube");
+        }
+
+        static void LoaderGround(Vale sand)
+        {
+            foreach (bool blocked in new[]{false,true})
+            {
+                var game=sand.Encounter();
+                var at=game.Map.Size.Center+Vector2.one*.5f;
+                var team=game.StageCheck(1,Role.AirDefense,at);
+                var gun=team.People[0];
+                var mate=gun.Loader;
+                gun.Position=gun.Previous=gun.Goal=at;
+                gun.Facing=gun.ShotFacing=Vector2.right;
+                mate.Position=mate.Previous=mate.Goal=at+Vector2.up*4;
+                team.LastOrder=gun.LastOrder=mate.LastOrder=1;
+                if (blocked)
+                    game.Map.Fence(Works.Sandbags,at+Vector2.up*.5f-Vector2.right*4,at+Vector2.up*.5f+Vector2.right*4);
+                else game.Map.Excavate(at-Vector2.up*5,at+Vector2.up*5);
+                gun.BlastAmmo--;
+                gun.Launched(game.Ticks,at+Vector2.right*80);
+                for (int i=0;i<gun.ATWeapon.ReloadTicks && !gun.Paired;i++) game.Tick();
+                if (!blocked)
+                {
+                    Check(gun.Paired && gun.InReach(game.Map,mate.Position) && mate.InTrench,
+                        $"loader failed to join on the trench floor ({gun.Loading}, {gun.Position}, {mate.Position})");
+                    continue;
+                }
+                Check(gun.Loading==Person.Tube.Unavailable && gun.Sling==1 && !gun.Ready(game.Ticks),
+                    $"took a tube through sandbags ({gun.Loading}, {gun.Position}, {mate.Position})");
+                var truck=game.StageCheck(1,Role.Hauler,at-Vector2.up*7);
+                truck.Reserve=team.Stats.RoundCost;
+                for (int i=0;i<2*gun.ATWeapon.ReloadTicks && !gun.Ready(game.Ticks);i++) game.Tick();
+                Check(gun.Ready(game.Ticks) && gun.Sling==1 && gun.BlastAmmo==2 && truck.Reserve==0,
+                    $"failed to reload a delivered tube ({gun.Loading}, {gun.BlastAmmo}, {gun.Sling})");
+            }
+        }
+
+        // Whoever serves a launcher has the rifle of his army too. He takes the one that is for what he knows to be near,
+        // needs the time for it that the raid team needs, and doesn't change back and forth.
+        static void LauncherOrRifle(Vale flat)
+        {
+            foreach (Faction army in Enum.GetValues(typeof(Faction)))
+            foreach (var role in new[]{ Role.AirDefense, Role.AntiArmor })
+            foreach (int side in new[]{ 1,-1 })
+            {
+                var game=new Skirmish(flat,side>0 ? new MatchRules(BattleMode.Conquest,versus:true,alderFaction:army) :
+                    new MatchRules(BattleMode.Conquest,versus:true,thornFaction:army));
+                game.StageEncounter(0);
+                string label=$"{army} {role} of side {side}: ";
+                var at=game.Map.Size.Center;
+                var team=game.StageCheck(side,role,at);
+                var gun=team.People[0];
+                team.Reserve=0;
+                team.People.HoldShots(gun);
+                int missiles=gun.BlastAmmo, rounds=gun.Ammo, changes=0;
+                bool held=gun.LauncherInHand;
+                bool Until(int ticks,Func<bool> done) => game.AdvanceUntil(ticks,done,()=>
+                {
+                    if (gun.LauncherInHand==held) return;
+                    held=!held;
+                    ++changes;
+                });
+                Check(held && missiles>0 && rounds==Profile.Roster[(int)Role.Line].StoresFor(army),label+"came without his launcher or his rifle");
+                Until(200,()=>false);
+                Check(held && changes==0,label+"put his launcher away with nobody about");
+
+                var foot=game.StageCheck(-side,Role.Line,at+Vector2.right*(30*side));
+                foreach (var man in foot.People) CheckStage.Silence(man);
+                Check(Until(400,()=>gun.Ammo<rounds),label+"never fired his rifle at infantry");
+                Until(300,()=>!foot.People.Any(p=>p.Mobile));
+                Check(!held && changes==1 && gun.BlastAmmo==missiles && gun.Ammo<rounds,
+                    $"{label}{changes} changes of weapon for one squad, {gun.BlastAmmo} of {missiles} missiles left");
+
+                var vehicle=game.StageCheck(-side,role==Role.AirDefense ? Role.BlackHawk : Role.Tank,at+Vector2.right*(70*side)+Vector2.up*20);
+                vehicle.HoldFire=true;
+                CheckStage.Silence(vehicle.Leader);
+                vehicle.Leader.Flight?.SetLevel(Laws.LowHeight,0);
+                int known=game.Ticks;
+                Check(Until(400,()=>gun.LauncherInHand) && game.Ticks-known>=LauncherSpec.UnslingTicks,
+                    $"{label}had his launcher up after {game.Ticks-known} ticks");
+                Check(Until(400,()=>gun.BlastAmmo<missiles) && changes==2,$"{label}no missile, or {changes} changes of weapon on the way to it");
+
+                gun.BlastAmmo=0;
+                Until(600,()=>!gun.LauncherInHand && game.Ticks>=gun.NextRound);
+                Check(!held && changes==3,label+"kept an empty launcher in his hands");
+                Until(200,()=>false);
+                Check(!held && changes==3,label+"took up an empty launcher");
+            }
+        }
+
+        static void InterruptedLoad(Vale sand)
+        {
+            foreach (var role in new[]{Role.AirDefense,Role.AntiArmor})
+            foreach (var stop in new[]{ Person.Tube.Approaching,Person.Tube.Paired,Person.Tube.Received })
+            {
+                var game=sand.Encounter();
+                var at=game.Map.Size.Center;
+                var team=game.StageCheck(1,role,at);
+                var gun=team.People[0];
+                var mate=gun.Loader;
+                gun.Facing=gun.ShotFacing=Vector2.right;
+                mate.Position=mate.Previous=mate.Goal=at-Vector2.up*5;
+                gun.BlastAmmo--;
+                gun.Launched(game.Ticks,at+Vector2.right*80);
+                int stock=gun.Sling;
+                for (int i=0;i<2*gun.ATWeapon.ReloadTicks && gun.Loading!=stop;i++) game.Tick();
+                Check(gun.Loading==stop,$"{role} never reached {stop}, found {gun.Loading}");
+                int held=stop==Person.Tube.Received ? stock-1 : stock;
+                if (stop==Person.Tube.Approaching)
+                {
+                    // For a wounded man he would leave the tube alone and go.
+                    mate.Health=Condition.Dead;
+                    game.Tick();
+                    Check(gun.Sling==held && !gun.TakingTube && (role==Role.AirDefense ?
+                        gun.Loading==Person.Tube.Unavailable && !gun.Ready(game.Ticks+2000) :
+                        gun.Loading==Person.Tube.Solo && gun.NextRound-game.Ticks>gun.ATWeapon.ReloadTicks),
+                        $"{role} reached for the fallen man's tube");
+                    continue;
+                }
+                Check(gun.Accept(game.Map,at+Vector2.right*10,gun.LastOrder+1) && !mate.BringingTube &&
+                    gun.Sling==held && !gun.ChangingTube,$"{role} changed hands on cancellation during {stop}");
+            }
+        }
+
+        static void MarchingLauncher(Vale flat,Vector2 at,Faction faction)
+        {
+            var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true,alderFaction:faction));
             // StartLeg moves only the launcher. Keep the stationary escorts out of its braking lane.
-            team=game.StageCheck(1,Role.AntiArmor,at-Vector2.up*5);
-            actor=team.People[0];
+            var team=game.StageCheck(1,Role.AntiArmor,at-Vector2.up*5);
+            var actor=team.People[0];
             StartLeg(game.Map,actor,at);
             actor.Facing=Vector2.up;
             team.RunOrder=team.LastOrder;
             var ifv=game.StageCheck(-1,Role.IFV,at+Vector2.up*55).Leader;
-            ifv.NextRound=int.MaxValue;
-            for (int i=0;i<16;i++) game.Tick();
+            CheckStage.Silence(ifv);
+            game.AdvanceTicks(16);
             Check(actor.Target==ifv && actor.FireUntil==0 && actor.Duty==Duty.Moving && actor.Running && actor.Position.y>at.y+1,
                 "seeing an IFV interrupted a sprint or fired on the run");
             team.RunOrder=-1;
             actor.NextRound=game.Ticks+12;
-            for (int i=0;i<12;i++) game.Tick();
+            game.AdvanceTicks(12);
             Check(actor.Walking && actor.Velocity.sqrMagnitude<.04f && actor.Stance==Stance.Crouch && actor.FireUntil==0,
                 $"launcher missed the kneeling interval or fired before settling ({actor.Duty}, {actor.Stance}, " +
                 $"{actor.Velocity.magnitude:F2} m/s, firing until {actor.FireUntil})");
-            for (int i=0;i<24 && actor.FireUntil==0;i++) game.Tick();
+            // He settles while he gets down on his knee, but the round waits until he is there.
+            int aim=actor.AimTicks, latest=Search(actor,ifv)+actor.ATWeapon.SettleTicks+Posture.ChangeTicks(Stance.Stand,Stance.Crouch);
+            for (;actor.FireUntil==0 && aim<latest;aim++)
+            {
+                Check(actor.AimTicks==aim && actor.Walking && actor.Goal==actor.MarchGoal &&
+                    actor.Target==ifv && actor.Velocity.sqrMagnitude<.04f && actor.Stance==Stance.Crouch,
+                    $"{faction} interrupted its first aim at tick {game.Ticks}");
+                game.Tick();
+            }
+            Check(aim>=actor.ATWeapon.SettleTicks,$"{faction} fired early after {aim} ticks");
             Check(actor.FireUntil>game.Ticks && actor.Target==ifv && actor.Walking && actor.Goal==actor.MarchGoal,
                 "launcher failed to stop for an IFV or lost its route");
+            Check(actor.NextRound==game.Ticks+actor.ATWeapon.ReloadTicks,
+                $"{faction} did not start its reload on the launch tick");
             var fallback=RecoverLauncher(game,actor);
             Check(actor.Walking && actor.Destination==actor.MarchGoal && actor.Position.y>fallback.y+1,
                 "launcher abandoned its onward march after firing");
             actor.Suppress(ifv.Position,1,game.Ticks);
             game.Tick();
             Check(actor.Pinned && actor.Duty==Duty.Resting,"an earlier launch prevented pinning on the same march");
-            for (int i=0;i<120;i++) game.Tick();
+            game.AdvanceTicks(120);
+            Check(!actor.Pinned && actor.Walking,"launcher stayed down after pin recovery");
+            // A careful man finishes his way to cover first.
+            for (int i=0;i<200 && actor.Destination!=actor.MarchGoal;i++) game.Tick();
             Check(!actor.Pinned && actor.Walking && actor.Destination==actor.MarchGoal,
                 "launcher lost its onward march after pin recovery");
         }
@@ -1284,22 +3294,24 @@ namespace Siltline.Editor
         static Vector2 RecoverLauncher(Skirmish game,Person launcher)
         {
             // Isolate the recovery from a second shot at a surviving vehicle.
-            launcher.NextRound=int.MaxValue;
+            launcher.HoldShots();
             for (int i=0;i<100 && launcher.Duty!=Duty.Resting;i++) game.Tick();
-            Check(launcher.Duty==Duty.Resting && launcher.RestUntil>game.Ticks,"launcher never rested after firing");
+            Check(launcher.Duty==Duty.Resting,"launcher never took cover after firing");
             var fallback=launcher.Position;
             for (int i=0;i<160 && launcher.Duty==Duty.Resting;i++) game.Tick();
             Check(game.Ticks>=launcher.RestUntil && launcher.Duty!=Duty.Resting,"launcher never recovered");
-            for (int i=0;i<40;i++) game.Tick();
+            game.AdvanceTicks(40);
             return fallback;
         }
 
         static void TeamRoles(Vale flat,Vector2 at)
         {
             var game=new Skirmish(flat);
+            // Leave the tank to the staged team. Keep other fire out of this lane.
+            foreach (var team in game.Teams(1)) team.HoldFire=true;
             var squad=game.StageCheck(1,Role.AntiArmor,at);
             var target=game.StageCheck(-1,Role.Tank,at+Vector2.right*42).Leader;
-            target.NextRound=int.MaxValue;
+            CheckStage.Silence(target);
             var launcher=squad.People[0];
             int kneeling=0, launches=0;
             bool withdrew=false;
@@ -1327,8 +3339,8 @@ namespace Siltline.Editor
                 }
                 withdrew|=launches>0 && launcher.Duty==Duty.SeekingShelter && pose.Speed>.2f;
             }
-            Check(launches==1 && withdrew && squad.People[1].Ammo==squad.Stats.Member(1).PersonalStores &&
-                squad.People[2].Ammo==squad.Stats.Member(2).PersonalStores,$"AT launches {launches}, withdrew {withdrew}");
+            Check(launches==1 && withdrew && squad.People[1].Ammo==squad.People[1].LoadLimit &&
+                squad.People[2].Ammo==squad.People[2].LoadLimit,$"AT launches {launches}, withdrew {withdrew}");
 
             var fallback=RecoverLauncher(game,launcher);
             Check(launcher.Duty==Duty.Waiting && !launcher.Walking && launcher.InTrench &&
@@ -1352,29 +3364,32 @@ namespace Siltline.Editor
                 // The IFV reveal can put the launch on a supply tick, refilling the rocket before inspection.
                 squad.Reserve=0;
                 // Leave the soft vehicle alive until the launcher has fired.
-                squad.People[1].NextRound=squad.People[2].NextRound=int.MaxValue;
+                squad.People[1].HoldShots();
+                squad.People[2].HoldShots();
                 target=game.StageCheck(-1,role,at+Vector2.right*(role==Role.IFV ? 42 : 16)).Leader;
-                target.NextRound=int.MaxValue;
+                CheckStage.Silence(target);
                 if (role==Role.IFV)
                 {
                     var truck=game.StageCheck(-1,Role.Hauler,at+new Vector2(16,6)).Leader;
                     target.Team.Isolated=true;
-                    for (int i=0;i<8;i++) game.Tick();
+                    // His two mates must lie before he can fire past them.
+                    for (int i=0;i<12+Posture.ChangeTicks(Stance.Stand,Stance.Prone);i++) game.Tick();
                     Check(launcher.Target==truck,"hidden IFV displaced a visible truck");
                     target.Team.Isolated=false;
                     launcher.NextCheck=game.Ticks+1;
                 }
-                int ammo=launcher.Ammo;
+                int ammo=launcher.BlastAmmo;
                 bool fired=false;
-                for (int i=0;i<60 && !fired;i++)
+                int deadline=12+Posture.ChangeTicks(Stance.Stand,Stance.Prone)+launcher.ATWeapon.SettleTicks;
+                for (int i=0;i<deadline && !fired;i++)
                 {
                     game.Tick();
                     foreach (var shot in game.Shots)
                     {
                         if (shot.Tick!=game.Ticks || shot.Side!=1 || shot.Shooter!=squad.Id || shot.Slot!=launcher.Slot) continue;
                         var pose=new Motion(launcher,1,game.Ticks);
-                        Check(launcher.Target==target && shot.Weapon==Weapon.Launcher && pose.Firing &&
-                            pose.Stance==Stance.Crouch && pose.Speed<.22f && launcher.Ammo==ammo-1,
+                        Check(i+1>=launcher.ATWeapon.SettleTicks && launcher.Target==target && shot.Weapon==Weapon.Launcher && pose.Firing &&
+                            pose.Stance==Stance.Crouch && pose.Speed<.22f && launcher.BlastAmmo==ammo-1,
                             $"launcher fired at the wrong vehicle or before settling against {role}");
                         fired=true;
                     }
@@ -1382,14 +3397,74 @@ namespace Siltline.Editor
                 Check(fired && launcher.ThrowUntil==0,$"no automatic rocket against {role}");
             }
 
+            // Down under fire he stays down until it lets up. Then he comes up once, for his shot.
+            game=new Skirmish(flat);
+            squad=game.StageCheck(1,Role.AntiArmor,at);
+            launcher=squad.People[0];
+            squad.People[1].HoldShots();
+            squad.People[2].HoldShots();
+            target=game.StageCheck(-1,Role.IFV,at+Vector2.right*42).Leader;
+            CheckStage.Silence(target);
+            for (int i=0;i<60 && launcher.Target!=target;i++) game.Tick();
+            launcher.Change=new(launcher.Stance=Stance.Prone);
+            launcher.Strain=Laws.Pressure*1.5f;
+            int rises=0, loaded=launcher.BlastAmmo;
+            for (int i=0;i<200 && launcher.BlastAmmo==loaded;i++)
+            {
+                bool lying=launcher.Stance==Stance.Prone;
+                game.Tick();
+                if (!lying || launcher.Stance==Stance.Prone) continue;
+                Check(!launcher.UnderPressure,"a launcher man got up for his shot while still under fire");
+                ++rises;
+            }
+            Check(rises==1 && launcher.BlastAmmo<loaded,$"a launcher man under fire got up {rises} times and fired {loaded-launcher.BlastAmmo} rockets");
+
+            // Beside a wall there is room to lie one way and none another. Shot at from here and from there he doesn't go down and up again.
+            var foundry=Vale.Load(District.Foundry);
+            int tight=0;
+            for (int index=0;index<12;index++)
+            {
+                // A battle of his own for each man: after some minutes the enemy's column is at the wall and he fights it.
+                game=new Skirmish(foundry,CheckStage.InTheYard());
+                var house=game.Structures.Where(b => !b.Collapsed).ElementAt(index);
+                var along=(house.Corner(1)-house.Corner(0)).normalized;
+                var off=Vector2.Perpendicular(along);
+                if (Vector2.Dot(off,house.Center-house.Corner(0))>0) off=-off;
+                var spot=(house.Corner(0)+house.Corner(1))*.5f;
+                for (int i=0;i<20 && !game.Map.Routes.OpenSegment(spot,spot+off,Travel.Foot);i++) spot+=off*.1f;
+                if (!game.Map.Routes.OpenSegment(spot,spot+off,Travel.Foot)) continue;
+                squad=game.StageCheck(1,Role.Line,spot);
+                var man=squad.People[0];
+                man.Position=man.Previous=man.Goal=spot;
+                foreach (var p in squad.People) { p.HoldShots(); p.Facing=p.PreviousFacing=along; }
+                game.Transmit(squad,Intent.Hold,spot,"Hold");
+                int drops=0;
+                for (int i=0;i<800;i++)
+                {
+                    if (i%80==0) man.Suppress(spot+(i%160==0 ? along : off)*60,.05f,game.Ticks);
+                    var before=man.Stance;
+                    game.Tick();
+                    if (before!=Stance.Prone && man.Stance==Stance.Prone) ++drops;
+                }
+                if ((man.Position-spot).sqrMagnitude>1) continue;
+                Check(drops<=1,$"a man at the wall of {house.Model} lay down {drops} times in 40 s");
+                ++tight;
+            }
+            Check(tight>=4,$"only {tight} men stayed at their wall");
+
             game=new Skirmish(flat);
             squad=game.StageCheck(1,Role.AntiArmor,at);
             var escort=game.StageCheck(-1,Role.Line,at+Vector2.right*28);
-            foreach (var p in escort.People) p.NextRound=int.MaxValue;
+            escort.People.HoldShots();
             bool gun=false,rifle=false;
-            for (int i=0;i<50;i++)
+            // A masked escort finishes going down before he gets a knee under him to fire.
+            int search=Mathf.Max(Search(squad.People[1],escort.Leader),Search(squad.People[2],escort.Leader));
+            int coverBy=search+50;
+            for (int i=0;i<coverBy;i++)
             {
                 game.Tick();
+                if (squad.People[1].Change.From==Stance.Prone && squad.People[1].Stance==Stance.Crouch)
+                    coverBy=search+50+Posture.ChangeTicks(Stance.Prone,Stance.Crouch);
                 foreach (var shot in game.Shots)
                     if (shot.Side>0)
                     {
@@ -1397,7 +3472,7 @@ namespace Siltline.Editor
                         rifle|=shot.Weapon==Weapon.Rifle;
                     }
             }
-            Check(gun && rifle && squad.People[0].Ammo==squad.Stats.Member(0).PersonalStores,$"AT escorts did not cover the launcher, MG {gun}, rifle {rifle}, ammo {squad.People[0].Ammo}");
+            Check(gun && rifle && squad.People[0].BlastAmmo==squad.Stats.ShoulderLoad(squad.Equipment,0),$"AT escorts did not cover the launcher, MG {gun}, rifle {rifle}, missiles {squad.People[0].BlastAmmo}");
         }
 
         static ShotPath SameShot(Battlefield map,Vector3 from,Vector3 to,bool rocket=false)
@@ -1408,6 +3483,41 @@ namespace Siltline.Editor
                 found.Bend.Equals(all.Bend) && found.Anchored==all.Anchored,
                 $"{map.Layout.Id} shot candidates changed contact {from} -> {to}, rocket {rocket}");
             return found;
+        }
+
+        // On Red Salt a shot stops at the deck, the parapet and the stair head, and at nothing above them.
+        static void FlatRoofs(Vale flat,Vector2 at)
+        {
+            foreach (var (model,roof) in ShotPath.FlatRoofs)
+            {
+                if (!Structure.DesertHouses.Contains(model)) continue;
+                var map=new Battlefield(flat);
+                // Some addresses have a walkable terrace instead, which other checks cover.
+                Structure house;
+                do house=new Structure(map.Structures.Count,model,"House",at+=Vector2.right*.1f,37,4,map.Routes,desert:true);
+                while (house.HasTerrace);
+                map.Structures.Add(house);
+                map.Silhouette(house);
+                float deck=map.Natural(at)+(house.Plan?.top ?? (house.TwoStorey ? 5.75f : 3.4285f))+ShotPath.FlatDeck;
+                Structure Along(float x,float rise) => SameShot(map,house.ToWorld(new Vector2(x,-12)).World(deck+rise),
+                    house.ToWorld(new Vector2(x,12)).World(deck+rise)).Wall;
+                Check(Mathf.Abs(roof.lost.xMax-house.Half.x)<.001f && Mathf.Abs(roof.lost.yMin+house.Half.y)<.001f,
+                    model+" lost roof corner ends short of the walls");
+                float clear=roof.lost.center.x, whole=-house.Half.x*.5f;
+                Check(Along(clear,ShotPath.FlatParapet-.05f)==house && Along(whole,ShotPath.FlatParapet-.05f)==house,
+                    model+" let a shot through its parapet");
+                foreach (float x in new[]{clear,whole})
+                {
+                    bool stairs=x>roof.low.x && x<roof.high.x;
+                    Check(Along(x,ShotPath.FlatParapet+.05f)==(stairs ? house : null),
+                        model+(stairs ? " let a shot through its stair head" : " stopped a shot in the air above its flat roof"));
+                }
+                var down=house.ToWorld(roof.lost.center);
+                Check(SameShot(map,down.World(deck+6),down.World(deck-.1f)).Wall==house,model+" has no deck");
+                house.Integrity=.49f;
+                Check(house.Damaged && house.RoofRemains && SameShot(map,down.World(deck+6),down.World(deck-.1f)).Wall==null,
+                    model+" kept the deck over its lost corner");
+            }
         }
 
         internal static void ShotCandidates(Battlefield map)
@@ -1537,15 +3647,18 @@ namespace Siltline.Editor
             Check(!Stops(P(1,0,9),P(1,0,5)) && Stops(P(1,-8),P(1,-2.5f)),
                 "roof loss kept a ceiling or removed a standing wall");
             house.Integrity=0;
-            Check(SameShot(map,P(1,-8),P(1,8)).Wall==null && SameShot(map,P(1,-8,1),P(1,8,1)).Wall==house,
+            // Over the heap a shot is free, even where a stump of the wall stands out of it. Through the heap it is not.
+            float heap=house.Heap.Top, above=heap+1.4f;
+            Check(SameShot(map,P(1,-8,above),P(1,8,above)).Wall==null &&
+                SameShot(map,P(1,-8,.7f*heap),P(1,8,.7f*heap)).Wall==house,
                 "collapse left a tall wall or lost rubble");
-            var cleared=ShotPath.Remaining(map,P(9,0,2.2f),P(-25,0,2.2f),true,.1f,0);
+            var cleared=ShotPath.Remaining(map,P(9,0,above),P(-25,0,2.2f),true,.1f,0);
             Check(cleared.Wall==barn,"rocket stopped at a collapsed house");
             house.Integrity=1;
             Sight(front,flank,false);
             Sight(P(-5,0,6.45f),P(5,0,6.45f),false);
             Sight(P(0,-8),P(0,-2.5f),false);
-            var past=ShotPath.Remaining(map,P(9,0,2.2f),P(-25,0,2.2f),true,.55f,0);
+            var past=ShotPath.Remaining(map,P(9,0,above),P(-25,0,2.2f),true,.55f,0);
             Check(past.Wall==barn && past.Point.Equals(cleared.Point) && past.Bend.Equals(cleared.Bend),
                 "repaired wall behind a rocket changed its remaining arc");
             Check(Stops(P(2.3f,-8,4.5f),P(2.3f,-2.5f,4.5f)),"repair did not restore plaster");
@@ -1598,7 +3711,7 @@ namespace Siltline.Editor
                 }
             }
             foreach (var plan in Architecture.Plans.buildings) Apertures(plan.name);
-            foreach (var model in new[]{"Farm","Mill","Barn","Hangar","Bunker","MGNest","Ruin","Outpost"})
+            foreach (var model in new[]{"Farm","Mill","Barn","Hangar","Bunker","MGNest","Outpost"})
                 Apertures(model);
         }
 
@@ -1606,8 +3719,8 @@ namespace Siltline.Editor
         {
             var map=new Battlefield(flat);
             foreach (var (model,x,z) in new[]{
-                ("Inn",3.48f,-3.81f),("Chapel",2.5f,-2.5f),("Lodge",2.1f,-2.2f),("Bakery",2.05f,-1.95f),
-                ("Drapers",3f,-2.68f),("TownHall",3.2f,-2.86f),("Schoolhouse",2.5f,-2.75f),("Creamery",1.7f,-1.65f),
+                ("Inn",Architecture.Find("Inn").x+.12f,-3.81f),("Chapel",2.5f,-2.5f),("Lodge",Architecture.Find("Lodge").x-.96f,-2.2f),("Bakery",2.05f,-1.95f),
+                ("Drapers",Architecture.Find("Drapers").x-.18f,-2.68f),("TownHall",3.2f,-2.86f),("Schoolhouse",2.5f,-2.75f),("Creamery",1.7f,-1.65f),
                 ("LoomWorks",2.86f,-4.8f),("GoodsHall",2.34f,-4.35f),("Smithy",2.7f,-2.3f)})
             {
                 int id=map.Structures.Count;
@@ -1637,7 +3750,7 @@ namespace Siltline.Editor
             {
                 var room=new Structure(3,model,model,new Vector2(45,48),113,4,map.Routes);
                 Check(room.HasTerrace,"expected a residential or commercial terrace");
-                float deck=room.Floor+Structure.RoofLevel;
+                float deck=room.Floor+room.RoofLevel;
                 Vector3 P(float x,float y) => room.ToWorld(new Vector2(x,.85f)).World(deck+y);
                 var above=P(-.26f,1);
                 var below=P(-.26f,-.55f);
@@ -1660,7 +3773,7 @@ namespace Siltline.Editor
             {
                 p.Position=p.Previous=room.Door;
                 Check(p.Hold(map,room,1),"crew refused "+room.Model);
-                for (int i=0;i<400 && !p.AtPost;i++) p.Step(map,++tick);
+                for (int i=0;i<500 && !p.AtPost;i++) p.Step(map,++tick);
                 Check(p.AtPost,"crew did not reach "+room.Model);
             }
             return tick;
@@ -1672,15 +3785,14 @@ namespace Siltline.Editor
             var map=game.Map;
             var bunker=new Structure(map.Structures.Count,"Bunker","Post",at,37,4,map.Routes,at-Vector2.up*10);
             map.Structures.Add(bunker);
-            float scale=Blueprint.ModelScale(bunker.Model);
-            Vector3 P(float x,float z) => bunker.ToWorld(new Vector2(x*scale,z)).World(.78f);
+            Vector3 P(float x,float z) => bunker.ToWorld(new Vector2(x,z)).World(.78f);
             foreach (float x in new[]{-1.05f,0,1.05f,.52f})
             {
                 var hit=ShotPath.First(map,P(x,8),P(x,0));
                 float depth=x==.52f ? 1.795f : 1.68f;
                 // The back wall is tested first. A jamb must still win the nearer impact.
-                Check(ShotPath.Crosses(map,bunker,P(x,8),P(x,1.74f*scale))==(x==.52f) &&
-                    hit.Wall==bunker && hit.Normal.y==0 && (hit.Point-P(x,depth*scale)).sqrMagnitude<.000001f,
+                Check(ShotPath.Crosses(map,bunker,P(x,8),P(x,1.74f))==(x==.52f) &&
+                    hit.Wall==bunker && hit.Normal.y==0 && (hit.Point-P(x,depth)).sqrMagnitude<.000001f,
                     "bunker slit lost its recess or opened through the wall");
             }
             var a=P(0,10);
@@ -1699,22 +3811,35 @@ namespace Siltline.Editor
             tank.Position=P(0,36).Ground();
             var truck=game.StageCheck(1,Role.Hauler,P(0,17).Ground()).Leader;
             truck.Facing=(P(1,0).Ground()-at).normalized;
-            truck.Position=P(0,17).Ground();
+            // Its last axle crosses the gun's line. Ahead of the wheels a low shot passes under the frame.
+            truck.Position=P(0,17).Ground()+truck.Facing*(AxleLayout.For(truck.Team.Stats).Rear+.7f);
             var gun=new Look(crew[1],tick);
             var launcher=new Look(crew[0],tick);
-            Check(gun.Spot(map,visitor,out bool held,game) && held &&
-                launcher.Spot(map,tank,out bool blocked,game) && !blocked,
+            Check(gun.Spot(map,visitor,visitor.Aperture,out bool held,game) && held &&
+                launcher.Spot(map,tank,tank.Aperture,out bool blocked,game) && !blocked,
                 "the bunker shot missed a crossing plate or the rocket lost its arc");
             truck.Position=P(0,5).Ground();
-            Check(launcher.Spot(map,tank,out blocked,game) && blocked,"the launcher ignored a plate before the arc rose");
+            Check(launcher.Spot(map,tank,tank.Aperture,out blocked,game) && blocked,"the launcher ignored a plate before the arc rose");
             truck.Position+=truck.Facing*3.5f;
             var aim=visitor.Position.World(Skirmish.BodyHeight(map,visitor));
-            Check(!new Look(crew[1],tick,true).Sees(map,truck) && gun.Spot(map,visitor,out held,game) && !held &&
+            Check(!new Look(crew[1],tick,true).Sees(map,truck) && gun.Spot(map,visitor,visitor.Aperture,out held,game) && !held &&
                 ShotPath.Crosses(map,truck,bunker.PortOrigin(1).World(.78f),aim,out _),
                 "an unseen corner changed the crew's aim or stopped being solid");
             truck.Position+=truck.Facing*5;
-            Check(gun.Spot(map,visitor,out held,game) && !held && launcher.Spot(map,tank,out blocked,game) && !blocked,
+            Check(gun.Spot(map,visitor,visitor.Aperture,out held,game) && !held && launcher.Spot(map,tank,tank.Aperture,out blocked,game) && !blocked,
                 "the bunker kept a departed hull across both openings");
+
+            // The top and bottom of the slit mask separate strips of a nearby body.
+            var muzzle=P(0,1.70f);
+            var mark=P(0,2).Ground();
+            visitor.Put(mark);
+            visitor.Facing=(muzzle.Ground()-mark).normalized;
+            visitor.Change=new(visitor.Stance=Stance.Stand);
+            float crown=Skirmish.TorsoHeight(true,Stance.Stand)+ShotPath.ChestToCrown;
+            float spread=.10f*(2-1.70f)/(ShotPath.BunkerFace-1.70f);
+            float expected=ShotPath.VisibleArea(crown-muzzle.y+spread)-ShotPath.VisibleArea(crown-muzzle.y-spread);
+            float area=ShotPath.ShelteredArea(map,visitor,muzzle,-visitor.Facing,visitor.Stance,0,ShotPath.StandingArea);
+            Check(Mathf.Abs(area-expected)<.001f,"bunker slit lost its opening or exposed the whole man");
         }
 
         static void NestContact(Vale flat,Vector2 at)
@@ -1726,7 +3851,9 @@ namespace Siltline.Editor
             map.Silhouette(nest);
             Vector3 Rim(float z,float y=.65f) => nest.ToWorld(new Vector2(0,z)).World(y);
             var front=SameShot(map,Rim(4),Rim(0));
-            Check(front.Wall==nest && nest.ToLocal(front.Point.Ground()).y is >1.36f and <1.4f &&
+            // At the mitre the two chord faces meet one projected half-bag beyond the centreline.
+            float face=ShotPath.NestRadius+Battlefield.BagHalfWidth/Mathf.Cos(ShotPath.NestTurn*.5f);
+            Check(front.Wall==nest && Mathf.Abs(nest.ToLocal(front.Point.Ground()).y-face)<.001f &&
                 !map.ClearSight(at,.65f,Rim(4).Ground(),.65f) && SameShot(map,Rim(4,1.2f),Rim(0,1.2f)).Passed,
                 "the front bags left a seam or blocked a shot above the rim");
             Check(SameShot(map,Rim(-4),Rim(0)).Passed && SameShot(map,Rim(0),Rim(-4)).Passed &&
@@ -1757,32 +3884,31 @@ namespace Siltline.Editor
 
         static void RuinContact(Vale flat,Vector2 at)
         {
-            var map=new Battlefield(flat);
-            var ruin=new Structure(map.Structures.Count,"Ruin","Rubble",at,113,4,map.Routes);
-            map.Structures.Add(ruin);
-            map.Silhouette(ruin);
-            Vector3 P(float x,float z,float y) => ruin.ToWorld(new Vector2(x,z)).World(y);
-            var high=P(-2.78f,4,3.04f);
-            var inside=P(-2.78f,1,3.04f);
-            var seat=SameShot(map,high,inside);
-            Check(seat.Wall==ruin && seat.Material==CoverMaterial.Stone && Mathf.Abs(ruin.ToLocal(seat.Point.Ground()).y-2.6305f)<.001f &&
-                !map.ClearSight(inside.Ground(),inside.y,high.Ground(),high.y),"lost the top brick of a rotated ruin");
-            var a=P(-4,-3.65f,.22f);
-            var b=P(-2,-3.65f,.22f);
-            Check(SameShot(map,a,b).Wall==ruin && !map.ClearSight(a.Ground(),a.y,b.Ground(),b.y) &&
-                SameShot(map,a+Vector3.up,b+Vector3.up).Passed,"the stepped return ended at the old footprint");
-            var open=P(2,4,1.3f);
-            var rear=P(2,-4,1.3f);
-            Check(SameShot(map,open,rear).Passed && map.ClearSight(rear.Ground(),rear.y,open.Ground(),open.y),
-                "ruin filled the missing side");
-            var timber=ShotPath.Toss(map,P(-.08f,.38f,5),P(-.08f,.38f,1),Vector3.up*14);
-            Check(timber.Wall==ruin && timber.Material==CoverMaterial.Timber && timber.Point.y is >1.62f and <1.9f && timber.Normal.y>0,
-                "descending arc missed the middle of the leaning rafter");
-            ruin.Integrity=0;
-            Check(SameShot(map,high,inside).Passed && SameShot(map,P(0,-4,1),P(0,0,1)).Wall==ruin,
-                "collapse kept the broken corner or lost low rubble");
-            ruin.Integrity=1;
-            Check(SameShot(map,high,inside).Point==seat.Point,"repair lost the upper brick");
+            foreach (var model in new[]{"Farm","Tenement","Bunker","MGNest"})
+            {
+                var map=new Battlefield(flat);
+                var b=new Structure(map.Structures.Count,model,"House",at,113,4,map.Routes);
+                map.Structures.Add(b);
+                map.Silhouette(b);
+                float ground=map.Natural(at), reach=b.Half.y+3;
+                bool Stops(float y,float x)
+                {
+                    var from=b.ToWorld(new Vector2(x,-reach)).World(ground+y);
+                    var to=b.ToWorld(new Vector2(x,reach)).World(ground+y);
+                    var hit=SameShot(map,from,to);
+                    Check(hit.Blocked!=map.ClearSight(from.Ground(),from.y,to.Ground(),to.y) && (!hit.Blocked || hit.Wall==b),
+                        $"a shot and a look disagree about {model} at {y} m");
+                    return hit.Blocked;
+                }
+                bool house=b.Shell!=null;
+                float high=b.WallHeight*(house ? .6f : 1)-.05f;
+                Check(!house || Stops(high,.3f),model+" lost its upper wall");
+                b.Integrity=0;
+                Check(!Stops(high,.3f),model+" still stops a shot at the height of its upper wall after it fell");
+                int low=0;
+                for (int i=-5;i<=5;i++) if (Stops(.12f,b.Half.x*i/6)) low++;
+                Check(low>=8,$"only {low} of 11 low shots are stopped by the wreck of {model}");
+            }
         }
 
         static void SlopedWorks()
@@ -1790,7 +3916,7 @@ namespace Siltline.Editor
             var slope=CheckTerrain.Open();
             for (int z=135;z<=145;z++)
             for (int x=20;x<=40;x++)
-                slope.levels[z*(FieldSize.Standard.Width+1)+x]=200+25*(z-140);
+                slope.levels[z*(FieldSize.Standard.Width+1)+x]=checked((short)(200+25*(z-140)));
             var game=new Skirmish(slope);
             var map=game.Map;
             var bunker=new Structure(map.Structures.Count,"Bunker","Post",new Vector2(25,140),37,4,map.Routes);
@@ -1805,7 +3931,7 @@ namespace Siltline.Editor
             var slit=Eye(bunker,1);
             var hit=ShotPath.First(map,slit,bunker.Center.World(slit.y));
             Check(hit.Wall==bunker && Mathf.Abs(bunker.ToLocal(hit.Point.Ground()).y-
-                ShotPath.BunkerBack*Blueprint.ModelScale(bunker.Model))<.001f,"uphill bunker sight hit the lip of the slit");
+                ShotPath.BunkerBack)<.001f,"uphill bunker sight hit the lip of the slit");
             var gun=Eye(nest,0);
             var tip=nest.NestMuzzle.World(map.Natural(nest.Center)+nest.PortHeight(0));
             var low=gun.Ground().World(map.SightBase(gun.Ground(),null)+nest.PortHeight(0));
@@ -1819,10 +3945,12 @@ namespace Siltline.Editor
             // The flank guard sees over the bags but the shared barrel points into them.
             var side=Eye(nest,1);
             var visitor=game.StageCheck(-1,Role.Line,nest.Door).Leader;
-            visitor.Position=nest.ToWorld(new Vector2(-2,-.4f));
+            // Keep the same bearing and clearance in model space as the full-size rim.
+            visitor.Position=nest.ToWorld(new Vector2(-2.5f,-.5f));
             visitor.Stance=Stance.Prone;
             Vector3 Body() => visitor.Position.World(map.SightBase(visitor.Position,null)+Skirmish.BodyHeight(map,visitor));
             var prone=Body();
+            CheckLuck.Next(flank,.05f,.05f); // A well aimed round.
             var rim=game.StageShot(flank,visitor);
             Check(!ShotPath.Crosses(map,nest,side,prone) && rim.Muzzle==tip && rim.WallId==nest.Id &&
                 rim.Strike==Strike.Wall && !rim.Hit && visitor.Injuries==0,"flank sight bypassed the fixed gun's rim");
@@ -1832,7 +3960,10 @@ namespace Siltline.Editor
 
             // Only the diagonal from seat 1 to the barrel crosses this corner.
             var truck=game.StageCheck(-1,Role.Hauler,nest.Door).Leader;
-            var bed=truck.Team.Vehicle.Plates.Hull;
+            // The rearmost part of the truck at the barrel's height.
+            float level=tip.y-map.Natural(nest.Center);
+            var bed=truck.Team.Vehicle.Plates.Fixed.Where(plate=>plate.min.y<level && plate.max.y>level)
+                .OrderBy(plate=>plate.min.x).ThenByDescending(plate=>plate.max.z).First();
             truck.Facing=(nest.ToWorld(Vector2.left)-nest.Center).normalized;
             var corner=nest.ToWorld(new Vector2(-.5f+bed.min.x,1+bed.max.z));
             truck.Position=corner+truck.Facing;
@@ -1844,7 +3975,7 @@ namespace Siltline.Editor
             truck.Position=corner;
             flank.Track(map,++tick,game);
             Check(flank.Target==null && flank.Seen?.Key==visitor.Key && flank.NextRound==reload && flank.Ammo==ammo &&
-                new Look(flank,tick).Spot(map,visitor,out bool held,game) && held &&
+                new Look(flank,tick).Spot(map,visitor,visitor.Aperture,out bool held,game) && held &&
                 new Look(flank,tick,true).Sees(map,visitor),"a plate kept the lock or erased the report during reload");
             flank.Acquire(truck,tick);
             flank.Track(map,++tick,game);
@@ -1859,16 +3990,12 @@ namespace Siltline.Editor
             var blocked=game.StageShot(flank,visitor);
             var flash=tip;
             Check(blocked.Muzzle==side && blocked.Strike==Strike.Armor && blocked.Hit &&
-                blocked.StruckSide==truck.Team.Side && truck.Health==Condition.Dead && visitor.Injuries==0 &&
+                blocked.StruckSide==truck.Team.Side && truck.Mobile && truck.Crew.CabHits==1 && visitor.Injuries==0 &&
                 Mathf.Abs(nest.ToLocal(blocked.Impact.Ground()).y-1)<.001f &&
                 FieldView.Departure(blocked,tip,ref flash)==side && flash==side,
                 "the committed round missed the unarmoured truck or carried through to the visitor");
-            // Retarget a live truck in the same pose. The intercepted round destroyed the first one.
-            truck.Scrapped=true;
-            var replacement=game.StageCheck(-1,Role.Hauler,nest.Door).Leader;
-            replacement.Facing=truck.Facing;
-            replacement.Position=corner;
-            var aimed=game.StageShot(flank,replacement);
+            // Now aim at the same truck in the same pose. One rifle-calibre round does not stop it.
+            var aimed=game.StageShot(flank,truck);
             Check(aimed.Muzzle==side && aimed.Strike==Strike.Armor && aimed.Impact==blocked.Impact &&
                 game.StageShot(crew[0],visitor).Muzzle==tip,
                 "the corner moved or blocked another seat when the gunner changed targets");
@@ -1878,7 +4005,7 @@ namespace Siltline.Editor
             Check(rocket.Weapon==Weapon.Launcher && rocket.Muzzle==Eye(nest,2) && rocket.Bend!=default &&
                 FieldView.Departure(rocket,tip,ref flash)==rocket.Muzzle && flash==rocket.Muzzle,
                 "the side launcher or its flash moved to the shared gun");
-            replacement.Position=corner+replacement.Facing;
+            truck.Position=corner+truck.Facing;
             Check(game.StageShot(flank,visitor).Muzzle==tip,"a departing plate still blocked the shared barrel");
 
             var at=bunker.ToWorld(Vector2.up);
@@ -1889,7 +4016,7 @@ namespace Siltline.Editor
             var seat=nest.ToWorld(Vector2.up*.6f);
             Check(game.ShellLanding(seat,out var open).y==map.Natural(nest.Center) && open==nest,
                 "an open gun position caught a round above its level deck");
-            var nestFront=nest.ToWorld(Vector2.up*1.18f);
+            var nestFront=nest.ToWorld(Vector2.up*ShotPath.NestRadius);
             var bags=game.ShellLanding(nestFront,out var works,launch:true);
             Check(works==nest && bags.y>map.Natural(nest.Center)+1 && game.Detonate(nestFront)==bags && nest.PendingDamage>0,
                 "the nest rim sank to the deck or lost the impact");
@@ -1913,6 +4040,14 @@ namespace Siltline.Editor
             var far=center+Vector2.right*.25f;
             Check(map.ClearSight(at,1.59f,far,.12f) && float.IsNegativeInfinity(map.WallTop(center)) &&
                 float.IsNegativeInfinity(map.WallTop(Vector2.left)),"an empty cell reported overhead cover");
+            // A shell can burst a step beyond the edge of the map, higher or lower than the ground it rakes.
+            foreach (var (inside,way) in new[]{ (new Vector2(at.x,1),Vector2.down),(new Vector2(1,at.y),Vector2.left),
+                (new Vector2(at.x,map.Size.Height-1),Vector2.up),(new Vector2(map.Size.Width-1,at.y),Vector2.right) })
+            {
+                var beyond=inside+2*way;
+                Check(map.ClearWalls(inside.World(1),beyond.World(2)) && map.ClearWalls(beyond.World(1),inside.World(2)),
+                    "a wall stood beyond the edge of the map");
+            }
             map.Fence(Works.Sandbags,center-Vector2.up*4,center+Vector2.up*4);
             float ceiling=map.WallTop(center);
             Check(ceiling>Battlefield.BagHeight &&
@@ -1924,10 +4059,20 @@ namespace Siltline.Editor
                 "the sandbag sight cell hid a grenade on the near side or exposed the far side");
             var from=at.World(Skirmish.BodyHeight(map,rifle));
             var low=target.Position.World(Skirmish.BodyHeight(map,target));
-            var shot=game.StageShot(rifle,target);
-            Check(map.ClearSight(at,1.59f,target.Position,1.59f) && !shot.Hit && shot.Strike==Strike.Ground &&
-                Mathf.Abs(shot.Impact.x-center.x+.228f)<.001f && shot.ImpactNormal==Vector3.left &&
-                target.Injuries==0 && target.Strain==0,"a low shot passed through sandbags or pinned a distant target");
+            // Every round has its own dice. Whatever comes in low ends in the bags and leaves the man behind them alone.
+            int stopped=0;
+            for (int i=0;i<64;i++)
+            {
+                float strain=target.Strain;
+                var shot=game.StageShot(rifle,target);
+                bool bags=Mathf.Abs(shot.Impact.x-center.x+.228f)<.001f;
+                Check(target.Injuries==0 && (!bags || !shot.Hit && shot.Strike==Strike.Ground &&
+                    shot.ImpactNormal==Vector3.left && target.Strain==strain),
+                    "a low shot passed through sandbags or pinned a distant target");
+                if (bags) ++stopped;
+            }
+            Check(map.ClearSight(at,1.59f,target.Position,1.59f) && stopped>24,
+                $"only {stopped} of 64 rounds at a prone man met the sandbags before him");
             target.Stance=Stance.Stand;
             var raised=target.Position.World(Skirmish.BodyHeight(map,target));
             Check(ShotPath.First(map,from,low).Ground && !ShotPath.First(map,from,raised).Blocked &&
@@ -2059,6 +4204,8 @@ namespace Siltline.Editor
             var crew=game.StageCheck(1,Role.Line,ring.Door).People;
             var guard=crew[1];
             int tick=SeatCrew(map,ring,crew[0],guard);
+            // The rest of the squad still stands at the door. Nobody shoots past them.
+            foreach (var p in crew) if (!p.AtPost) p.Put(center-ring.Facing(guard.Post)*30);
             var origin=ring.PortOrigin(guard.Post);
             var approach=origin+ring.Facing(guard.Post)*20;
             var visitor=game.StageCheck(-1,Role.Line,approach).Leader;
@@ -2111,6 +4258,10 @@ namespace Siltline.Editor
                 "covering fire pinned a distant target or changed structural damage");
             var tank=game.StageCheck(-1,Role.Tank,Site(26)).Leader;
             tank.Position=Site(26);
+            var supply=new Section(0,-1,Role.Hauler,"Supply",tank.Position,-1,map,50);
+            supply.Reserve=supply.Capacity;
+            tank.Ammo=0;
+            Check(!tank.CanReceiveFrom(supply.Leader,0) && tank.SupplyReady==Person.HandoverTicks,"handover failed to start");
             foreach (var role in new[]{Role.Tank,Role.IFV})
             {
                 var vehicle=game.StageCheck(1,role,Site(-8)).Leader;
@@ -2118,10 +4269,16 @@ namespace Siltline.Editor
                 for (int i=0;i<8;i++)
                 {
                     var shot=game.StageShot(vehicle,tank);
+                    // Level with an IFV's gun, a timber course stands 8 cm proud of the stone front.
+                    float face=wall.Half.y+(shot.Material==CoverMaterial.Timber ? .08f : 0);
                     Check(shot.Strike==Strike.Wall && shot.WallId==wall.Id && !shot.Hit && shot.StruckVehicle<0 &&
-                        Mathf.Abs(wall.ToLocal(shot.Impact.Ground()).y+wall.Half.y)<.001f &&
-                        shot.ImpactNormal.z<-.99f && tank.PendingArmorDamage==0,"interception reserved a hull hit");
+                        Mathf.Abs(wall.ToLocal(shot.Impact.Ground()).y+face)<.001f &&
+                        shot.ImpactNormal.z<-.99f && tank.PendingArmorDamage==0,
+                        $"interception reserved a hull hit or missed the front: {shot.Strike} {shot.Material} at {wall.ToLocal(shot.Impact.Ground())}, {shot.Impact.y:F2} m up");
                 }
+                Check(tank.UnsafeUntil==0 && tank.ShelterCrewUntil==0 &&
+                    !tank.CanReceiveFrom(supply.Leader,1) && tank.SupplyReady==Person.HandoverTicks,
+                    "blocked fire interrupted a protected crew");
                 vehicle.Position+=Vector2.right*12;
             }
             var guard=game.StageCheck(-1,Role.Guard,wall.Door+Vector2.down*12).Leader;
@@ -2151,23 +4308,29 @@ namespace Siltline.Editor
             var squad=game.StageCheck(1,Role.AntiArmor,at);
             var launcher=squad.Leader;
             var tank=game.StageCheck(-1,Role.Tank,at+Vector2.right*40).Leader;
-            tank.NextRound=int.MaxValue;
-            for (int i=0;i<45 && launcher.FireUntil==0;i++) game.Tick();
+            CheckStage.Silence(tank);
+            int ready=Search(launcher,tank)+Person.ContactInterval+
+                Posture.ChangeTicks(Stance.Stand,Stance.Crouch)+launcher.ATWeapon.SettleTicks;
+            for (int i=0;i<ready && launcher.FireUntil==0;i++) game.Tick();
             Check(launcher.FireUntil>game.Ticks,"missing launch before redirect");
             var here=launcher.Position;
             squad.LastOrder=1;
             Check(launcher.Accept(game.Map,here,1),"hold after launch rejected");
-            for (int i=0;i<16;i++) game.Tick();
+            game.AdvanceTicks(16);
             Check((launcher.Position-here).sqrMagnitude<.1f && launcher.Duty!=Duty.SeekingShelter,
                 "automatic fallback overrode a newer hold");
 
             game=new Skirmish(flat);
             var source=game.StageCheck(1,Role.Tank,at).Leader;
             tank=game.StageCheck(-1,Role.Tank,at+Vector2.right*28).Leader;
-            source.NextRound=tank.NextRound=int.MaxValue;
+            CheckStage.Silence(source);
+            CheckStage.Silence(tank);
+            // Trophy has its own check. These rockets have to reach the plate.
+            source.Crew.InterceptorsSpent=VehicleCrew.TrophyLoad;
             Shot shot=default;
             for (int i=0;i<64 && !shot.Hit;i++) shot=game.StageShot(source,tank);
             Check(shot.Hit && shot.LandingTick>game.Ticks+2,"missing in-flight hit");
+            Check(tank.UnsafeUntil==0 && tank.ShelterCrewUntil==0,"the crew reacted before the shot arrived");
             var posed=new Shot(shot,shot.Muzzle+Vector3.right*4,shot.Impact-Vector3.right*4);
             Check(shot.Vehicle==source.Team.Id && shot.StruckVehicle==tank.Key &&
                 posed.LandingTick==shot.LandingTick && posed.BlastRound==shot.BlastRound,
@@ -2177,12 +4340,14 @@ namespace Siltline.Editor
             game.Tick();
             Check(tank.Injuries==8 && tank.DamageTick==shot.LandingTick && tank.PendingArmorDamage==0,
                 "hit did not resolve on arrival");
+            Check(tank.UnsafeUntil==game.Ticks+Person.QuietTicks,"a plate hit left the crew free to reload");
             Check(tank.ImpactWeapon==shot.Weapon && tank.ImpactDirection.x>.9f,"missing directional impact cue");
 
             source.Facing=Vector2.right;
             source.TurretFacing=Vector2.up;
             var slow=game.StageHullHit(source,Weapon.Launcher,Vector2.up);
-            var fast=game.StageHullHit(source,Weapon.Autocannon,Vector2.up);
+            // An autocannon only gets through at the back.
+            var fast=game.StageHullHit(source,Weapon.Autocannon,Vector2.left);
             Check(source.PendingArmorDamage==slow.ArmorDamage+fast.ArmorDamage,"staged flights skipped the reservation");
             while (game.Ticks<fast.LandingTick) game.Tick();
             Check(source.PendingArmorDamage==10 && source.Injuries==1,"turret facing changed a side hit or spent both reservations");
@@ -2201,7 +4366,7 @@ namespace Siltline.Editor
             Check(source.Health==Condition.Dead && source.PendingArmorDamage==0 && source.DamageTick==game.Ticks,
                 "rear rocket failed to finish the tank on contact");
 
-            foreach (var role in new[]{Role.Warden,Role.IFV,Role.AFV})
+            foreach (var role in new[]{Role.Sokol,Role.IFV,Role.AFV})
             {
                 var duel=new Skirmish(flat);
                 var light=duel.StageCheck(1,role,at).Leader;
@@ -2214,6 +4379,40 @@ namespace Siltline.Editor
                 Check(light.LethalHitPending && light.Injuries==0,role+" failed to reserve an exposed side hit");
                 duel.Tick();
                 Check(light.Health==Condition.Dead && light.PendingArmorDamage==0,role+" failed to settle a side hit");
+            }
+
+            var rebels=new Skirmish(flat,new MatchRules(BattleMode.Conquest,thornFaction:Faction.FreeTowns));
+            var mrap=rebels.StageCheck(1,Role.AFV,at).Leader;
+            mrap.Facing=Vector2.up;
+            CheckStage.Silence(mrap);
+            var operatorAT=rebels.StageCheck(-1,Role.AntiArmor,at+Vector2.right*26).Leader;
+            for (int round=1;round<=2;round++)
+            {
+                Shot rocket=default;
+                for (int attempt=0;attempt<64 && !rocket.Hit;attempt++) rocket=rebels.StageShot(operatorAT,mrap);
+                Check(rocket.Hit && rocket.Launcher==LauncherSpec.RPG7,"Rebel AT team failed to hit with its RPG-7");
+                while (rebels.Ticks<=rocket.LandingTick) rebels.Tick();
+                Check(round==1 ? mrap.Health!=Condition.Dead && mrap.Team.Durability-mrap.Injuries==2 :
+                    mrap.Health==Condition.Dead,$"MRAP after RPG-7 hit {round}: {mrap.Health}, {mrap.Injuries} damage");
+            }
+
+            // Check each one-man launcher against both flanks and the rear.
+            foreach (var role in new[]{Role.Sokol,Role.IFV,Role.AFV})
+            foreach (var tube in new[]{LauncherSpec.RPG7,LauncherSpec.AT4,LauncherSpec.RPG26,LauncherSpec.PF89})
+            foreach (var from in new[]{Vector2.right,Vector2.left,Vector2.down})
+            {
+                var duel=new Skirmish(flat);
+                var hull=duel.StageCheck(1,role,at).Leader;
+                hull.Facing=Vector2.up;
+                for (int round=1;round<=2;round++)
+                {
+                    var hit=duel.StageHullHit(hull,Weapon.Launcher,from,tube);
+                    while (duel.Ticks<=hit.LandingTick) duel.Tick();
+                    // A battery's crew may leave a badly hit hull. It still stands and can be taken.
+                    Check((hull.Health==Condition.Dead)==(round==2) && (round==2 || hull.Injuries>0 && (hull.Crew.Wounded==1 || hull.Crew.TrackBroken)),
+                        $"{role} after round {round} of {tube.Name} from {from}: {hull.Injuries} of {hull.Team.Durability}, {hull.Crew.Wounded} hurt, {hull.Crew.Drive}");
+                    if (!hull.Mobile) break;
+                }
             }
 
             ChangingCover(flat,at);
@@ -2229,17 +4428,27 @@ namespace Siltline.Editor
 
         static void HiddenPlate(Vale flat,Vector2 at)
         {
-            var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
-            var gun=game.StageCheck(1,Role.Tank,at).Leader;
-            var tank=game.StageCheck(-1,Role.Tank,at+Vector2.right*60).Leader;
-            var truck=game.StageCheck(-1,Role.Hauler,at+Vector2.right*35).Leader;
-            gun.NextRound=tank.NextRound=truck.NextRound=int.MaxValue;
-            gun.Previous=gun.Position=at;
-            tank.Previous=tank.Position=at+Vector2.right*60;
-            truck.Previous=truck.Position=at+Vector2.right*35;
-            truck.Facing=truck.PreviousFacing=Vector2.up;
-            foreach (var team in game.Sections(1)) team.Isolated=true;
-            var shot=game.StageShot(gun,tank);
+            Skirmish game;
+            Person gun,tank,truck;
+            Shot shot;
+            // Every gunner has his own dice. Take the first whose round the truck really stands in the way of.
+            int stage=0;
+            do
+            {
+                game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
+                game.StageEncounter(stage);
+                gun=game.StageCheck(1,Role.Tank,at).Leader;
+                tank=game.StageCheck(-1,Role.Tank,at+Vector2.right*60).Leader;
+                truck=game.StageCheck(-1,Role.Hauler,at+Vector2.right*35).Leader;
+                foreach (var hull in new[]{gun,tank,truck}) CheckStage.Silence(hull);
+                gun.Previous=gun.Position=at;
+                tank.Previous=tank.Position=at+Vector2.right*60;
+                truck.Previous=truck.Position=at+Vector2.right*35;
+                truck.Facing=truck.PreviousFacing=Vector2.up;
+                foreach (var team in game.Sections(1)) team.Isolated=true;
+                shot=game.StageShot(gun,tank);
+            }
+            while (shot.StruckVehicle!=truck.Key && ++stage<8);
             void Hidden()
             {
                 var cue=game.Shots[0];
@@ -2307,20 +4516,36 @@ namespace Siltline.Editor
                     Check(!Across(p,-2,2.35f) && Across(p,-2,1.3f),"a wreck retained freight or lost its chassis");
                 }
                 if (p.Team.Vehicle.Model!="Tank") continue;
-                var hit=Fire(p,P(4,2.5f,-1),P(-4,2.5f,1));
-                Check(hit.Contact==p && hit.Normal==forward.World(0) && Across(p,2.06f,2.5f) &&
-                    Fire(p,P(4,2.5f,-1),P(-4,2.5f,1),.85f).Passed,"turret missed the oblique entry or hit behind the shell");
+                // Just under the fitted turret's roof, and just behind its front plate.
+                var plates=p.Team.Vehicle.Plates;
+                float roof=plates.Turret.max.y-.18f, nose=plates.Pivot.x+plates.Turret.max.x-.11f;
+                var hit=Fire(p,P(4,roof,-1),P(-4,roof,1));
+                Check(hit.Contact==p && hit.Normal==forward.World(0) && Across(p,nose,roof) &&
+                    Fire(p,P(4,roof,-1),P(-4,roof,1),.85f).Passed,"turret missed the oblique entry or hit behind the shell");
                 p.TurretFacing=left;
-                Check(!Across(p,2.06f,2.5f) && Across(p,0,2.5f),"turning the turret left its front plate behind");
+                Check(!Across(p,nose,roof) && Across(p,0,roof),"turning the turret left its front plate behind");
             }
         }
 
         static void NearbyVehicles(Vale flat,Vector2 at)
         {
+            var pass=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
+            var parked=pass.StageCheck(-1,Role.Hauler,at+Vector2.right*30).Leader;
+            parked.Position=parked.Previous=at+Vector2.right*30;
+            parked.Facing=Vector2.right;
+            var muzzle=(at+Vector2.up*2.5f).World(1.5f);
+            var round=new Shot(muzzle,muzzle+Vector3.right*120,1,0,false,true,Weapon.MountedGun,Strike.Pass);
+            pass.StageFlight(round,null);
+            pass.Tick();
+            Check(parked.UnsafeUntil==0,"the crew heard a round before it passed");
+            pass.Tick();
+            Check(parked.UnsafeUntil==pass.Ticks+Person.QuietTicks && parked.ShelterCrewUntil==parked.UnsafeUntil &&
+                parked.Crew.CabHits==0 && pass.Ticks<round.LandingTick,"a close pass failed to interrupt the crew in flight");
             var game=new Skirmish(flat);
             var edge=game.StageCheck(-1,Role.Hauler,at+Vector2.right*22).Leader;
             var far=game.StageCheck(1,Role.Tank,at+Vector2.right*60).Leader;
-            var axis=-edge.Team.Vehicle.Plates.Hull.min.Ground();
+            var plates=edge.Team.Vehicle.Plates;
+            var axis=-plates.Envelope.min.Ground();
             edge.Facing=new Vector2(axis.x,-axis.y).normalized;
             edge.Position=at+new Vector2(24.5f,10);
             var corner=edge.Position-Vector2.right*(axis.magnitude-.02f);
@@ -2333,8 +4558,9 @@ namespace Siltline.Editor
                 "shot corridor lost a rotated or vertical contact or clipped a blast");
             edge.Wound(false,game.Ticks);
             Check(game.ShotHulls(corner,at).Contains(edge),"fresh wreck vanished from the reverse query");
-            var start=edge.Position.World(4);
-            var end=edge.Position.World(.1f);
+            var cab=edge.Position+edge.Facing*plates.Hull.center.x;
+            var start=cab.World(4);
+            var end=cab.World(.1f);
             ShotPath Drop() => ShotPath.Toss(game.Map,start,end,default,hulls:game.ShotHulls(edge.Position,edge.Position));
             var hit=Drop();
             Check(hit.Contact==edge && hit.Normal==Vector3.up && hit.Point.y>2,"falling grenade missed a wreck roof");
@@ -2348,12 +4574,11 @@ namespace Siltline.Editor
             foreach (var (wreck,clear,unload) in new[]{(false,false,false),(true,false,false),
                 (false,true,false),(true,true,false),(false,true,true)})
             {
-                var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
-                game.StageEncounter(0);
+                var game=flat.Encounter(versus:true);
                 var gun=game.StageCheck(1,Role.Tank,at).Leader;
                 var tank=game.StageCheck(-1,unload ? Role.AFV : Role.Tank,at+Vector2.right*42).Leader;
                 var truck=game.StageCheck(1,Role.Hauler,at+Vector2.right*20).Leader;
-                gun.NextRound=tank.NextRound=truck.NextRound=int.MaxValue;
+                foreach (var hull in new[]{gun,tank,truck}) CheckStage.Silence(hull);
                 gun.Previous=gun.Position=at;
                 truck.Previous=truck.Position=at+Vector2.right*20+(unload ? Vector2.up*2 : default);
                 if (unload) truck.Facing=truck.PreviousFacing=Vector2.up;
@@ -2363,15 +4588,19 @@ namespace Siltline.Editor
                 if (wreck) truck.Wound(false,game.Ticks);
                 var rocket=ShotPath.Remaining(game.Map,from,aim,true,0,0,game,gun,tank);
                 Check(!rocket.Hull,"a rocket clearing the intervening truck hit its chassis");
+                // Price the clear lane against the intended plate. The intervening truck has its own armour.
+                var plate=ShotPath.Remaining(game.Map,from,aim,false,0,0,target:tank,checkTarget:true);
                 var shot=new Shot(from,aim,1,game.Ticks,true,true,Weapon.Cannon,Strike.Armor,
-                    shooter:gun.Team.Id,struckVehicle:tank.Key);
+                    shooter:gun.Team.Id,struckVehicle:tank.Key,path:plate,caliber:gun.Team.Vehicle.MainCaliber);
+                Check(plate.Contact==tank && shot.ArmorDamage>0,"missing direct hit in the unblocked lane");
                 game.StageFlight(shot,tank);
                 game.Tick();
                 var stopped=game.Shots[0];
                 Check(stopped.Strike==Strike.Armor && stopped.StruckSide==1 &&
                     stopped.StruckVehicle==truck.Team.Id && stopped.ImpactNormal==Vector3.left &&
                     stopped.LandingTick<shot.LandingTick && tank.PendingArmorDamage==0 &&
-                    truck.PendingArmorDamage==shot.ArmorDamage,"interception failed to transfer the hit to the incoming face");
+                    truck.PendingArmorDamage==stopped.ArmorDamage && stopped.ArmorDamage>0,
+                    "interception failed to transfer the hit to the incoming face");
                 game.Viewer=-1;
                 Check(game.Shots[0].StruckVehicle==truck.Key,"defender mistook the intervening truck for a friendly unit");
                 if (clear)
@@ -2403,29 +4632,33 @@ namespace Siltline.Editor
         {
             foreach (bool dive in new[]{false,true})
             {
-                var game=new Skirmish(flat);
-                game.StageEncounter(0);
+                var game=flat.Encounter();
                 var map=game.Map;
-                var ruin=new Structure(map.Structures.Count,"Ruin","Rubble",at+Vector2.right*103,0,4,map.Routes);
+                var ruin=new Structure(map.Structures.Count,"Farm","House",at+Vector2.right*103,0,4,map.Routes);
                 map.Structures.Add(ruin);
                 var squad=game.StageCheck(-1,Role.Sniper,at+Vector2.right*90);
                 var target=squad.Leader;
                 target.Previous=target.Position=at+Vector2.right*90;
                 squad.People[1].Position=target.Position-Vector2.up*8;
-                foreach (var p in squad.People) p.NextRound=int.MaxValue;
+                squad.People.HoldShots();
                 var aim=target.Position.World(Skirmish.BodyHeight(map,target));
                 var shot=new Shot(at.World(2.1f),aim,1,game.Ticks,true,true,Weapon.Cannon,Strike.Person);
                 game.StageFlight(shot,target);
                 // Lose every witness after launch. Physics still follows the original ray.
                 foreach (var team in game.Sections(1)) team.Isolated=true;
-                if (dive) target.Dive(map,target.Position-Vector2.up,game.Ticks);
+                // Already running, he leaves the line of fire before it gets there.
+                if (dive)
+                {
+                    target.Velocity=Vector2.up*4;
+                    target.Dive(map,target.Position-Vector2.up,game.Ticks+60,game.Ticks);
+                }
                 else target.Position+=Vector2.up*.12f;
                 while (game.Ticks<game.AllShots[0].LandingTick) game.Tick();
                 var landed=game.AllShots[0];
                 Check(Mathf.Abs(landed.Impact.z-aim.z)<.001f && landed.Muzzle==shot.Muzzle,"shell followed a moving soldier");
                 if (dive)
-                    Check(target.Position.y>aim.z+3 && target.Injuries==0 && !landed.Hit &&
-                        landed.WallId==ruin.Id && landed.Impact.x>aim.x,"a clear dive did not pass the shell on to the ruin");
+                    Check(target.Position.y>aim.z+Person.DiveGap && target.Injuries==0 && !landed.Hit &&
+                        landed.WallId==ruin.Id && landed.Impact.x>aim.x,"a clear dive did not pass the shell on to the house behind");
                 else Check(landed.Strike==Strike.Person && target.Injuries==1 && target.InjuryTick==shot.LandingTick &&
                     game.Shots[0].DepartureOnly && !game.Shots[0].Hit,
                     "an overlapping shoulder escaped, delayed the strike or exposed an unseen hit");
@@ -2436,21 +4669,25 @@ namespace Siltline.Editor
         {
             foreach (var role in new[]{Role.Tank,Role.IFV,Role.AntiArmor})
             {
-                var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
-                game.StageEncounter(0);
+                var game=flat.Encounter(versus:true);
                 var team=game.StageCheck(1,role,at);
                 var gun=team.Leader;
                 var tank=game.StageCheck(-1,Role.Tank,at+Vector2.right*54).Leader;
                 var other=game.StageCheck(-1,Role.IFV,at+new Vector2(26,18)).Leader;
-                game.StageCheck(1,Role.Hauler,at+Vector2.up*12).Leader.NextRound=int.MaxValue;
+                CheckStage.Silence(game.StageCheck(1,Role.Hauler,at+Vector2.up*12).Leader);
                 foreach (var p in team.People) p.NextRound=p.NextThrow=int.MaxValue;
-                tank.NextRound=other.NextRound=int.MaxValue;
+                CheckStage.Silence(tank);
+                CheckStage.Silence(other);
+                // A seeker follows a crew that backs away, so this one has lost a track.
+                game.StageStop(tank.Team);
+                // An autocannon only gets through at the back.
+                if (role==Role.IFV) tank.Facing=tank.PreviousFacing=Vector2.right;
                 gun.Acquire(tank,game.Ticks);
                 gun.NextCheck=int.MaxValue;
-                Shot shot=default;
-                for (int i=0;i<64 && !shot.Hit;i++) shot=game.StageShot(gun,tank);
+                CheckLuck.Next(gun,.05f,.05f); // A good loader, a good aim and a live fuse.
+                var shot=game.StageShot(gun,tank);
                 int index=game.Shots.Count-1;
-                Check(shot.ArmorDamage>0 && shot.FlightTicks>3,role+" missing committed hit");
+                Check(shot.Hit && shot.ArmorDamage>0 && shot.FlightTicks>3,role+" missing committed hit");
                 game.Tick();
                 var order=new BattleOrder(Request.ForceTarget,value:other.Key){Teams=new(){game.Groups[team.Id]}};
                 Check(gun.Target==tank && order.Apply(game).Ok,role+" could not redirect fire");
@@ -2460,13 +4697,13 @@ namespace Siltline.Editor
                 Check(hold.Apply(game).Ok && gun.Target==null,role+" did not hold fire");
                 while (game.Ticks<shot.LandingTick-1) game.Tick();
                 Check(tank.PendingArmorDamage==shot.ArmorDamage && tank.Injuries==0,role+" cancelled a round on hold");
-                gun.Wound(true,game.Ticks,damage:Profile.Durability(role));
+                gun.Wound(true,game.Ticks,damage:gun.Team.Durability);
                 game.Tick();
                 var landed=game.Shots[index];
                 Check(!gun.Mobile && tank.DamageTick==shot.LandingTick && tank.Injuries==shot.ArmorDamage &&
                     tank.PendingArmorDamage==0 && other.PendingArmorDamage==0 && other.Injuries==0,
                     role+" lost or transferred damage when the gun fell silent");
-                Check(landed.StruckVehicle==tank.Key && landed.ImpactNormal==Vector3.left &&
+                Check(landed.StruckVehicle==tank.Key && landed.ImpactNormal==(gun.Seeker ? Vector3.up : Vector3.left) &&
                     landed.Muzzle==shot.Muzzle && (landed.Impact-shot.Impact).sqrMagnitude<.000001f &&
                     (landed.Bend-shot.Bend).sqrMagnitude<.000001f && landed.LandingTick==shot.LandingTick,
                     role+" changed the launch, trajectory or struck plate");
@@ -2479,12 +4716,70 @@ namespace Siltline.Editor
             }
         }
 
+        static void KineticRicochets(Vale flat,Vector2 at)
+        {
+            // A tilted plane with normal (0,1,1) swaps and negates y and z.
+            var n=new Vector3(0,1,1).normalized;
+            var ray=new Vector3(3,-1,0).normalized;
+            Check(Laws.Glance(ray,n,out var exit)>0 && (exit-new Vector3(ray.x,0,-ray.y)).sqrMagnitude<1e-10f &&
+                Laws.Glance(new Vector3(1,-1,0).normalized,Vector3.up,out _)==0 &&
+                Laws.Glance(-n,n,out _)==0 && Laws.Glance(exit,n,out _)==0,"kinetic reflection or forward limit");
+
+            var game=flat.Encounter();
+            var tank=game.StageCheck(1,Role.Tank,at).Leader;
+            CheckStage.Silence(tank);
+            foreach (byte bore in new byte[]{23,25,30,115,120,125})
+            {
+                var (from,to)=game.GrazeLane(tank.Team.Vehicle.Plates,at,tank.Facing,1);
+                int index=game.Shots.Count;
+                game.StageFlight(new Shot(from,to,-1,game.Ticks+1,true,true,bore<=30 ? Weapon.Autocannon : Weapon.Cannon,
+                    Strike.Armor,struckVehicle:tank.Team.Id,caliber:bore),tank);
+                do game.Tick(); while (game.Ticks<game.Shots[index].LandingTick);
+                var hit=game.Shots[index];
+                var leg=hit.Deflection.normalized;
+                var incident=hit.ImpactTangent.normalized;
+                Check(hit.Kinetic && hit.Deflected && !hit.Hit && hit.Charge==null && tank.Injuries==0 && tank.PendingArmorDamage==0 &&
+                    Vector3.Dot(leg,incident)>0 && Mathf.Abs(Vector3.Dot(leg+incident,hit.ImpactNormal))<.001f &&
+                    new Shot(hit).Deflection==default,$"{bore} mm graze, leg {hit.Deflection:F3}, damage {tank.Injuries}");
+            }
+
+            // Send a round off a tilted top plate. Effects must receive one metal strike on the landing tick.
+            var lip=at.World(game.Map.Natural(at)+tank.Team.Vehicle.Plates.Envelope.max.y);
+            var slope=new ShotPath { Contact=tank,Normal=n,Point=lip,HitPart=HullPart.Turret };
+            Shot Round(Weapon weapon,byte bore,bool blast=false) => new(lip+exit*20,lip,-1,game.Ticks,true,true,
+                weapon,Strike.Armor,blastRound:blast,struckVehicle:tank.Team.Id,path:slope,caliber:bore);
+            var cue=game.Impact(Round(Weapon.Autocannon,30),tank,null,false);
+            int tick=cue.LandingTick;
+            Check(cue.Deflected && cue.Strike==Strike.Armor && cue.ImpactNormal==n && cue.StruckVehicle==tank.Team.Id &&
+                Vector3.Dot(cue.Deflection.normalized,-ray)>.999f &&
+                new FieldEffects.FrameEvents(tick-1,tick-1,tick,tick).Impact(cue) &&
+                !new FieldEffects.FrameEvents(tick,tick,tick+1,tick+1).Impact(cue),"lost or repeated the tilted plate spark");
+
+            Check(Round(Weapon.Autocannon,30,true) is { Kinetic:false,ArmorDamage:1 } &&
+                Round(Weapon.Cannon,100) is { Kinetic:false,ArmorDamage:2 } &&
+                Round(Weapon.Cannon,120,true) is { Kinetic:false,ArmorDamage:2 } &&
+                !Round(Weapon.Cannon,73).Kinetic && !Round(Weapon.Cannon,0).Kinetic &&
+                !Round(Weapon.Autocannon,0).Kinetic && !Round(Weapon.Launcher,125).Kinetic,
+                "a shell, launcher or missing bore was treated as a penetrator");
+
+            // A slightly steeper dart clears the same side plate while still travelling forward.
+            var side=Vector2.Perpendicular(tank.Facing).World(0);
+            var point=at.World(1);
+            var path=new ShotPath { Contact=tank,Normal=side,Point=point };
+            var dart=new Shot(point+side*2.5f+tank.Facing.World(0)*20,point,-1,game.Ticks,true,true,
+                Weapon.Cannon,Strike.Armor,path:path,caliber:120);
+            Check(dart.ArmorDamage>0 && !game.Impact(dart,tank,null,false).Deflected &&
+                tank.Injuries==dart.ArmorDamage,"a penetrating dart skipped its damage");
+        }
+
         static void Ricochets(Vale flat,Vector2 at)
         {
-            var game=new Skirmish(flat);
-            game.StageEncounter(0);
+            KineticRicochets(flat,at);
+            var game=flat.Encounter();
             var tank=game.StageCheck(1,Role.Tank,at).Leader;
-            tank.NextRound=int.MaxValue;
+            CheckStage.Silence(tank);
+            // Let the rocket reach the plate instead of Trophy.
+            tank.Crew.InterceptorsSpent=VehicleCrew.TrophyLoad;
             foreach (var weapon in new[]{Weapon.MountedGun,Weapon.Cannon,Weapon.Launcher,Weapon.Autocannon})
             {
                 int index=game.Shots.Count;
@@ -2539,8 +4834,12 @@ namespace Siltline.Editor
             }
             // The incoming trace indexed this tick before the crossing squad was placed.
             cross.IndexPeople();
+            var gun=cross.StageCheck(-1,Role.Tank,shot.Muzzle.Ground()).Leader;
             var skip=cross.Impact(new Shot(shot.Muzzle,contact.Point,-1,1,true,true,Weapon.Cannon,
-                Strike.Armor,path:contact),target,null,false);
+                Strike.Armor,path:contact),target,null,false,shooter:gun);
+            Check(cross.BattleEvents.Count==1 && cross.BattleEvents[0].Actor.Key==gun.Key &&
+                cross.BattleEvents[0].Victim.Key==line.People[0].Key && cross.BattleEvents[0].Weapon==Weapon.Cannon,
+                "Deflection lost credit for the friendly hit");
             Check(skip.DeflectionStopped && line.People[0].Injuries==1 && line.People[1].Injuries==0 &&
                 target.Injuries==0,$"friendly crossing did not stop the deflection at the first body {contact.Point:F2} {skip.Deflection:F2}");
         }
@@ -2549,11 +4848,10 @@ namespace Siltline.Editor
         {
             foreach (var profile in Profile.Orders)
             {
-                if (Profile.Retired(profile.Family) || profile.Human || Profile.Armored(profile.Family)) continue;
-                var game=new Skirmish(flat);
-                game.StageEncounter(0);
+                if (Profile.Retired(profile.Family) || profile.Human || profile.VehicleFor(Faction.Frontier).Armored) continue;
+                var game=flat.Encounter();
                 var crew=game.StageCheck(1,Role.AntiArmor,at);
-                foreach (var p in crew.People) p.NextRound=int.MaxValue;
+                crew.People.HoldShots();
                 var vehicle=game.StageCheck(-1,profile,at+Vector2.right*38).Leader;
                 Shot shot=default;
                 for (int i=0;i<64 && !shot.Hit;i++) shot=game.StageShot(crew.Leader,vehicle);
@@ -2563,6 +4861,7 @@ namespace Siltline.Editor
                 if (profile==Profile.FieldBus) vehicle.Position-=Vector2.right;
                 while (game.Ticks<shot.LandingTick-1) game.Tick();
                 Check(vehicle.Mobile && vehicle.Injuries==0,profile.Name+" lost before contact");
+                CheckLuck.Next(crew.Leader,.05f); // Now and then a fuse fails.
                 if (profile==Profile.FieldBus)
                     Check(game.Shots[index].Impact.x<shot.Impact.x-.5f && game.Shots[index].LandingTick==shot.LandingTick,
                         "approaching bus took the rocket inside its former front plate");
@@ -2573,12 +4872,14 @@ namespace Siltline.Editor
                 var state=game.StateHash();
                 game.Impact(shot,vehicle,null,false);
                 Check(game.StateHash()==state,profile.Name+" wreck consumed an injury roll or a second loss");
+                var kill=game.BattleEvents.Single(e=>e.Kind==BattleOutcome.VehicleDestroyed && e.Victim.Key==vehicle.Key);
+                Check(kill.Tick==shot.LandingTick && kill.Actor.Key==crew.People[shot.Slot].Key &&
+                    kill.Weapon==Weapon.Launcher,profile.Name+" lost the launcher crew in flight");
             }
 
             foreach (bool scrapped in new[]{false,true})
             {
-                var game=new Skirmish(flat);
-                game.StageEncounter(0);
+                var game=flat.Encounter();
                 var bus=game.StageCheck(1,Profile.FieldBus,at+Vector2.right*38).Leader;
                 var shot=game.StageHullHit(bus,Weapon.Launcher,Vector2.left);
                 while (game.Ticks<shot.LandingTick-1) game.Tick();
@@ -2607,13 +4908,17 @@ namespace Siltline.Editor
             // This lane crosses the door, misses the stairs and exits a rear breach.
             Vector2 Lane(float z) => farm.ToWorld(new Vector2(.2f,z));
             var tank=game.StageCheck(-1,Role.Tank,Lane(19)).Leader;
-            game.StageCheck(1,Role.Hauler,Lane(19)+Vector2.right*12).Leader.NextRound=int.MaxValue;
-            tank.NextRound=int.MaxValue;
+            CheckStage.Silence(game.StageCheck(1,Role.Hauler,Lane(19)+Vector2.right*12).Leader);
+            CheckStage.Silence(tank);
             tank.Position=Lane(19);
             tank.Facing=new Vector2(.37f,-.929f).normalized;
             var muzzle=Lane(-27).World(1.9f);
             var aim=Skirmish.HullPoint(map,tank,muzzle,tank.Position.World(1.9f));
-            var shot=new Shot(muzzle,aim,1,game.Ticks,true,true,Weapon.Cannon,Strike.Armor,struckVehicle:tank.Key);
+            // Reserve the oblique bow strike that a clear doorway would allow.
+            var plate=new ShotPath { Contact=tank, Point=aim, Normal=tank.Facing.World(0) };
+            var shot=new Shot(muzzle,aim,1,game.Ticks,true,true,Weapon.Cannon,Strike.Armor,
+                struckVehicle:tank.Key,path:plate,caliber:120);
+            Check(shot.ArmorDamage>0,"the clear bow shot could not penetrate");
             game.StageFlight(shot,tank);
             game.Tick();
             var blocked=game.Shots[0];
@@ -2649,12 +4954,13 @@ namespace Siltline.Editor
         {
             var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
             var tank=game.StageCheck(-1,Role.Tank,at+Vector2.up*54).Leader;
-            game.StageCheck(1,Role.Hauler,at+new Vector2(12,54)).Leader.NextRound=int.MaxValue;
-            tank.NextRound=int.MaxValue;
+            CheckStage.Silence(game.StageCheck(1,Role.Hauler,at+new Vector2(12,54)).Leader);
+            CheckStage.Silence(tank);
             tank.Position=at+Vector2.up*54;
             tank.Facing=Vector2.down;
-            var muzzle=at.World(2.1f);
-            var aim=Skirmish.HullPoint(game.Map,tank,muzzle,tank.Position.World(2.1f));
+            // Level with the hull. A falling line would meet the ground before the second house.
+            var muzzle=at.World(1.5f);
+            var aim=Skirmish.HullPoint(game.Map,tank,muzzle,tank.Position.World(1.5f));
             var rocket=new Shot(muzzle,aim,1,game.Ticks,true,true,Weapon.Launcher,Strike.Armor,struckVehicle:tank.Key);
             game.StageFlight(rocket,tank);
             game.Tick();
@@ -2738,8 +5044,10 @@ namespace Siltline.Editor
 
         static void ShellSurfaces(Vale flat)
         {
+            RoofBreach(flat);
             var game=new Skirmish(flat);
             var house=game.Structures[0];
+            house.Desert=false; // This one needs a pitched roof.
             var at=house.ToWorld(Vector2.right);
             var corner=house.ToWorld(new Vector2(2.3f,-2));
             var pitch=game.ShellLanding(corner,out _);
@@ -2785,14 +5093,122 @@ namespace Siltline.Editor
             Check(stairs==terrace && step.y<deck.y-.55f && step.y>deck.y-Structure.Upstairs,
                 "mortar sealed the open hatch or fell through the flight of stairs");
 
-            var ruin=new Structure(game.Structures.Count,"Ruin","Rubble",new Vector2(25.5f,157.5f),113,4,game.Map.Routes);
+            var ruin=new Structure(game.Structures.Count,"Farm","Rubble",new Vector2(25.5f,157.5f),113,4,game.Map.Routes,fallen:true);
             game.Map.Structures.Add(ruin);
-            var brick=ruin.ToWorld(new Vector2(-2.78f,2.4f));
-            var bare=ruin.ToWorld(new Vector2(2,0));
-            var parapet=game.ShellLanding(brick,out var wall,launch:true);
-            Check(wall==ruin && parapet.y>game.Map.Natural(ruin.Center)+3 && game.Detonate(brick)==parapet &&
-                game.ShellLanding(bare,out var floor).y==game.Map.Elevation(bare) && floor==ruin,
-                "overhead burst missed the high brick or filled the open ruin");
+            game.Map.Silhouette(ruin);
+            int top=0;
+            for (int i=0;i<ruin.Fallen.Length;i+=6)
+                if (ruin.Fallen[i+4]>ruin.Fallen[top+4]) top=i;
+            var peak=ruin.ToWorld(new Vector2(ruin.Fallen[top]+ruin.Fallen[top+3],ruin.Fallen[top+2]+ruin.Fallen[top+5])*.5f);
+            var stump=game.ShellLanding(peak,out var wall,launch:true);
+            Check(wall==null && Mathf.Abs(stump.y-game.Map.Natural(ruin.Center)-ruin.Fallen[top+4])<.01f && game.Detonate(peak)==stump,
+                "overhead burst missed the highest wall of a fallen house");
+        }
+
+        static void RoofBreach(Vale flat)
+        {
+            var game=new Skirmish(flat);
+            var house=game.Structures[0];
+            house.Desert=false;
+            var squad=game.StageCheck(1,Role.Line,house.Door);
+            foreach (var p in squad.People)
+            {
+                p.Position=p.Previous=house.Door;
+                Check(p.Hold(game.Map,house,1),"no place for the roof check");
+                for (int t=1;t<=600 && !p.AtPost;t++) p.Step(game.Map,t);
+                Check(p.AtPost,"roof check guard never reached his room");
+            }
+            var upstairs=squad.People.Where(p=>p.Lift==Structure.Upstairs).ToArray();
+            var below=squad.People.First(p=>p.Lift==0);
+            var near=upstairs[0];
+            var far=upstairs[1];
+            var at=house.ToWorld(new Vector2(1.45f,.1f));
+            near.Position=near.Previous=below.Position=below.Previous=at;
+            far.Position=far.Previous=house.ToWorld(new Vector2(-1.4f,.1f));
+            game.IndexPeople();
+            var charge=BlastCharge.Mortar;
+            var impact=game.ShellLanding(at,out var roof);
+            var shares=new System.Collections.Generic.List<(Person who,float share)>();
+            float Chance(Person man) => shares.Single(item=>item.who==man).share;
+            void Exposure(Vector3 point)
+            {
+                shares.Clear();
+                game.Explode(charge,point,house,reached:shares);
+            }
+            Exposure(impact);
+            Check(roof==house && Chance(near)==0,"sound roof passed a burst");
+            var hash=game.LanFingerprint();
+            var before=new Sighting(near,game.Ticks,"Window");
+            shares.Clear();
+            game.Explode(charge,impact,house,reached:shares,previewHit:true);
+            float expected=Chance(near);
+            Check(house.FractureCount==0 && game.LanFingerprint()==hash && Chance(far)==0 && Chance(below)==0,
+                "forecast damaged the house or exposed the next room");
+            house.StrikeWall(impact,charge.Breach,game.Ticks);
+            Check(house.FractureCount==1 && house.Fracture(0).OnRoof && house.Fracture(0).Opened &&
+                game.LanFingerprint()!=hash,"missing roof contact or shared state");
+            Exposure(impact);
+            var after=new Sighting(near,game.Ticks,"Window");
+            var hidden=Skirmish.LanHash.Start;
+            var visible=hidden;
+            hidden.Contact(before);
+            visible.Contact(after);
+            Check(Chance(near)==expected && !before.OpenAbove && after.OpenAbove && hidden.Value!=visible.Value &&
+                !new Sighting(below,game.Ticks,"Window").OpenAbove,"forecast, contact and reported opening disagreed");
+            Check(Chance(near)>0 && Chance(far)==0 && Chance(below)==0,
+                $"roof exposure under opening {Chance(near)}, across wall {Chance(far)}, downstairs {Chance(below)}");
+            CheckLuck.Next(near,Chance(near)/2);
+            var sound=game.ShellLanding(far.Position,out _);
+            Exposure(sound);
+            Check(Chance(far)==0,"one opening stripped the rest of the roof");
+            house.Integrity=1;
+            Check(game.Detonate(at)==impact && near.Injuries==1 && far.Injuries==0 && below.Injuries==0,
+                "the first burst did not use its own opening");
+            var next=game.Detonate(at);
+            Check(Mathf.Abs(next.y-house.Foundation-house.Floor-Structure.Upstairs)<.001f && house.FractureCount==1 &&
+                house.Fracture(0).Wear==charge.Breach,"a hit on the floor hit the roof twice");
+            house.Integrity=1;
+            Check(house.FractureCount==0 && game.ShellLanding(at,out _)==impact,"repair left a hole in the roof");
+
+            var edge=house.ToWorld(new Vector2(1,-house.Half.y+.1f));
+            var eave=game.Detonate(edge);
+            var jamb=game.ShellLanding(edge,out _);
+            Check(house.FractureCount==1 && house.Fracture(0).OnRoof && !house.LostWindows &&
+                jamb.y<eave.y && Mathf.Abs(jamb.y-house.Foundation-house.Eaves)<.001f,
+                $"a roof hit at the eaves left {jamb.y} below {eave.y}, expected the wall at {house.Foundation+house.Eaves}");
+
+            // Compare wear with a wall of the same house, including both levels of reinforcement.
+            for (int level=1;level<=Structure.Fortified;level++)
+            {
+                house.Integrity=1;
+                house.Fortification=level;
+                var wall=house.ToWorld(new Vector2(0,house.Half.y)).World(house.Foundation+house.Floor+1);
+                do
+                {
+                    Check(game.ShellLanding(at,out _)==impact,"the roof opened before the wall");
+                    game.Damage(house,charge.Breach,wall);
+                    game.Damage(house,charge.Breach,impact);
+                    Check(house.FractureCount==2 && !house.Fracture(0).OnRoof && house.Fracture(1).OnRoof &&
+                        house.Fracture(1).Wear==house.Fracture(0).Wear && house.Fracture(0).Wear>0 &&
+                        house.Fracture(1).Opened==house.Fracture(0).Opened,"fortified roof and wall took different wear");
+                } while (!house.Fracture(0).Opened);
+                Check(game.ShellLanding(at,out _)==next,"fortified roof did not open with the wall");
+            }
+
+            // A terrace slab and the solid courses over a dome have to open all the way through.
+            foreach (string model in new[]{"Tenement","GrandBazaar"})
+            {
+                var scene=new Skirmish(flat);
+                var block=new Structure(scene.Structures.Count,model,null,new Vector2(210,211),31,5,scene.Map.Routes,scene.Map.Yard);
+                scene.Map.Structures.Add(block);
+                scene.Map.Silhouette(block);
+                var center=block.ToWorld(new Vector2(.35f,.1f));
+                var first=scene.Detonate(center);
+                var second=scene.ShellLanding(center,out var floor);
+                Check(block.FractureCount==1 && block.Fracture(0).OnRoof && floor==block &&
+                    second.y<block.Foundation+block.Eaves && second.y<first.y,
+                    $"{model} roof {first.y}, second {second.y}, eaves {block.Foundation+block.Eaves}, hits {block.FractureCount}, contact {floor?.Model}");
+            }
         }
 
         static void ShellCover(Vale flat,Vector2 at)
@@ -2811,6 +5227,8 @@ namespace Siltline.Editor
             game.Impact(high,behind,house,false);
             Check(near.Strain==0 && near.Injuries==0,"high autocannon burst struck infantry far below");
             var hit=new Shot(muzzle,point,1,game.Ticks,false,true,Weapon.Cannon,Strike.Wall,wallId:house.Id,blastRound:true);
+            CheckLuck.Next(near,.05f);
+            CheckLuck.Next(behind,.05f);
             game.Impact(hit,behind,house,false);
             Check(near.Injuries==1 && behind.Injuries==0 && behind.DiveUntil<=game.Ticks &&
                 behind.Strain>0 && behind.Strain<near.Strain,"a facade protected its exposed face or passed fragments through");
@@ -2819,6 +5237,7 @@ namespace Siltline.Editor
             var guard=game.StageCheck(-1,Role.Line,at).Leader;
             guard.Position=guard.Previous=at;
             game.Map.Excavate(at-Vector2.up*5,at+Vector2.up*5);
+            CheckLuck.Next(guard,.05f);
             game.Detonate(at+Vector2.right*4);
             Check(guard.Mobile && guard.Injuries==0 && guard.DiveUntil<=game.Ticks && guard.Strain>0,
                 "trench failed to screen fragments or erased pressure");
@@ -2842,6 +5261,8 @@ namespace Siltline.Editor
             near.Stance=behind.Stance=Stance.Crouch;
             point=(at-Vector2.up*3).World(game.Map.Elevation(at)+.8f);
             var rear=new Shot(point-Vector3.forward*20,point,1,0,false,true,Weapon.Cannon,Strike.Ground,blastRound:true);
+            CheckLuck.Next(near,.05f);
+            CheckLuck.Next(behind,.05f);
             game.Impact(rear,near,null,false);
             Check(near.Injuries==1 && behind.Injuries==0 && behind.Strain>0 && behind.DiveUntil==0,
                 "sandbags protected their exposed side or failed to shield the far side");
@@ -2850,6 +5271,7 @@ namespace Siltline.Editor
             var face=ShotPath.First(game.Map,muzzle,at.World(muzzle.y));
             Check(face.Ground && face.Normal.z>.99f,"missing the incoming sandbag face");
             var strike=new Shot(muzzle,face.Point,1,0,false,true,Weapon.Cannon,Strike.Ground,blastRound:true);
+            CheckLuck.Next(behind,.05f);
             game.Impact(strike,near,null,false);
             Check(behind.Injuries==1,"the struck face screened the soldier on the incoming side");
         }
@@ -2904,27 +5326,37 @@ namespace Siltline.Editor
 
         static void ShellSeam(Vale flat,Vector2 at)
         {
-            var game=new Skirmish(flat);
-            var line=game.StageCheck(-1,Role.Line,at).People;
-            var near=line[0];
-            var behind=line[1];
             var joint=at+Vector2.up-Vector2.right;
-            game.Map.Fence(Works.Sandbags,joint-Vector2.right*4,joint+Vector2.right*4);
-            var corner=joint+Vector2.right*Battlefield.BagHalfWidth;
-            game.Map.Fence(Works.Sandbags,corner,corner+Vector2.up*2);
-            near.Previous=near.Position=joint+new Vector2(-1,1);
-            behind.Previous=behind.Position=joint+Vector2.one;
-            near.Sheltered=behind.Sheltered=true;
-            near.Stance=behind.Stance=Stance.Crouch;
+            (Skirmish game,Person near,Person behind) Joint()
+            {
+                var game=new Skirmish(flat);
+                var line=game.StageCheck(-1,Role.Line,at).People;
+                game.Map.Fence(Works.Sandbags,joint-Vector2.right*4,joint+Vector2.right*4);
+                var corner=joint+Vector2.right*Battlefield.BagHalfWidth;
+                game.Map.Fence(Works.Sandbags,corner,corner+Vector2.up*2);
+                line[0].Previous=line[0].Position=joint+new Vector2(-1,1);
+                line[1].Previous=line[1].Position=joint+Vector2.one;
+                foreach (var person in new[]{line[0],line[1]})
+                {
+                    person.Sheltered=true;
+                    person.Stance=Stance.Crouch;
+                }
+                return (game,line[0],line[1]);
+            }
+            var (game,near,behind)=Joint();
 
             // The last centimetre of the top course still lies between the burst and both torsos.
             var lip=joint+Vector2.up*Battlefield.BagHalfWidth;
+            CheckLuck.Next(near,.05f);
+            CheckLuck.Next(behind,.05f);
             var top=game.Detonate(lip-Vector2.up*.01f);
             Check(Mathf.Abs(top.y-game.Map.Natural(joint)-Battlefield.BagHeight)<.001f &&
                 near.Strain>0 && behind.Strain>0 && near.Injuries==0 && behind.Injuries==0 &&
                 near.DiveUntil==0 && behind.DiveUntil==0,"a descending burst cleared the lip at a bag joint");
 
-            // Skim the face into the corner. Only the soldier behind the return is screened.
+            // That burst opened the wall, so skim the face of a whole one into the corner.
+            // Only the soldier behind the return is screened.
+            (game,near,behind)=Joint();
             var center=lip.World(game.Map.Natural(joint)+1);
             var tangent=new Vector3(3,0,-.001f);
             var muzzle=center-tangent;
@@ -2932,6 +5364,8 @@ namespace Siltline.Editor
             Check(face.Ground && face.Normal.z>.99f,"the grazing round missed the front of the joint");
             float pressure=behind.Strain;
             var shot=new Shot(muzzle,face.Point,1,0,false,true,Weapon.Cannon,Strike.Ground,blastRound:true,path:face);
+            CheckLuck.Next(near,.05f);
+            CheckLuck.Next(behind,.05f);
             game.Impact(shot,near,null,false);
             Check(near.Injuries==1 && behind.Strain>pressure && behind.Injuries==0 && behind.DiveUntil==0,
                 "a grazing burst screened the open side or passed through the adjoining bags");
@@ -2956,28 +5390,37 @@ namespace Siltline.Editor
             var line=game.StageCheck(-1,Role.Line,aim).People;
             var near=line[0];
             var behind=line[1];
-            var clear=game.GrenadeFlight(thrower,near,aim,out _);
-            // A return alongside the descending arc catches just the downhill offset.
-            float shift=clear.Landing.x-aim.x;
+            var hit=ShotPath.Toss(map,aim.World(upper.At.y+1),aim.World(map.Natural(aim)),default);
+            var downhill=hit.Point+hit.Normal*Grenade.Radius;
+            // A return alongside catches just the downhill offset of a grenade that touches the bag.
+            float shift=downhill.x-aim.x;
             var side=Vector2.right*Mathf.Sign(shift);
             var corner=aim+side*(Battlefield.BagHalfWidth+Mathf.Abs(shift)*.5f);
             map.Fence(Works.Sandbags,corner-outward,corner+outward);
             near.Previous=near.Position=aim+outward-side*.65f;
             behind.Previous=behind.Position=aim+outward+side*.85f;
-            var round=game.GrenadeFlight(thrower,near,aim,out var room);
-            Check(!map.ClearWalls(clear.Landing,clear.Landing) && map.ClearWalls(round.Landing,round.Landing) &&
-                round.Landing.y>upper.At.y+upper.Rise && room==null,"the return swallowed the grenade on the bank");
-            game.Scatter(round,room);
+            Check(shift!=0 && !map.ClearWalls(downhill,downhill),"the return missed the offset");
+            for (int i=-6;i<=6;i++)
+            {
+                var thrown=game.GrenadeFlight(thrower,near,aim+side*(i*.05f),out var inside);
+                var touch=thrown.At(thrown.Lands);
+                Check(map.ClearWalls(touch,touch) && map.ClearWalls(thrown.Landing,thrown.Landing) &&
+                    thrown.Landing.y>=map.CollisionFloor(thrown.Landing.Ground())+Grenade.Radius-.001f && inside==null,
+                    $"the return swallowed the grenade on the bank, {i}");
+            }
+            var top=aim.World(upper.At.y+upper.Rise+Grenade.Radius);
+            var round=new Grenade(top,top,1,game.Ticks);
+            game.Scatter(round,null);
             Check((near.DiveUntil>game.Ticks || near.FlinchTick==game.Ticks) && behind.DiveUntil==0 &&
                 behind.FlinchTick<0,"the grenade warning reached the wrong side of the bank");
-            game.Blast(round,room);
+            game.Blast(round,null);
             Check(near.Strain>behind.Strain && behind.Strain>0 &&
                 behind.Injuries==0 && behind.DiveUntil==0,"the bank screened the open side or leaked through the return");
 
             thrower.Previous=thrower.Position=aim+outward*2-side*.5f;
             float pressure=behind.Strain;
-            var top=game.Detonate(aim);
-            Check(Mathf.Abs(top.y-upper.At.y-upper.Rise)<.001f && (!thrower.Mobile || thrower.DiveUntil>game.Ticks) &&
+            var burst=game.Detonate(aim);
+            Check(Mathf.Abs(burst.y-upper.At.y-upper.Rise)<.001f && (!thrower.Mobile || thrower.DiveUntil>game.Ticks) &&
                 behind.Strain>pressure && behind.Injuries==0 && behind.DiveUntil==0,"a mortar crossed the bank corner");
         }
 
@@ -2994,8 +5437,8 @@ namespace Siltline.Editor
             thrower.Previous=thrower.Position=at+Vector2.up*5;
             var grenade=game.GrenadeFlight(thrower,guard,at,out _);
             float deck=map.Natural(at)+Battlefield.BoardLevel;
-            Check(Mathf.Abs(game.ShellLanding(at,out _).y-deck)<.001f && grenade.Landing.Ground()==at &&
-                Mathf.Abs(grenade.Landing.y-deck-.12f)<.001f && FieldEffects.GroundPoint(map,at).y>deck,
+            Check(Mathf.Abs(game.ShellLanding(at,out _).y-deck)<.001f && (grenade.Landing.Ground()-at).sqrMagnitude<.8f*.8f &&
+                Mathf.Abs(grenade.Landing.y-deck-Grenade.Radius)<.001f && FieldEffects.GroundPoint(map,at).y>deck,
                 "the mortar, grenade or scorch mark sank beneath the duckboards");
 
             // Across the rounded end, outside fragment reach, only the raised rifle clears the bank.
@@ -3031,6 +5474,10 @@ namespace Siltline.Editor
                 game.FragmentCover(guard,ring,opposite.World(map.ImpactFloor(opposite)))==Skirmish.BlastPath.Lip &&
                 game.FragmentCover(guard,ring,guard.Position.World(map.ImpactFloor(guard.Position)))==Skirmish.BlastPath.SameBay,
                 "ring guard lost floor protection, or fragments cut across the undug island");
+            // The enemy has the post by the time he climbs out. It is no house, but he asks the same question on his way.
+            guard.LeaveRoom(map);
+            for (int t=401;t<=800 && guard.Building!=null;t++) { ring.Side=-1; guard.Step(map,t); }
+            Check(guard.Building==null && !guard.Inside,"stayed in an enemy post he was told to leave");
         }
 
         static void ScatterClearance(Vale flat,Vector2 at)
@@ -3100,21 +5547,6 @@ namespace Siltline.Editor
             Check(guard.Hold(game.Map,house,1),"window guard could not reserve a place");
             for (int t=1;t<=400 && !guard.AtPost;t++) guard.Step(game.Map,t);
             Check(guard.AtPost,"window guard did not arrive");
-            if (model=="Ruin")
-            {
-                float x=house.ToLocal(guard.Position).x;
-                var front=house.ToWorld(new Vector2(x,2.8f));
-                var rear=house.ToWorld(new Vector2(x,-3.1f));
-                var grenade=front.World(map.Elevation(front)+.12f);
-                Check(guard.Post==0 && house.Contains(front) && !house.Contains(rear),"missing ruined wall post");
-                game.Scatter(new Grenade(grenade,grenade,1,game.Ticks-Grenade.Flight),house);
-                game.Detonate(front);
-                Check(guard.GrenadeCoverUntil==0 && guard.Strain>0 && guard.Injuries==0 && guard.DiveUntil==0,
-                    "a shared ruin footprint bypassed the standing wall");
-                game.Detonate(rear);
-                Check(!guard.Mobile || guard.DiveUntil>game.Ticks,"the open rear screened a blast outside the firing arc");
-                return;
-            }
             if (house.CrewWork)
             {
                 game.Detonate(guard.Position);
@@ -3136,6 +5568,19 @@ namespace Siltline.Editor
             var port=house.Port(guard.Post);
             float floor=game.Map.Natural(house.Center)+guard.FloorHeight;
             var muzzle=(port+face*12).World(floor+1.3f);
+            if (model=="Farm")
+            {
+                var round=new Shot(muzzle,port.World(floor+.35f),1,0,false,true,Weapon.Autocannon,Strike.Wall,caliber:25);
+                (float,float) Wear(FireMode mode)
+                {
+                    var battle=new Skirmish(flat);
+                    var wall=battle.Structures[0];
+                    battle.Impact(round,null,wall,false,mode);
+                    return (wall.PendingDamage,wall.Fracture(0).Wear);
+                }
+                var aimed=Wear(FireMode.Measured);
+                Check(aimed.Item1>0 && aimed==Wear(FireMode.Suppress),"area order changed autocannon wall contact");
+            }
             var sill=new Shot(muzzle,port.World(floor+.35f),1,0,false,true,Weapon.Cannon,Strike.Wall,wallId:house.Id,blastRound:true);
             game.Impact(sill,guard,house,false);
             Check(guard.Strain>0 && guard.Injuries==0 && guard.DiveUntil==0,"fragments passed through the sill");
@@ -3154,12 +5599,55 @@ namespace Siltline.Editor
             game.Impact(low,guard,null,false);
             Check(guard.Injuries==0 && guard.DiveUntil==0,model+" failed to stop a low exterior burst");
             var exposed=new Shot(muzzle,outside,1,0,false,true,Weapon.Cannon,Strike.Ground,blastRound:true);
-            int peek=1;
-            do guard.Cover(peek++); while (!guard.Exposed && peek<=100);
+            // That much at his window pins him. He looks out again once it no longer presses him.
+            guard.Strain=.5f;
+            int peek=1, eased=10+Mathf.CeilToInt(Laws.PressedSeconds(1)*Production.TicksPerSecond);
+            do guard.Cover(peek++); while (!guard.Exposed && peek<=eased);
             Check(guard.Exposed && !guard.Ducked,model+" lookout never rose after the first burst");
             game.Impact(exposed,guard,null,false);
             Check(guard.Injuries==1,$"{model} opening shielded its exposed guard at {guard.Post}, "+
                 $"stance {guard.Stance}, strain {guard.Strain}, injury {guard.Injuries}, holes {house.FractureCount}");
+        }
+
+        // Worked out by hand from v² = g(h + √(h² + d²)) for the slowest throw, and sin 2a = gd/v² for the two at full speed.
+        static void ThrowLaw(Vale flat,Vector2 at)
+        {
+            void Case(string name,float d,float h,float loft,float speed,float angle,float seconds)
+            {
+                var v=Laws.Throw(new Vector3(3,1,4),new Vector3(3,1+h,4+d),17.5f,loft);
+                float time=d/v.z, up=Mathf.Atan2(v.y,v.z)*Mathf.Rad2Deg;
+                Check(v.x==0 && Mathf.Abs(v.magnitude-speed)<.01f && Mathf.Abs(up-angle)<.05f && Mathf.Abs(time-seconds)<.002f &&
+                    Mathf.Abs(v.y*time-.5f*Shell.Gravity*time*time-h)<.01f,
+                    $"{name}: {v.magnitude:F2} m/s at {up:F1} degrees for {time:F2} s");
+            }
+            Case("25 m on level ground",25,0,0,15.660f,45,2.258f);
+            Case("10 m away and 5 m up",10,5,0,12.599f,58.28f,1.510f);
+            Case("flat through a window",10,0,-1,17.5f,9.34f,.579f);
+            Case("steep over a wall",10,0,1,17.5f,80.66f,3.520f);
+            var far=Laws.Throw(default,new Vector3(0,0,50),17.5f);
+            Check(Mathf.Abs(far.magnitude-17.5f)<.01f && 2*far.y*far.z/Shell.Gravity is >30 and <=31.22f,"threw further than anybody can");
+
+            // Nothing gains energy on the way, and on grass it slows by 0.6 g once it rolls.
+            var game=new Skirmish(flat);
+            var thrower=game.StageCheck(1,Role.Line,at).Leader;
+            thrower.Previous=thrower.Position=at;
+            foreach (float d in new[]{3f,8,16,24,28})
+            {
+                var aim=at+Vector2.right*d;
+                var round=game.GrenadeFlight(thrower,null,aim,out _);
+                float last=float.PositiveInfinity;
+                for (float t=round.Release;t<=round.Explosion;t+=.1f)
+                {
+                    float energy=.5f*round.SpeedAt(t).sqrMagnitude+Shell.Gravity*round.At(t).y;
+                    Check(energy<=last+.02f,$"a throw over {d} m gained energy after {(t-round.Release)*Skirmish.Step:F2} s");
+                    last=energy;
+                }
+                float before=round.Still-2;
+                Check((round.Landing.Ground()-aim).magnitude<.8f && round.Still<round.Explosion &&
+                    round.Explosion==round.Tick+Grenade.WindUp+Mathf.RoundToInt(Laws.FuseSeconds/Skirmish.Step) &&
+                    Mathf.Abs(round.SpeedAt(before).magnitude-Laws.FootingAt(game.Map,aim).Roll*Shell.Gravity*2*Skirmish.Step)<.02f,
+                    $"a throw over {d} m came to rest {(round.Landing.Ground()-aim).magnitude:F2} m off, or stopped short");
+            }
         }
 
         static void GrenadeCover(Vale flat)
@@ -3177,8 +5665,7 @@ namespace Siltline.Editor
                     house=game.Structures[^1];
                 }
                 var squad=game.StageCheck(-1,Role.Line,house.Door).People;
-                var guard=squad[bunker ? 1 : 0];
-                if (bunker) Check(house.Reserve(squad[0],map)==0,"missing side slit");
+                var guard=squad[0];
                 guard.Position=guard.Previous=house.Door;
                 Check(guard.Hold(map,house,1),"could not reserve grenade target");
                 for (int i=1;i<=400 && !guard.AtPost;i++) guard.Step(map,i);
@@ -3189,10 +5676,24 @@ namespace Siltline.Editor
                 thrower.Position=thrower.Previous=from;
                 var low=guard.Aperture-face*(bunker ? 2 : .9f);
                 var stop=game.GrenadeFlight(thrower,guard,low,out var room);
-                Check(room==null && Vector2.Dot(stop.Landing.Ground()-house.Port(guard.Post),face)>0 &&
-                    (stop.At(Grenade.Flight/2).Ground()-Vector2.Lerp(from,low,.5f)).sqrMagnitude<.00001f &&
-                    stop.At(Grenade.Flight)==stop.Landing && stop.At(stop.Explosion)==stop.Landing,
-                    house.Model+" moved the arc or passed a grenade through solid cover");
+                void Whole(Grenade thrown)
+                {
+                    for (float t=thrown.Release;t<thrown.Explosion;t+=.1f)
+                        Check(!ShotPath.Crosses(map,house,thrown.At(t),thrown.At(t+.1f)),
+                            $"{house.Model}: a grenade passed through solid cover after {(t-thrown.Release)*Skirmish.Step:F2} s");
+                }
+                Whole(stop);
+                Check((!bunker || room==null) &&
+                    Battlefield.DistanceToLine(stop.At((stop.Release+stop.Lands)*.5f).Ground(),from,low)<.001f &&
+                    (stop.At(stop.Still)-stop.Landing).sqrMagnitude<.00001f && stop.At(stop.Explosion)==stop.Landing,
+                    house.Model+" bent the throw, moved the grenade once it lay still or lost its room");
+                // One lying right at the foot of that wall.
+                float ground=map.CollisionFloor(house.Port(guard.Post)+face*2)+Grenade.Radius;
+                var foot=ShotPath.First(map,(house.Port(guard.Post)+face*2).World(ground),low.World(ground));
+                Check(foot.Wall==house,house.Model+" has no wall below its opening");
+                var lying=foot.Point+foot.Normal*Grenade.Radius;
+                stop=new Grenade(lying,lying,1,game.Ticks);
+                room=null;
                 var outside=squad[2];
                 outside.Previous=outside.Position=stop.Landing.Ground()+face*1.1f;
                 game.Scatter(stop,room);
@@ -3204,16 +5705,21 @@ namespace Siltline.Editor
 
                 var high=guard.Aperture-face*(bunker ? 2.8f : 2.1f);
                 var open=game.GrenadeFlight(thrower,guard,high,out room);
+                Whole(open);
                 if (bunker)
                 {
-                    float z=house.ToLocal(open.Landing.Ground()).y/Blueprint.ModelScale(house.Model);
-                    Check(room==null && z>ShotPath.BunkerBack && z<ShotPath.BunkerFace,
-                        "grenade passed through the back of a recessed gun slit");
+                    Check(room==null,"grenade passed through the back of a recessed gun slit");
+                    // One that lies in the slit.
+                    var slit=house.ToLocal(house.Port(guard.Post));
+                    slit.y=(ShotPath.BunkerBack+ShotPath.BunkerFace)*.5f;
+                    var ledge=house.ToWorld(slit).World(map.Natural(house.Center)+.68f+Grenade.Radius);
+                    open=new Grenade(ledge,ledge,1,game.Ticks);
                 }
                 else
                 {
-                    Check(room==house && (open.Landing.Ground()-high).sqrMagnitude<.00001f,
-                        "a clear window rejected the grenade");
+                    Check(room==house && house.Contains(open.Landing.Ground()) &&
+                        Mathf.Abs(open.Landing.y-map.SightBase(high,house)-guard.FloorHeight-Grenade.Radius)<.01f,
+                        $"a clear window rejected the grenade, {open.Landing.y-map.SightBase(high,house)-guard.FloorHeight:F2} m above the floor");
                     game.Scatter(open,room);
                     Check(guard.Ducked && guard.DiveUntil==0,"a grenade inside the room did not warn its guard");
                 }
@@ -3234,7 +5740,7 @@ namespace Siltline.Editor
                 var guard=game.StageCheck(-1,Role.Sniper,house.Door).Leader;
                 guard.Previous=guard.Position=house.Door;
                 Check(guard.Hold(map,house,1),"missing terrace lookout");
-                for (int i=1;!guard.AtPost && i<=400;i++) guard.Step(map,i);
+                for (int i=1;!guard.AtPost && i<=600;i++) guard.Step(map,i);
                 Check(guard.AtPost && house.IsRoof(guard.Post),"lookout missed the terrace");
                 var at=house.ToWorld(new Vector2(.26f,.85f));
                 var from=house.ToWorld(new Vector2(-.26f,-12));
@@ -3243,33 +5749,34 @@ namespace Siltline.Editor
                 foreach (var team in game.Teams(-1)) team.Isolated=true;
                 game.LaunchGrenade(thrower,guard,at);
                 var round=game.Grenades[0];
-                foreach (var p in game.People) p.NextRound=int.MaxValue;
+                game.People.HoldShots();
                 game.Viewer=-1;
-                int collapse=airborne ? Grenade.Flight-5 : Grenade.Flight+1;
-                for (int i=1;i<=Grenade.Flight+1;i++)
+                int lands=round.Lands-round.Tick, still=Mathf.CeilToInt(round.Still)-round.Tick;
+                Check(still<Grenade.Life,"no time left to pull the terrace away");
+                int collapse=airborne ? lands-5 : still+1;
+                for (int i=1;i<=still+1;i++)
                 {
                     if (i==collapse) { house.Integrity=.002f; house.PendingDamage=.004f; }
-                    if (i==Grenade.Flight) guard.Team.Isolated=!witness;
+                    if (i==lands) guard.Team.Isolated=!witness;
+                    if (i==lands && witness) guard.FireUntil=i+1; // Up at his post, not down between two looks.
                     game.Tick();
                     if (airborne && i==collapse)
                         Check(FieldEffects.GrenadePoint(round,i,out var before) &&
                             FieldEffects.GrenadePoint(game.AllGrenades[0],i,out var after) &&
                             (before-after).sqrMagnitude<.000001f,"losing the deck moved the grenade in flight");
-                    if (airborne && i==Grenade.Flight)
-                        Check(FieldEffects.GrenadePoint(game.AllGrenades[0],i,out var point) &&
-                            (point-game.ShellLanding(at,out _)-Vector3.up*Grenade.Radius).sqrMagnitude<.000001f,
-                            "a grenade landed on a vanished terrace");
+                    if (airborne && i==lands)
+                        Check(FieldEffects.GrenadePoint(game.AllGrenades[0],i,out var point) && point.y<round.At(i).y &&
+                            game.AllGrenades[0].Lands>round.Lands,"a grenade landed on a vanished terrace");
                 }
-                Check(game.Grenades.Count==(witness ? 1 : 0) && round.Landing.Ground()==at &&
+                Check(game.Grenades.Count==(witness ? 1 : 0) && (round.Landing.Ground()-at).sqrMagnitude<1 &&
                     round.Landing.y>guard.FloorHeight,"throw missed the deck or revealed a hidden launch");
                 int fell=game.Ticks;
                 var lower=game.AllGrenades[0];
-                float seconds=(round.Explosion-fell)*Skirmish.Step;
                 Check(house.Collapsed && !guard.Inside && lower.Explosion==round.Explosion &&
                     lower.At(round.Explosion)==lower.Landing,"collapse changed the fuse or kept the lookout inside");
-                if (!airborne) Check(lower.At(fell)==round.Landing &&
-                    Mathf.Abs(lower.Landing.y-round.Landing.y+.5f*Shell.Gravity*seconds*seconds)<.001f &&
-                    FieldEffects.GrenadePoint(lower,fell+3.5f,out var mid) && mid.y<round.Landing.y &&
+                if (!airborne) Check((lower.At(fell)-round.Landing).sqrMagnitude<.000001f &&
+                    FieldEffects.GrenadePoint(lower,fell+3.5f,out var mid) &&
+                    Mathf.Abs(mid.y-round.Landing.y+.5f*Shell.Gravity*Laws.Square(3.5f*Skirmish.Step))<.001f &&
                     mid.y>lower.Landing.y && lower.At(round.Explosion)==lower.Landing,
                     "collapse left a floating grenade, teleported it to rubble or restarted the fuse");
                 guard.Team.Isolated=true;
@@ -3287,7 +5794,8 @@ namespace Siltline.Editor
                 if (witness)
                 {
                     var seen=game.Grenades[0];
-                    Check(seen.Side==0 && seen.ThrowerKey==-1 && seen.From==lower.Landing &&
+                    Check(seen.Side==0 && seen.ThrowerKey==-1 && seen.From==lower.At(lower.Lands) &&
+                        !seen.Shown(lower.Lands-1) &&
                         seen.Landing==lower.Landing && seen.Explosion==game.Ticks,"fall revealed the thrower or lost the burst");
                 }
                 game.Viewer=1;
@@ -3299,6 +5807,18 @@ namespace Siltline.Editor
             }
         }
 
+        // The outer face of a vehicle's side at one distance ahead of its centre and one height.
+        static float Side(Person hull,float along,float height)
+        {
+            float side=0;
+            foreach (var plate in hull.Team.Vehicle.Plates.Fixed)
+                if (plate.min.x<=along && plate.max.x>=along && plate.min.y<=height && plate.max.y>=height)
+                    side=Mathf.Max(side,plate.max.z);
+            return side;
+        }
+
+        static float FrontAxle(Person hull) => hull.Team.Vehicle.Axles.Wheelbase-hull.Team.Vehicle.Axles.Rear;
+
         static void GrenadeHull(Vale flat,Vector2 at)
         {
             var game=new Skirmish(flat);
@@ -3308,22 +5828,40 @@ namespace Siltline.Editor
             var thrower=game.StageCheck(1,Role.Line,aim+Vector2.up*16).Leader;
             thrower.Position=thrower.Previous=aim+Vector2.up*16;
             var hull=game.StageCheck(-1,Role.AFV,aim).Leader;
-            hull.Previous=hull.Position=aim+Vector2.up*.4f;
+            // The rear wheels close the gap under the hull, whose side stands over them.
+            float rear=hull.Team.Vehicle.Axles.Rear;
+            hull.Previous=hull.Position=aim+Vector2.up*.4f+Vector2.right*rear;
             hull.Facing=Vector2.right;
-            var face=hull.Position+Vector2.up*hull.Team.Vehicle.Plates.Hull.max.z;
-            var live=game.GrenadeFlight(thrower,target,aim,out var room);
-            Check(room==null && live.Landing.z>face.y && live.Landing.y<game.Map.Elevation(face)+.2f,
-                "grenade passed through the side of an intervening vehicle or hung on its armor");
-            game.Scatter(live,room);
+            var face=aim+Vector2.up*(.4f+Side(hull,-rear,.5f));
+            // Over it or up against it from any distance, never through it.
+            Grenade Past(string what)
+            {
+                Grenade thrown=default;
+                for (int d=4;d<=16;d+=3)
+                {
+                    thrower.Position=thrower.Previous=aim+Vector2.up*d;
+                    thrown=game.GrenadeFlight(thrower,target,aim,out var inside);
+                    for (float t=thrown.Release;t<thrown.Explosion;t+=.1f)
+                        Check(inside==null && !ShotPath.Crosses(game.Map,hull,thrown.At(t),thrown.At(t+.1f),out _),
+                            $"a grenade from {d} m passed through the side of {what} after {(t-thrown.Release)*Skirmish.Step:F2} s");
+                    Check(thrown.Landing.y<game.Map.Elevation(thrown.Landing.Ground())+.2f || thrown.Still>=thrown.Explosion,
+                        "a grenade hung on the armor");
+                }
+                return thrown;
+            }
+            Past("an intervening vehicle");
+            var near=(face+Vector2.up*(Grenade.Radius+.02f)).World(game.Map.CollisionFloor(face)+Grenade.Radius);
+            var live=new Grenade(near,near,1,game.Ticks);
+            game.Scatter(live,null);
             Check(target.DiveUntil==0 && target.FlinchTick<0 && hull.Injuries==0,"a grenade warning ignored armor or caused damage");
-            game.Blast(live,room);
+            game.Blast(live,null);
             Check(hull.Injuries==1 && target.Injuries==0 && target.Strain>0,"grenade missed the hull or bypassed its cover");
-            hull.Wound(false,game.Ticks,damage:Profile.Durability(hull.Team.Role));
-            var wreck=game.GrenadeFlight(thrower,target,aim,out _);
-            Check(wreck.Landing==live.Landing,"a fresh wreck let the next throw through");
+            hull.Wound(false,game.Ticks,damage:hull.Team.Durability);
+            var wreck=Past("a fresh wreck");
+            var rest=wreck.Landing;
             hull.Scrapped=true;
             var clear=game.GrenadeFlight(thrower,target,aim,out _);
-            Check(clear.Landing.Ground()==aim && wreck.At(wreck.Explosion)==live.Landing,
+            Check((clear.Landing.Ground()-aim).sqrMagnitude<.8f*.8f && wreck.At(wreck.Explosion)==rest,
                 "scrapping a wreck blocked the next throw or moved the committed grenade");
             game.Blast(clear,null);
             Check(!target.Mobile || target.DiveUntil>game.Ticks,"the scrapped hull still screened the next burst");
@@ -3335,7 +5873,7 @@ namespace Siltline.Editor
             var line=game.StageCheck(1,Role.Line,at+Vector2.right*12).People;
             line[0].Position=at+Vector2.up*4.35f;
             line[1].Position=at-Vector2.up*4.55f;
-            Grenade Land(Vector3 p) => new(p,p,1,game.Ticks-Grenade.Flight);
+            Grenade Land(Vector3 p) => new(p,p,1,game.Ticks-Grenade.WindUp);
             var round=Land(at.World(game.Map.Elevation(at)+.12f));
             game.Map.AddSmoke(round.Landing+Vector3.forward*2,-60);
             game.Map.AdvanceSmoke(game.Ticks);
@@ -3362,26 +5900,29 @@ namespace Siltline.Editor
                 guard.Previous=guard.Position=house.Door;
                 Check(guard.Hold(map,house,1),"missing grenade lookout");
                 int tick=0;
-                while (!guard.AtPost && tick<400) guard.Step(map,++tick);
+                while (!guard.AtPost && tick<600) guard.Step(map,++tick);
                 Check(guard.AtPost && house.IsRoof(guard.Post)==roof,"grenade lookout missed its floor");
                 var face=house.Facing(guard.Post);
                 float floor=map.Natural(house.Center)+guard.FloorHeight;
                 if (roof)
                 {
-                    var from=house.ToWorld(new Vector2(-.26f,-12));
-                    var thrower=game.StageCheck(1,Role.Line,from).Leader;
-                    thrower.Previous=thrower.Position=from;
                     var hatch=house.ToWorld(new Vector2(-.26f,.85f));
                     var solid=house.ToWorld(new Vector2(.26f,.85f));
-                    var down=game.GrenadeFlight(thrower,guard,hatch,out var room);
-                    var deck=game.GrenadeFlight(thrower,guard,solid,out var top);
-                    var tread=game.ShellLanding(hatch,out _);
-                    var falling=down.At(down.Tick+Grenade.Flight-.5f);
-                    Check(room==house && top==house && down.Landing.Ground()==hatch && deck.Landing.Ground()==solid &&
-                        Mathf.Abs(down.Landing.y-tread.y-.06f)<.001f && deck.Landing.y>floor &&
-                        falling.Ground()==hatch && falling.y>down.Landing.y && falling.y<floor &&
-                        down.At(down.Explosion)==down.Landing,
-                        "a grenade hovered over the hatch, snapped to a tread or fell through the intact deck");
+                    Grenade Drop(Vector2 over)
+                    {
+                        var above=over.World(floor+1);
+                        var room=house;
+                        var dropped=game.Fly(new Grenade(above,above,1,game.Ticks),above,default,0,ref room);
+                        for (float t=dropped.Release;t<dropped.Explosion;t+=.1f)
+                            Check(!ShotPath.Crosses(map,house,dropped.At(t),dropped.At(t+.1f)),"a grenade fell through a floor");
+                        var under=ShotPath.First(map,dropped.Landing,dropped.Landing+Vector3.down);
+                        Check(room==house && dropped.Still<dropped.Explosion && dropped.At(dropped.Explosion)==dropped.Landing &&
+                            !under.Passed && Mathf.Abs(dropped.Landing.y-under.Point.y-Grenade.Radius)<.01f,
+                            $"a grenade came to rest {dropped.Landing.y-under.Point.y:F2} m above what is under it");
+                        return dropped;
+                    }
+                    Check(Drop(solid).Landing.Ground()==solid && Drop(solid).Landing.y>floor && Drop(hatch).Landing.y<floor-.5f,
+                        "a grenade hovered over the hatch or fell through the intact deck");
                 }
                 var visible=roof ? Land((guard.Position-face).World(floor+.12f)) :
                     Land((house.Port(guard.Post)+face*.65f).World(floor+house.PortHeight(guard.Post)));
@@ -3389,9 +5930,10 @@ namespace Siltline.Editor
                 Check(guard.Ducked && guard.DiveUntil==0 && guard.Injuries==0,"window or terrace warning missed");
                 if (roof) continue;
                 guard.Cover(visible.Explosion+1);
-                guard.MeetAtDoor();
-                while (!guard.AtDoorway && tick<800) guard.Step(map,++tick);
-                Check(guard.AtDoorway && !guard.Ducked,"guard failed to return to the door");
+                var visitor=BuildingChecks.Visit(map,house,game.StageCheck(1,Role.Line,house.Door).Leader);
+                Check(house.Besiege(visitor,map,tick) && guard.TakeStand(0,-1),"nobody came down to the door");
+                while (!guard.Planted && tick<800) guard.Step(map,++tick);
+                Check(guard.Position==house.Doorway && !guard.Ducked,"guard never got to the door");
                 var doorway=house.Doorway;
                 var outside=doorway+(doorway-house.Center).normalized*1.65f;
                 var first=Land(doorway.World(map.Natural(house.Center)+guard.FloorHeight+.12f));
@@ -3401,13 +5943,10 @@ namespace Siltline.Editor
                     !game.SeenBlast(first.Landing,-1,house),"missed the first warning or saw through the closed door");
                 game.Tick();
                 var second=Land(outside.World(map.Elevation(outside)+.12f));
-                var dust=new FieldEffects.Wave(outside.World(first.Landing.y),game.Ticks,BlastCharge.Grenade.Scale);
-                Check(!dust.DustReaches(map,first.Landing),"low dust crossed a closed door");
                 game.Scatter(second,null);
                 Check(guard.GrenadeCoverUntil==first.Explosion+1,"closed door extended the warning");
                 house.BreakOrigin=doorway;
                 house.Integrity=.6f;
-                Check(dust.DustReaches(map,first.Landing),"the breach kept screening the same dust front");
                 game.Scatter(second,null);
                 guard.Cover(second.Explosion);
                 Check(guard.Ducked && guard.GrenadeCoverUntil==second.Explosion+1 && guard.DiveUntil==0,
@@ -3418,56 +5957,59 @@ namespace Siltline.Editor
         static void GrenadeWitness(Vale flat,Vector2 at)
         {
             foreach (int side in new[]{1,-1})
-            foreach (int seen in new[]{0,Grenade.Flight,Grenade.Fuse,-1})
+            foreach (var moment in new[]{"throw","landing","burst","never"})
             {
+                int seen=moment=="throw" ? 0 : -1;
                 var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
                 foreach (var team in game.Teams(-side)) team.Isolated=true;
                 var thrower=game.StageCheck(side,Role.Line,at).Leader;
                 var guard=game.StageCheck(-side,Role.Line,at+Vector2.right*18).Leader;
-                foreach (var p in thrower.Team.People) p.NextRound=int.MaxValue;
-                foreach (var p in guard.Team.People) p.NextRound=int.MaxValue;
+                thrower.Team.People.HoldShots();
+                guard.Team.People.HoldShots();
                 guard.Team.Isolated=seen!=0;
                 guard.Sheltered=true;
                 game.Viewer=side;
                 Check(game.TryThrow(thrower,guard) && game.Grenades.Count==1,"missing committed throw");
                 var round=game.Grenades[0];
-                float release=round.Tick+.4f*Grenade.Flight;
+                if (moment=="landing") seen=round.Lands-round.Tick;
+                if (moment=="burst") seen=Grenade.Life;
+                float release=round.Tick+.4f*Grenade.Gesture;
                 var pose=new Motion(thrower,0,game.Ticks);
-                Check(pose.Throwing && FieldEffects.ThrowPhase(release,pose.ActionUntil)==.4f &&
+                Check(pose.Throwing && (release-(pose.ActionUntil-Grenade.Gesture))/Grenade.Gesture==.4f &&
                     !FieldEffects.GrenadePoint(round,release-.25f,out _) &&
                     FieldEffects.GrenadePoint(round,release,out var start) && start==round.From &&
-                    FieldEffects.GrenadePoint(round,(release+pose.ActionUntil)*.5f,out var mid) &&
-                    (mid-round.At(round.Tick+Grenade.Flight*.5f)).sqrMagnitude<.00001f &&
-                    FieldEffects.GrenadePoint(round,pose.ActionUntil,out var end) && end==round.Landing,
+                    FieldEffects.GrenadePoint(round,release+5,out var mid) &&
+                    (mid-start-round.SpeedAt(release)*.25f+Vector3.up*(.5f*Shell.Gravity*.0625f)).sqrMagnitude<.00001f &&
+                    FieldEffects.GrenadePoint(round,round.Still,out var end) && (end-round.Landing).sqrMagnitude<.00001f,
                     "grenade left before the raised hand or missed its arc and landing after a frame skip");
                 game.Viewer=-side;
                 bool lost=seen==0 && side<0;
-                for (int t=1;t<=Grenade.Fuse;t++)
+                for (int t=1;t<=Grenade.Life-(lost ? Grenade.WindUp-3 : 0);t++)
                 {
                     if (t==seen) guard.Team.Isolated=false;
                     if (lost && t==2) guard.Team.Isolated=true;
                     if (lost && t==4) thrower.ResolveInjury(game.Map,true,0,game.Ticks);
                     if (lost && t==6) guard.Team.Isolated=false;
-                    if (t==Grenade.Flight)
+                    if (t==round.Lands-round.Tick)
                         guard.Goal=guard.Position=guard.Previous=round.Landing.Ground()+Vector2.up;
                     game.Tick();
                     bool visible=seen>=0 && t>=seen;
                     Check(game.Grenades.Count==(visible ? 1 : 0) &&
-                        game.UnseenBursts==(seen<0 && t==Grenade.Fuse ? 1 : 0),
+                        game.UnseenBursts==(seen<0 && t==Grenade.Life ? 1 : 0),
                         "grenade leaked, disappeared or reported the burst twice");
-                    if (t==Grenade.Flight && seen==t)
+                    if (moment=="landing" && seen==t)
                         Check(guard.DiveUntil>game.Ticks || guard.FlinchTick==game.Ticks,
                             "witness did not react at landing");
                 }
                 if (seen<0) continue;
                 var viewed=game.Grenades[0];
                 if (lost)
-                    Check(viewed.Release==round.Tick+1 && game.AllGrenades[0].Release==round.Tick+3,
-                        "losing sight exposed a later casualty or replayed the release on reacquisition");
-                Check(viewed.Explosion==round.Explosion && viewed.Landing==round.Landing &&
+                    Check(viewed.Release==round.Tick+3 && game.AllGrenades[0].Release==round.Tick+3,
+                        "a grenade that left the hand early flew another way for those who had seen the throw");
+                Check(viewed.Explosion==game.AllGrenades[0].Explosion && viewed.Landing==round.Landing &&
                     (seen==0 ? viewed.Side==side && viewed.From==round.From :
-                        viewed.Side==0 && viewed.ThrowerKey==-1 && viewed.From==round.Landing &&
-                        FieldEffects.GrenadePoint(viewed,round.Tick,out var still) && still==round.Landing),
+                        viewed.Side==0 && viewed.ThrowerKey==-1 && viewed.From==round.At(round.Lands) &&
+                        !FieldEffects.GrenadePoint(viewed,round.Lands-1,out _) && FieldEffects.GrenadePoint(viewed,round.Lands,out _)),
                     "seeing the landing exposed the thrower or restarted the fuse");
             }
         }
@@ -3478,7 +6020,7 @@ namespace Siltline.Editor
             var first=game.StageCheck(1,Role.Line,at).Leader;
             var second=game.StageCheck(1,Role.Line,at).Leader;
             var guard=game.StageCheck(-1,Role.Line,at+Vector2.right*18).Leader;
-            foreach (var p in game.People) p.NextRound=int.MaxValue;
+            game.People.HoldShots();
             first.Previous=first.Position=second.Previous=second.Position=at;
             first.Stance=second.Stance=Stance.Crouch;
             guard.Sheltered=true;
@@ -3497,15 +6039,15 @@ namespace Siltline.Editor
             int tick=seen[0].Tick, release=seen[0].Release;
             first.Team.Isolated=true;
             game.Tick();
-            Check(seen[0].Release==tick && seen[1].Release==release && game.AllGrenades[0].Release==release,
-                "losing one thrower released the other grenade or changed the shared replay");
+            Check(seen[0].Release==release && seen[1].Release==release && game.AllGrenades[0].Release==release,
+                "losing one thrower released a grenade");
             first.ResolveInjury(game.Map,true,0,game.Ticks);
             game.Tick();
             game.Viewer=1;
-            Check(seen[0].Release==tick && seen[1].Release==release &&
+            Check(seen[0].Release==tick+1 && seen[1].Release==release &&
                 game.Grenades[0].Release==tick+1 && game.Grenades[1].Release==release &&
                 game.AllGrenades[0].Release==tick+1 && game.AllGrenades[1].Release==release,
-                "a hidden casualty retimed the observer's record or interrupted the other throw");
+                "a casualty interrupted the other throw, or his grenade flew another way for somebody");
         }
 
         static void CoincidentFalls(Vale flat,Vector2 start)
@@ -3524,8 +6066,7 @@ namespace Siltline.Editor
                 game.Viewer=-1;
                 var seen=game.Grenades;
                 Check(seen.Count==1 && seen[0].Side==1,"missing earlier witnessed grenade");
-                int launch=all[0].Explosion+Grenade.RetentionTicks-Grenade.Flight;
-                for (int i=0;i<launch;i++) game.Tick();
+                int expires=all[0].Explosion+Grenade.RetentionTicks;
 
                 var nest=new Structure(game.Structures.Count,"MGNest",null,new Vector2(210,211),0,5,map.Routes,map.Yard);
                 map.Structures.Add(nest);
@@ -3542,43 +6083,45 @@ namespace Siltline.Editor
                 var other=game.StageCheck(1,Role.Line,from).Leader;
                 first.Previous=first.Position=other.Previous=other.Position=from;
                 var at=nest.Center-Vector2.up*.6f;
+                witness.Isolated=true;
+                // The two leave the hand early, after one and three ticks. The earlier throw expires on the tick after both have landed.
+                var trial=game.GrenadeFlight(first,guard,at,out _);
+                int air=trial.Lands-trial.Release, flight=3+air, launch=expires-flight;
+                while (game.Ticks<launch) game.Tick();
                 witness.Isolated=!known;
+                first.Previous=first.Position=other.Previous=other.Position=from;
                 game.LaunchGrenade(first,guard,at);
                 witness.Isolated=true;
                 game.LaunchGrenade(other,guard,at);
                 Check(seen.Count==(known ? 2 : 1) && all.Count==3 && all[1].Landing.Equals(all[2].Landing),
                     "missing coincident throws into the nest");
                 int release=all[2].Release;
-                foreach (var p in game.People) p.NextRound=int.MaxValue;
-                for (int i=1;i<Grenade.Flight;i++)
+                game.People.HoldShots();
+                for (int i=1;i<flight;i++)
                 {
                     game.Tick();
                     if (i==1) first.ResolveInjury(map,true,0,game.Ticks);
                     if (i==3) other.ResolveInjury(map,true,0,game.Ticks);
+                    if (i==air) witness.Isolated=false;
                 }
-                witness.Isolated=false;
                 game.Tick();
-                Check(seen.Count==3 && own.Count==3 && all.Count==3 && !seen[1].LostSupport && !seen[2].LostSupport &&
-                    all[1].Release==launch+1 && all[2].Release==launch+3,
+                Check(seen.Count==3 && own.Count==3 && all.Count==3 &&
+                    all[1].Release==launch+1 && all[2].Release==launch+3 && all[2].Lands==game.Ticks,
                     "missing landing witnesses or interrupted the wrong throw");
                 var landing=all[1].Landing;
                 nest.Integrity=.002f;
                 nest.PendingDamage=.004f;
                 game.Tick();
-                Check(nest.Collapsed && seen.Count==2 && own.Count==2 && all.Count==2 &&
-                    seen[0].LostSupport && seen[1].LostSupport && own[0].LostSupport && own[1].LostSupport &&
-                    all[0].LostSupport && all[1].LostSupport,"rubble reused a landing record after expiry");
-                Check(seen[0].Landing==landing && seen[1].Landing==landing && Anonymous(seen[1]) &&
-                    (known ? seen[0].ThrowerKey==first.Key && seen[0].Release==launch : Anonymous(seen[0])) &&
+                Check(nest.Collapsed && seen.Count==2 && own.Count==2 && all.Count==2,"rubble reused a landing record after expiry");
+                Check(seen.All(g=>all.Exists(real=>real.Same(g) && real.Landing==g.Landing && real.Release==g.Release)) &&
+                    seen[1].Side==0 && (known ? seen[0].ThrowerKey==first.Key : seen[0].Side==0) &&
                     own[0].ThrowerKey==first.Key && own[1].ThrowerKey==other.Key &&
                     own[0].Release==launch+1 && own[1].Release==launch+3 &&
                     all[0].Release==own[0].Release && all[1].Release==own[1].Release,
                     "collapse disclosed a thrower or retimed an interrupted release");
-                for (int i=Grenade.Flight+2;i<=Grenade.Fuse+1;i++) game.Tick();
+                while (game.Ticks<=all[1].Explosion) game.Tick();
                 Check(seen.Count==2 && own.Count==2 && all.Count==2 && game.UnseenBursts==0,
                     "collapse published a burst twice");
-
-                bool Anonymous(Grenade g) => g.Side==0 && g.ThrowerKey==-1 && g.From==landing && g.Release==release;
             }
         }
 
@@ -3611,7 +6154,7 @@ namespace Siltline.Editor
                     shown.From==original.From && FieldEffects.GrenadePoint(shown,game.Ticks,out var point) &&
                     point!=original.From && !FieldEffects.GrenadePoint(original,game.Ticks,out _),
                     "grenade waited for a hand that left the window");
-                for (int i=2;i<Grenade.Fuse;i++) game.Tick();
+                while (game.Ticks<shown.Explosion) game.Tick();
                 Check(p.Grenades==stock-1 && game.Grenades.Count==1 && game.AllGrenades.Count==1 &&
                     game.Grenades[0].Release==shown.Release && shown.Explosion==game.Ticks &&
                     shown.Landing==original.Landing && shown.At(shown.Explosion)==original.Landing,
@@ -3634,7 +6177,8 @@ namespace Siltline.Editor
                 var next=game.StageCheck(-1,Role.AFV,gun.Position+Vector2.right*10).Leader;
                 var shelter=house.Center-outside*(house.Half.y+1);
                 var squad=game.StageCheck(-1,Role.Line,shelter).People;
-                gun.NextRound=next.NextRound=int.MaxValue;
+                gun.HoldShots();
+                next.HoldShots();
                 foreach (var p in squad) p.NextRound=p.NextThrow=int.MaxValue;
                 var original=squad[0];
                 var guard=squad[1];
@@ -3644,13 +6188,20 @@ namespace Siltline.Editor
                 int tick=0;
                 while (!guard.AtPost && tick<400) guard.Step(game.Map,++tick);
                 Check(guard.AtPost,"door guard did not reach the window");
-                guard.MeetAtDoor();
-                while ((guard.Position-house.Doorway).sqrMagnitude>.04f && tick<800) guard.Step(game.Map,++tick);
-                Check(guard.Meeting && !guard.AtDoorway,"guard did not approach the door");
-                gun.Acquire(original,game.Ticks);
                 var point=at.World(game.Map.Elevation(at)+.08f);
                 var shot=new Shot(gun.Position.World(game.Map.Elevation(gun.Position)+2.1f),point,1,game.Ticks,
                     false,true,Weapon.Cannon,Strike.Ground,shooter:gun.Team.Id,blastRound:true);
+                // The shell leaves when he has just as far to go as it takes him to stop until it lands.
+                int steps=shot.FlightTicks-1;
+                float left=Laws.BrakeStep*Skirmish.Step*steps*(steps+1)/2;
+                var visitor=BuildingChecks.Visit(game.Map,house,game.StageCheck(1,Role.Line,shelter).Leader);
+                foreach (var p in visitor.Team.People) { p.HoldShots(); p.Grenades=0; }
+                Check(house.Besiege(visitor,game.Map,tick) && guard.TakeStand(0,-1),"nobody came down to the door");
+                // Beside the door, out of the way of the shell.
+                visitor.Position=visitor.Previous=house.Door+Vector2.Perpendicular(outside)*3;
+                while ((guard.Position-house.Doorway).magnitude>left && tick<800) guard.Step(game.Map,++tick);
+                Check(guard.Fighting && !guard.Planted,"guard did not approach the door");
+                gun.Acquire(original,game.Ticks);
                 game.StageFlight(shot,original);
                 game.Tick();
                 var order=new BattleOrder(hold ? Request.HoldFire : Request.ForceTarget,value:next.Key)
@@ -3659,12 +6210,14 @@ namespace Siltline.Editor
                     "fire order did not change during flight");
                 original.Previous=original.Position=shelter;
                 for (int i=2;i<shot.FlightTicks;i++) game.Tick();
-                Check(guard.AtDoorway && guard.Injuries==0,"door was not reoccupied before the burst");
+                Check(guard.Position==house.Doorway && guard.Injuries==0,"door was not reoccupied before the burst");
                 if (breach) { house.BreakOrigin=house.Doorway; house.Integrity=.6f; }
+                CheckLuck.Next(guard,.05f);
                 game.Tick();
                 Check(game.Shots[0].Impact==point && game.Shots[0].LandingTick==shot.LandingTick &&
                     original.Injuries==0 && next.Injuries==0 && guard.Strain>0,
-                    "committed shell followed a target or lost the burst on a fire order");
+                    $"committed shell followed a target or lost the burst on a fire order: hit {game.Shots[0].Impact} for {point} at {game.Shots[0].LandingTick} for {shot.LandingTick}, " +
+                    $"injuries {original.Injuries} {next.Injuries}, strain {guard.Strain}, guard {house.ToLocal(guard.Position)} fighting {guard.Fighting}, breach {breach}, hold {hold}");
                 if (breach)
                     Check(guard.InjuryTick==shot.LandingTick && guard.InjuryIndoors &&
                         Vector2.Dot(guard.ImpactDirection,-outside)>.99f &&
@@ -3678,18 +6231,20 @@ namespace Siltline.Editor
         {
             foreach (var role in new[]{Role.Tank,Role.AFV,Role.Hauler,Role.IFV,Role.Warden})
             {
-                var game=new Skirmish(flat);
+                // Only the Rebels' T-62 still runs its tracks outside the hull, without skirts.
+                var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,
+                    thornFaction:role==Role.Tank ? Faction.FreeTowns : Faction.Frontier));
                 game.StageEncounter(0);
                 var hull=game.StageCheck(-1,role,at).Leader;
                 bool moved=role==Role.Warden;
                 hull.Facing=moved ? Vector2.up : Vector2.right;
-                hull.NextRound=int.MaxValue;
+                CheckStage.Silence(hull);
                 var squad=game.StageCheck(1,Role.Line,at-Vector2.right*12).People;
-                foreach (var p in squad) p.NextRound=int.MaxValue;
+                squad.HoldShots();
                 game.Tick();
                 var half=Routes.WreckSize(role);
                 var ground=hull.Position.World(game.Map.Elevation(hull.Position));
-                var face=hull.Position+Vector2.up*hull.Team.Vehicle.Plates.Hull.max.z;
+                var face=hull.Position+Vector2.up*Side(hull,0,1.4f);
                 var point=face.World(game.Map.Elevation(face)+1.4f);
                 var exposed=moved ? ground.Ground()-Vector2.right : face+Vector2.up+Vector2.right;
                 float prone=ground.y+Skirmish.TorsoHeight(true,Stance.Prone);
@@ -3721,8 +6276,9 @@ namespace Siltline.Editor
                 Check(hull.PendingArmorDamage==hit.ArmorDamage && hull.Injuries==0,"early hull damage or missing reservation");
                 int before=game.Ticks;
                 bool wreck=role==Role.IFV;
-                if (wreck) hull.Wound(false,game.Ticks,damage:Profile.Durability(role));
-                if (moved) hull.Position+=Vector2.right*(half.y+1);
+                if (wreck) hull.Wound(false,game.Ticks,damage:hull.Team.Durability);
+                // Move the pickup outside the blast as well as off the ray. Fragments can wreck it now.
+                if (moved) hull.Position+=Vector2.right*Skirmish.VehicleBlastRange(hull.Team.Armored);
                 var near=squad[0];
                 var behind=squad[1];
                 near.Previous=near.Position=exposed;
@@ -3745,7 +6301,7 @@ namespace Siltline.Editor
                     Check(landed.Strike==Strike.Ground && !landed.Hit && landed.StruckVehicle<0 &&
                         (landed.Impact-ground).sqrMagnitude<.001f && hull.Injuries==0,"blast followed the departing vehicle");
                 else if (wreck) Check(hull.DamageTick==before,"a second shell killed the wreck again");
-                else Check(hull.Injuries==(Profile.Armored(role) ? hit.ArmorDamage : 1) && hull.DamageTick==game.Ticks &&
+                else Check(hull.Injuries==(hull.Team.Armored ? hit.ArmorDamage : 1) && hull.DamageTick==game.Ticks &&
                     hull.ImpactWeapon==Weapon.Cannon,role+" repeated the hull damage or lost the direct hit");
                 Check(near.InjuryTick==landed.LandingTick &&
                     Vector2.Dot(near.ImpactDirection,(near.Position-landed.Impact.Ground()).normalized)>.999f,
@@ -3777,7 +6333,7 @@ namespace Siltline.Editor
             hull.Position+=Vector2.right*(half.x+1);
             Check(game.ShellLanding(edge,out _)==forecast,"departed hull kept catching a descending shell");
             hull.Position=at;
-            hull.Wound(false,game.Ticks,damage:Profile.Durability(hull.Team.Role));
+            hull.Wound(false,game.Ticks,damage:hull.Team.Durability);
             Check(game.ShellLanding(edge,out _)==burst,"standing wreck lost its roof");
             hull.Scrapped=true;
             Check(game.ShellLanding(edge,out _)==forecast,"salvaged wreck caught a new shell");
@@ -3791,6 +6347,7 @@ namespace Siltline.Editor
             {
                 var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
                 var house=game.Structures[0];
+                house.Desert=false; // Only a pitched roof has an eave.
                 var point=house.ToWorld(new Vector2(2.3f,-house.Half.y-.15f));
                 var outside=(house.ToWorld(Vector2.down)-house.Center).normalized;
                 var crew=game.StageCheck(side,Role.Mortar,at);
@@ -3799,11 +6356,12 @@ namespace Siltline.Editor
                 // Park on a free wheel cell past the corner with the front plate under the eave.
                 var along=Vector2.Perpendicular(outside);
                 var hull=game.StageCheck(-side,Role.AFV,point+outside*1.1f-along*1.5f).Leader;
+                hull.Previous=hull.Position=point+outside*1.1f-along*(hull.Team.Vehicle.Plates.Hull.max.x-.3f);
                 hull.Facing=along;
-                hull.NextRound=int.MaxValue;
+                CheckStage.Silence(hull);
                 if (witness)
                     foreach (var p in game.StageCheck(side,Role.Line,point+outside*15).People)
-                        p.NextRound=int.MaxValue;
+                        p.HoldShots();
                 var round=game.QueueShell(crew,new FireMission { Effect=true },at.World(1),point,2,side>0,side<0);
                 game.Tick();
                 Check(round.Explosion==game.Ticks+1 && !game.Shells[0].Burst && house.PendingDamage==0,
@@ -3813,7 +6371,7 @@ namespace Siltline.Editor
                 if (breakRoof) house.Integrity=.42f;
                 if (salvage)
                 {
-                    hull.Wound(false,game.Ticks,damage:Profile.Durability(hull.Team.Role));
+                    hull.Wound(false,game.Ticks,damage:hull.Team.Durability);
                     hull.Scrapped=true;
                 }
                 game.Tick();
@@ -3841,30 +6399,35 @@ namespace Siltline.Editor
         static void MortarWitness(Vale flat,Vector2 at)
         {
             foreach (int side in new[]{1,-1})
+            foreach (bool forward in new[]{true,false})
             {
                 var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
                 var house=game.Structures[0];
                 var outside=(house.Doorway-house.Center).normalized;
                 var impact=house.Center+outside*(house.Half.y+2);
                 var behind=house.Center-outside*(house.Half.y+2);
-                var crew=game.StageCheck(side,Role.Mortar,at);
+                var crew=game.StageCheck(side,forward ? Role.Mortar : Role.Sokol,at);
                 foreach (var team in game.Teams(-side)) team.Isolated=true;
                 var guards=game.StageCheck(-side,Role.Line,behind);
                 game.Viewer=-side;
+                if (!forward) game.StageCheck(-side,Role.Line,game.Foe.Yard);
                 for (int i=0;i<2;i++)
                 {
                     foreach (var p in guards.People)
                     {
-                        p.NextRound=int.MaxValue;
+                        p.HoldShots();
                         p.Previous=p.Position=p.Goal=i==0 ? behind : impact+outside*8;
                     }
                     var round=game.QueueShell(crew,new FireMission { Effect=true },at.World(1),impact,2,false,false);
                     game.Tick();
                     var heard=game.Shells[i];
+                    Check(game.LastShellContact!=game.Ticks,"The warning counted as an impact");
                     Check(!heard.Burst && heard.Muzzle==default && heard.Landing==default && !heard.HeardClose,
                         "an incoming warning gave away the tube or intended impact");
                     game.Tick();
                     var reported=game.Shells[i];
+                    Check((game.LastShellContact==game.Ticks)==(forward || i==1),
+                        "Only a visible impact or one heard at the front should end the lull");
                     Check(reported.AudioId==round.AudioId && reported.Muzzle==default,
                         "the mortar report exposed the tube or changed sound identity");
                     if (i==0)
@@ -3879,19 +6442,24 @@ namespace Siltline.Editor
                             $"clear follow-up missed the surveyed floor on side {side}, burst {reported.Burst} at {reported.Landing}, floor {bed}, launch {round.Landing}");
                     }
                 }
+                game.Viewer=side;
+                game.QueueShell(crew,new FireMission { Effect=true },at.World(1),impact,2,false,false);
+                game.Tick();
+                game.Tick();
+                Check(game.LastShellContact!=game.Ticks,"An impact from the player's own gun ended the lull");
             }
         }
 
         static void HullScreen(Vale flat,Vector2 at)
         {
             foreach (bool aimAtHull in new[]{true,false})
-            foreach (var (scrap,shift,rise) in new[]{(true,0,0f),(false,5,0f),(false,0,5.5f)})
+            foreach (var (scrap,shift,rise) in new[]{(true,0,0f),(false,5,0f),(false,0,5f)})
             {
                 var game=new Skirmish(flat);
                 var hull=game.StageCheck(aimAtHull ? -1 : 1,Role.AFV,at).Leader;
                 hull.Facing=Vector2.right;
-                // Low fragments strike the front tyre. High ones skim the cabin roof.
-                hull.Position=at+hull.Facing*(rise>0 ? .9f : -1.68f);
+                // Low fragments strike the front tyre. High ones skim the engine deck at the bow.
+                hull.Position=at-hull.Facing*(rise>0 ? hull.Team.Vehicle.Plates.Fixed.Max(p=>p.max.x)-.3f : FrontAxle(hull));
                 var guard=game.StageCheck(aimAtHull ? 1 : -1,Role.Line,at-Vector2.up*8).Leader;
                 guard.Previous=guard.Position=at-Vector2.up*3.2f;
                 var point=(at+Vector2.up*1.8f).World(game.Map.Elevation(at));
@@ -3899,13 +6467,13 @@ namespace Siltline.Editor
                 if (scrap) hull.Wound(false,game.Ticks,damage:Profile.Durability(Role.AFV));
                 if (!aimAtHull && shift>0)
                 {
-                    game.Blast(new Grenade(point,point,1,game.Ticks-Grenade.Fuse),null);
+                    game.Blast(new Grenade(point,point,1,game.Ticks-Grenade.Life),null);
                     Check(hull.Injuries==1,"a vehicle screened its own grenade damage");
                     game.Detonate(point.Ground());
                     Check(guard.Strain>0 && guard.Injuries==0 && guard.DiveUntil==0,"a mortar burst ignored intervening armor");
                 }
-                // The descending path just clips the roof before clearing it on the next shot.
-                var first=rise>0 ? point+Vector3.up*4.45f : point;
+                // The descending path just clips the deck before clearing it on the next shot.
+                var first=rise>0 ? point+Vector3.up*2.4f : point;
                 void Miss(Vector3 end) => game.Impact(new Shot(muzzle,end,1,game.Ticks,false,true,Weapon.Cannon,
                     Strike.Ground,blastRound:true),aimAtHull ? hull : guard,null,false);
                 Miss(first);
@@ -3919,15 +6487,16 @@ namespace Siltline.Editor
 
         static void HullCorner(Vale flat,Vector2 at)
         {
-            var game=new Skirmish(flat);
-            game.StageEncounter(0);
+            var game=flat.Encounter();
             var hull=game.StageCheck(-1,Role.AFV,at).Leader;
             hull.Previous=hull.Position=at;
             hull.Facing=new Vector2(.8f,.6f);
-            hull.NextRound=int.MaxValue;
+            CheckStage.Silence(hull);
             var squad=game.StageCheck(1,Role.Line,at+Vector2.right*12).People;
-            foreach (var p in squad) p.NextRound=int.MaxValue;
-            var body=hull.Team.Vehicle.Plates.Hull;
+            squad.HoldShots();
+            // The foremost plate a metre up, where the shell arrives.
+            var body=hull.Team.Vehicle.Plates.Fixed.Where(plate=>plate.min.y<1 && plate.max.y>1)
+                .OrderByDescending(plate=>plate.max.x).First();
             var edge=at+hull.Facing*body.max.x+Vector2.Perpendicular(hull.Facing)*(body.min.z+.28f);
             var bags=edge+Vector2.up*3;
             game.Map.Fence(Works.Sandbags,bags-Vector2.right*2,bags+Vector2.right*4);
@@ -3964,7 +6533,8 @@ namespace Siltline.Editor
             float radial=Vector2.Dot(Push(open).normalized,(open.Previous-contact).normalized);
             Check(open.InjuryTick==landed.LandingTick && radial>.999f,
                 $"oblique blast at {landed.Impact:F4} missed or pushed off axis, push {Push(open):F4}, dot {radial:F5}, {State(open)}");
-            Check(pinned.InjuryTick==landed.LandingTick && pinned.ImpactDirection.y>.99f && Push(pinned)==Vector2.zero,
+            // He may already be crawling along the bags. What counts is that he isn't thrown into them.
+            Check(pinned.InjuryTick==landed.LandingTick && pinned.ImpactDirection.y>.99f && Push(pinned).y<=0,
                 $"sandbags shielded their exposed side or allowed a fall through the wall, {State(pinned)}");
             bool Screened(Person p) => p.Injuries==0 && p.DiveUntil==0 && p.Strain>0 && p.Strain<open.Strain;
             Check(Screened(squad[2]),$"sandbag cover vs open strain {open.Strain:F3}, {State(squad[2])}");
@@ -3989,8 +6559,7 @@ namespace Siltline.Editor
 
         static void BlastRecovery(Vale flat,Vector2 at)
         {
-            var game=new Skirmish(flat);
-            game.StageEncounter(0);
+            var game=flat.Encounter();
             var squad=game.StageCheck(1,Role.Line,at);
             var active=squad.People[0];
             var blocked=squad.People[1];
@@ -4016,8 +6585,63 @@ namespace Siltline.Editor
                 Check(!active.Ready(game.Ticks) && blocked.Position==stop,"moved through wall or recovered early");
             }
             Check(active.Position.x>start.x && active.Position==active.DiveGoal,"did not move with the impact");
-            for (int i=0;i<40 && !active.Ready(game.Ticks);i++) game.Tick();
+            int recoverBy=until+Person.ScanInterval+Posture.ChangeTicks(Stance.Prone,Stance.Stand);
+            while (game.Ticks<recoverBy && (!active.Ready(game.Ticks) || !blocked.Ready(game.Ticks))) game.Tick();
             Check(active.Ready(game.Ticks) && blocked.Ready(game.Ticks),"stuck after knockdown");
+        }
+
+        // What somebody does with the time left, by how he stands: nobody slides.
+        static void Evading(Vale flat,Vector2 at)
+        {
+            foreach (var stance in new[]{Stance.Stand,Stance.Crouch,Stance.Prone})
+            foreach (int left in new[]{Skirmish.IncomingReactionTicks,50})
+            foreach (bool wall in new[]{false,true})
+            {
+                var game=new Skirmish(flat);
+                var squad=game.StageCheck(1,Role.Line,at);
+                var man=squad.Leader;
+                foreach (var p in squad.People) p.Previous=p.Position=p.Goal=at-Vector2.right*(6+2*p.Slot);
+                man.Previous=man.Position=man.Goal=at;
+                (man.Stance,man.Change)=(stance,new(stance));
+                squad.OrderedStance=stance;
+                man.Facing=man.PreviousFacing=Vector2.up;
+                // It lies ahead of him. Something solid stands ahead and to his right, too far over to cover him where he is.
+                var danger=at+Vector2.up*5;
+                if (wall) game.Map.Fence(Works.Sandbags,at+new Vector2(1.6f,1.4f),at+new Vector2(4.3f,1.4f));
+                string who=$"{stance} with {left} ticks left{(wall ? " beside a wall" : "")}";
+                int start=game.Ticks, burst=start+left, up=Posture.ChangeTicks(stance,Stance.Stand);
+                bool runs=stance!=Stance.Prone && left==50, rolls=stance==Stance.Prone && left==50 && wall;
+                float pace=man.EscapePace(start), chest=Skirmish.TorsoHeight(true,stance);
+                Check(!man.CoveredFrom(game.Map,danger,at),$"{who} is covered before he moves");
+                man.Dive(game.Map,danger,burst,start,game);
+                int drop=man.DropBy;
+                float shown=0;
+                for (int t=start+1;t<=burst;t++)
+                {
+                    game.Tick();
+                    float step=(man.Position-man.Previous).magnitude, now=man.Chest(man.Shape(t),t);
+                    pace=Mathf.Max(pace,man.EscapePace(t));
+                    Check(step<=Mathf.Max(pace,Laws.RollReach/(Laws.RollTicks*Skirmish.Step))*Skirmish.Step+.001f &&
+                        Mathf.Abs(step-man.Velocity.magnitude*Skirmish.Step)<.002f,$"{who} slid {step:F2} m in a tick");
+                    if (runs && t<=start+up) Check(step==0,$"{who} ran before he was up, tick {t-start} of {up}");
+                    Check(chest-now<.2f,$"{who} fell {chest-now:F2} m in a tick");
+                    chest=now;
+                    var pose=new Motion(man,1,t);
+                    if (t<drop && man.DropBy>0) Check(man.Stance==Stance.Stand && !pose.Diving && pose.Evade.Total==0,$"{who} went down on the run, tick {t-start} of {drop-start}");
+                    if (pose.Evade.Total>0)
+                    {
+                        Check(pose.Diving && pose.Evade.From==(runs ? Stance.Stand : stance) && pose.Evade.Elapsed>shown && pose.Evade.Elapsed<=pose.Evade.Total,
+                            $"{who} shows {pose.Evade.From} {pose.Evade.Elapsed}/{pose.Evade.Total}");
+                        shown=pose.Evade.Elapsed;
+                    }
+                }
+                float moved=(man.Position-at).magnitude;
+                Check(!man.Mobile || man.Stance==Stance.Prone && (left<Posture.FlatTicks(stance) || man.Change.Share(burst)==1 || chest<.4f),
+                    $"{who} was still up at the burst");
+                Check(runs ? moved>1 && moved<=Laws.Escape((left-up-Posture.FlatTicks(Stance.Stand))*Skirmish.Step,0,pace)+.05f :
+                    rolls ? Mathf.Abs(moved-Laws.RollReach)<.01f && Vector2.Dot(man.Facing,Vector2.up)>.99f &&
+                        man.CoveredFrom(game.Map,danger,man.Position) : moved<.01f,$"{who} moved {moved:F2} m");
+            }
         }
 
         static void DiveSpace(Vale flat,Vector2 at)
@@ -4028,13 +6652,19 @@ namespace Siltline.Editor
                 var diver=game.StageCheck(1,Role.Line,at+Vector2.up*12).Leader;
                 var other=game.StageCheck(incoming ? -1 : 1,Role.Line,at-Vector2.up*12).Leader;
                 diver.Previous=diver.Position=at;
-                // Cross the x=24 sector edge. The second squad either stands there or dives in from the side.
-                var goal=at-Vector2.right*Person.DiveReach;
-                other.Previous=other.Position=incoming ? goal+Vector2.up*Person.DiveReach : goal;
+                // Cross the x=24 sector edge. The second squad either stands there or runs in from the side.
+                int burst=game.Ticks+40;
+                diver.Dive(game.Map,at+Vector2.right,burst,game.Ticks,game);
+                float reach=at.x-diver.DiveGoal.x;
+                Check(reach is >1 and <6 && diver.DropBy==burst-Posture.FlatTicks(Stance.Stand) && diver.Stance==Stance.Stand,
+                    $"nobody in the way and he only runs {reach:F1} m");
+                var goal=at-Vector2.right*reach;
+                diver.DiveUntil=game.Ticks;
+                other.Previous=other.Position=incoming ? goal+Vector2.up*reach : goal;
                 if (incoming)
                 {
-                    other.Dive(game.Map,other.Position+Vector2.up,game.Ticks,game);
-                    Check(other.DiveGoal==goal,"second squad missed the shared landing");
+                    other.Dive(game.Map,other.Position+Vector2.up,burst,game.Ticks,game);
+                    Check((other.DiveGoal-goal).sqrMagnitude<.01f,"second squad missed the shared landing");
                     Check(new Person.DivePath(diver,goal,game.Ticks).BlockedBy(other) &&
                         !new Person.DivePath(diver,goal,other.DiveUntil).BlockedBy(other) &&
                         new Person.DivePath(diver,other.Position,game.Ticks).BlockedBy(other),
@@ -4055,15 +6685,34 @@ namespace Siltline.Editor
                     }
                     other.Position=goal;
                 }
-                diver.Dive(game.Map,at+Vector2.right,game.Ticks,game);
+                diver.Dive(game.Map,at+Vector2.right,burst,game.Ticks,game);
                 Check(diver.DiveUntil>game.Ticks && (diver.DiveGoal-goal).sqrMagnitude>1,
                     "diver overlapped a different squad or ignored a clear alternative");
-                diver.KnockDown(game.Map,Vector2.left,Person.DiveReach,game.Ticks,game);
+                diver.KnockDown(game.Map,Vector2.left,reach,game.Ticks,game);
                 Check(diver.DiveGoal==at,"blast pushed a soldier through another squad");
                 other.Position=goal+Vector2.up*5;
-                diver.Dive(game.Map,at+Vector2.right,diver.DiveUntil,game);
-                Check(diver.DiveGoal==goal,"vacated landing remained reserved");
+                int later=diver.DiveUntil+Posture.ChangeTicks(Stance.Stand,Stance.Prone);
+                (diver.Stance,diver.Change)=(Stance.Stand,new(Stance.Stand));
+                diver.Dive(game.Map,at+Vector2.right,later+40,later,game);
+                Check((diver.DiveGoal-goal).sqrMagnitude<.01f,"vacated landing remained reserved");
             }
+        }
+
+        static void GunTruck()
+        {
+            var game=new Skirmish(CheckTerrain.Flat(),new MatchRules(BattleMode.Conquest,versus:true,thornFaction:Faction.FreeTowns));
+            game.StageEncounter(0);
+            var at=game.Map.Size.Center;
+            var gun=game.StageCheck(1,Role.IFV,at).Leader;
+            var truck=game.StageCheck(-1,Role.Warden,at+Vector2.right*11).Leader;
+            var escort=game.StageCheck(-1,Role.Line,at+Vector2.up*40);
+            foreach (var man in escort.People) CheckStage.Silence(man);
+            gun.TurretFacing=gun.Facing;
+            Check(!truck.CanFireAt(gun) && gun.CanFireAt(truck),"mounted gun could penetrate a closed IFV or its cannon could not answer");
+            int aim=Mathf.Max(gun.Team.Vehicle.Gun.SettleTicks,Laws.SearchTicks(gun,truck,truck.Position-gun.Position,game.Ticks));
+            int ammo=gun.Ammo;
+            Check(game.AdvanceUntil(Person.ScanInterval+aim,()=>gun.Ammo<ammo) && gun.Target==truck,
+                "the IFV did not fire on the close technical after scanning and settling");
         }
 
         static void Priorities(Vale flat,Vector2 at)
@@ -4076,6 +6725,22 @@ namespace Siltline.Editor
             var sniper=Unit(Role.Sniper);
             var guard=Unit(Role.Guard,-1);
             var rivalRifle=Unit(Role.Line,-1);
+            var ifv=Unit(Role.IFV);
+            var open=new Section(1,-1,ifv.Team.Stats,"Open",at,-1,map,10,faction:Faction.FreeTowns).Leader;
+            Check(new Sighting(ifv,100,"Scout").ClosedArmour && !new Sighting(open,100,"Scout").ClosedArmour,
+                "a gunner in an open mount received the protection of a closed turret");
+            foreach (var role in new[]{Role.Warden,Role.SPG9,Role.Branik,Role.Katyusha,Role.Himars,Role.Sokol})
+            {
+                var attacker=Unit(role,-1);
+                attacker.ThreatenedKey=ifv.Key;
+                attacker.ThreatUntil=100+Person.ContactMemory;
+                Check(ifv.TargetScore(attacker,70*70,100)<ifv.TargetScore(rivalRifle,25,100),$"ignored a firing {role}");
+            }
+            foreach (var role in new[]{Role.Hauler,Role.Ambulance,Role.Mole,Role.BlackHawk,Role.Medic})
+                Check(ifv.TargetScore(Unit(role,-1),25,100)==4*(ifv.RangeSquared+1)+25,$"{role} lost fallback priority");
+            var transport=Unit(Role.BlackHawk,-1);
+            transport.Flight.SetLevel(10,0);
+            Check(ifv.TargetScore(transport,25,100)==ifv.RangeSquared+1+25,"airborne transport lost priority over ground support");
             Check(anti.TargetScore(Unit(Role.IFV),25,100)==float.MaxValue,"launcher accepted a friendly IFV");
             Check(anti.TargetScore(tank,70*70,100)<anti.TargetScore(rivalRifle,5*5,100),"ignored armor");
             Check(sniper.TargetScore(guard,40*40,100)<sniper.TargetScore(rivalRifle,35*35,100),"ignored gunner");
@@ -4084,6 +6749,9 @@ namespace Siltline.Editor
             rifle.Facing=Vector2.right;
             tank.Position=rifle.Position+Vector2.right*15;
             rifle.NextThrow=101;
+            Check(rifle.TargetScore(tank,225,100)<float.MaxValue,"a grenade cooldown hid an exposed gunner");
+            tank.ShelterCrewUntil=120;
+            for (int t=81;t<=100;t++) tank.AdvanceCrew(t);
             Check(rifle.TargetScore(tank,225,100)==float.MaxValue,"selected armor during personal cooldown");
             rifle.Acquire(tank,101);
             rifle.Track(map,101);
@@ -4091,12 +6759,13 @@ namespace Siltline.Editor
             var infantry=new Section(1,-1,Role.Line,"Contact",at,-1,map,20).Leader;
             foreach (var member in anti.Team.People)
             {
-                float reach=Person.RangeAgainstInfantry(anti.Team.Stats.Member(member.Slot).Family);
-                Check(member.Launcher
-                    ? reach==0 && member.TargetScore(infantry,25,100)==float.MaxValue
-                    : reach>0 && member.TargetScore(infantry,reach*reach,100)<float.MaxValue &&
-                        member.TargetScore(infantry,reach*reach+1,100)==float.MaxValue,
+                float reach=Person.RangeAgainstInfantry(member.Member.Sidearm.Family);
+                bool Rifle(float squared) => member.TargetScore(infantry,squared,100)<float.MaxValue;
+                Check(reach>0 && !member.LauncherFor(infantry) && Rifle(reach*reach) && !Rifle(reach*reach+1),
                     "reported covering weapon disagreed with the launcher team at the range limit");
+                member.LauncherCalled=true;
+                Check(Rifle(25)!=member.Member.CarriesLauncher,"launcher left a reported tank for infantry");
+                member.LauncherCalled=false;
             }
             rifle.Team.NextAreaEvent=120;
             rifle.Track(map,102);
@@ -4121,6 +6790,8 @@ namespace Siltline.Editor
             // pass must prefer a nearly expired case over two nearer people.
             foreach (var p in team.People) p.NextCheck=20;
             foreach (var p in patients) p.NextCheck=20;
+            // Their own are too spent to see to them.
+            foreach (var p in patients) (p.Health,p.Fatigue)=(Condition.Injured,.9f);
             medic.NextCheck=0;
             patients[0].Position=at+Vector2.up*2;
             patients[0].Health=Condition.Injured;
@@ -4138,6 +6809,8 @@ namespace Siltline.Editor
             Check(urgent.Helper==null && !medic.Walking && !medic.ReturningPatient,
                 "stop retained the reservation");
             medic.Step(game.Map,2);
+            Check(float.IsFinite(medic.AidCost(urgent,81,3)),"a waiting medic left a dying man alone");
+            team.Accepted.Kind=Intent.Hold;
             Check(float.IsPositiveInfinity(medic.AidCost(urgent,81,3)),"hold permitted a distant pickup");
             // Two blocked candidates must not take turns winning every scan.
             var map=new Battlefield(flat);
@@ -4182,22 +6855,163 @@ namespace Siltline.Editor
         {
             var game=new Skirmish(flat);
             var team=game.StageCheck(1,Role.Guard,at);
-            var kind=Array.Find(team.People,p=>p.Temper==Disposition.Kind);
-            var hurt=Array.Find(team.People,p=>p.Temper==Disposition.Careful);
-            var steady=Array.Find(team.People,p=>p.Temper==Disposition.Steady);
-            kind.Position=at;
+            var hurt=team.People[1];
             hurt.Position=at+Vector2.up*3;
             hurt.Health=Condition.Injured;
             foreach (var p in team.People) p.NextCheck=0;
             game.Tick();
-            Check(hurt.Helper==kind,"kind volunteer did not offer routine aid");
-            var second=Array.Find(team.People,p=>p.Temper==Disposition.Impulsive);
+            var first=hurt.Helper;
+            Check(first?.Team==team && first!=team.Leader,"nobody offered routine aid");
+            var second=team.People.First(p=>p!=hurt && p!=first && p!=team.Leader);
+            var steady=team.People.First(p=>p!=hurt && p!=first && p!=second);
             second.Health=Condition.Unable;
-            Check(float.IsPositiveInfinity(steady.AidCost(second,9,2)),"too many volunteers from one team");
-            kind.Wound(true);
-            Check(hurt.Helper==null && float.IsFinite(steady.AidCost(second,9,3)),
+            Check(steady.AvailableForAid(2),"a second man waited until the first was dressed");
+            var enemy=game.StageCheck(-1,Role.Line,at+Vector2.up*90).Leader;
+            steady.Acquire(enemy,2);
+            Check(steady.CanShoot && !steady.AvailableForAid(2),"a rifleman left his target for a dressing");
+            steady.Acquire(null,3);
+            first.Wound(true);
+            Check(hurt.Helper==null && steady.AvailableForAid(3) && float.IsFinite(steady.AidCost(second,9,3)),
                 "loss of helper left a stale claim");
-            Check(float.IsPositiveInfinity(steady.AidCost(second,100,3)),"guard left its local area");
+            var stranger=game.StageCheck(1,Role.Line,at+Vector2.up*10).Leader;
+            stranger.Health=Condition.Unable;
+            Check(steady.AidCost(second,100,3)<=steady.AidCost(stranger,100,3) && float.IsFinite(steady.AidCost(stranger,100,3)),
+                "a gun crew left its own man or a neighbour lying ten metres away");
+        }
+
+        // Whoever is out of the fire sees to his own man first, whatever the squad is ordered to do. One goes, the
+        // others carry on, and both follow them afterwards.
+        static void OwnManFirst(Vale flat,Vector2 at)
+        {
+            (Skirmish game,Section team,Group group) Squad(Vale land,Role role=Role.Line)
+            {
+                var game=land.Encounter();
+                var team=game.StageCheck(1,role,at);
+                return (game,team,game.Groups[team.Id]);
+            }
+            bool Until(Skirmish game,int seconds,Func<bool> done)
+            {
+                game.AdvanceUntil(seconds*Production.TicksPerSecond,done);
+                return done();
+            }
+            int Away(Section team) => team.People.Count(p=>p.Duty is Duty.Assisting or Duty.Carrying);
+            Person Last(Section team) => team.People.Where(p=>p!=team.Leader).OrderBy(p=>p.Position.y).First();
+
+            // On the march the last man goes down. The squad doesn't stop, and it isn't the leader who turns back.
+            var goal=at+Vector2.up*60;
+            {
+                var (game,team,group)=Squad(flat);
+                Check(game.Move(group,goal) && Until(game,20,()=>team.Leader.Position.y>at.y+12),"the squad never set out");
+                var fallen=Last(team);
+                fallen.Wound(true,game.Ticks);
+                float reached=team.Leader.Position.y;
+                Check(Until(game,3,()=>fallen.Helper!=null),"a squad marched on and left its own man to die");
+                var helper=fallen.Helper;
+                Check(helper.Team==team && helper!=team.Leader,"the leader dropped out although others were free");
+                Check(Until(game,40,()=>fallen.Health==Condition.Fit),"the helper never got him back on his feet");
+                Check(team.Leader.Position.y>reached+15,"the march waited for the rescue");
+                Check(Until(game,90,()=>!team.MembersInTransit) && (helper.Position-helper.MarchGoal).magnitude<1 &&
+                    (fallen.Position-fallen.MarchGoal).magnitude<1,"the two never followed the others");
+            }
+
+            // Hold keeps the squad in place. Releasing it restores rescue and return.
+            foreach (var role in new[]{Role.Line,Role.Guard})
+            {
+                var (game,team,group)=Squad(flat,role);
+                game.Stop(group);
+                Check(Until(game,10,()=>team.Holding && !team.MembersInTransit),"the squad never held");
+                var fallen=team.People[2];
+                fallen.Position=fallen.Previous=at+Vector2.up*14;
+                fallen.Wound(true,game.Ticks);
+                Check(!Until(game,2,()=>fallen.Helper!=null || Away(team)!=0),"a helper left Hold");
+                Check(game.Move(group,at) && Until(game,5,()=>fallen.Helper!=null),"no rescue after releasing Hold");
+                var helper=fallen.Helper;
+                var place=helper.Goal;
+                Check(Until(game,40,()=>fallen.Health==Condition.Fit) && Away(team)==0,"rescue after Hold failed");
+                Check(Until(game,20,()=>!helper.Walking) && (helper.Position-place).magnitude<.5f,"the helper never went back to his place");
+            }
+
+            // Any new order, whether the helper is still on his way or already at work: the squad obeys at once, the wounded
+            // man keeps his help, and both follow.
+            var farm=CheckTerrain.Flat();
+            var lot=new Vector2((int)at.x+24,(int)at.y+10);
+            farm.props=new[]{new Vale.Prop {model="Farm",x=lot.x,z=lot.y,size=1,radius=3.6f}};
+            foreach (bool there in new[]{false,true})
+            foreach (int order in new[]{0,1,2})
+            {
+                var (game,team,group)=Squad(farm);
+                var house=game.Map.StructureAt(lot);
+                string what=(order==0 ? "a hold" : order==1 ? "a march" : "a house")+(there ? " during treatment" : " on his way");
+                var fallen=team.People[^1];
+                fallen.Position=fallen.Previous=at+Vector2.down*16;
+                fallen.Wound(true,game.Ticks);
+                Check(Until(game,20,()=>fallen.Helper!=null && (!there || fallen.Helper.Helping)),"no helper before "+what);
+                var helper=fallen.Helper;
+                if (order==0) game.Stop(group);
+                else Check(order==1 ? game.Move(group,goal) : game.Garrison(group,house),"refused "+what);
+                Check(Until(game,5,()=>team.LastOrder==group.Issued && helper.LastOrder==team.LastOrder),"never heard "+what);
+                if (order==0 && !Person.InAidReach(game.Map,helper.Position,fallen.Position))
+                {
+                    Check(!Until(game,2,()=>helper.Walking || fallen.Helper!=null),"Hold did not cancel the approach");
+                    Check(game.Move(group,at) && Until(game,5,()=>fallen.Helper!=null),"no rescue after cancelling Hold");
+                }
+                Check(Until(game,1,()=>fallen.Helper!=null) && Away(team)==1,what+" took the help away from him");
+                helper=fallen.Helper;
+                if (order==1) Check(Until(game,4,()=>team.Leader.Walking),"the rescue held up "+what);
+                Check(Until(game,32+CheckLuck.CareTicks(fallen,false)/Production.TicksPerSecond,()=>fallen.Health==Condition.Fit),what+" cost the wounded man his life");
+                Check(order switch
+                {
+                    0 => Until(game,20,()=>!helper.Walking),
+                    1 => Until(game,120,()=>!team.MembersInTransit) && (fallen.Position-fallen.MarchGoal).magnitude<1 && (helper.Position-helper.MarchGoal).magnitude<1,
+                    _ => Until(game,90,()=>fallen.Inside && helper.Inside && !team.MembersInTransit)
+                },"the two never followed "+what);
+            }
+
+            // Not under fire, and nobody drops out of a charge. As soon as it is over, one goes back.
+            {
+                var (game,team,group)=Squad(flat);
+                var fallen=team.People[2];
+                fallen.Position=fallen.Previous=at+Vector2.up*9;
+                fallen.Wound(true,game.Ticks);
+                foreach (var p in team.People) p.Suppress(at+Vector2.up*60,.1f,game.Ticks);
+                while (Array.Exists(team.People,p=>p.Mobile && p.UnderFire(game.Ticks+1)))
+                {
+                    game.Tick();
+                    Check(Away(team)==0 || !fallen.Helper.UnderFire(game.Ticks),"somebody ran out while he was under fire");
+                }
+                Check(Until(game,2,()=>fallen.Helper!=null),"nobody went once the fire had lifted");
+            }
+            {
+                var (game,team,group)=Squad(flat);
+                goal=at+Vector2.up*34;
+                Check(game.Move(group,goal,run:true) && Until(game,20,()=>team.Leader.Position.y>at.y+8 && Skirmish.NearPlace(goal,Last(team).Position)),"the charge never came within rescue range");
+                var fallen=Last(team);
+                fallen.Wound(true,game.Ticks);
+                var gone=new System.Collections.Generic.HashSet<Person>();
+                while (team.Leader.Walking)
+                {
+                    game.Tick();
+                    // Whoever has reached his own place has finished his charge.
+                    foreach (var p in team.People)
+                        Check(p.Duty!=Duty.Assisting || !gone.Add(p) || (p.Position-p.MarchGoal).magnitude<1,"somebody dropped out of a charge");
+                }
+                Check(Until(game,4,()=>fallen.Helper!=null),"nobody went back after the charge");
+            }
+
+            // Nobody sets out for a man he can't reach alive.
+            {
+                var (game,team,group)=Squad(flat);
+                var fallen=team.People[2];
+                fallen.Position=fallen.Previous=at+Vector2.up*40;
+                fallen.Wound(true,game.Ticks);
+                var rescuer=team.People[1];
+                fallen.Bleeding=fallen.AidDeadline-8*Production.TicksPerSecond;
+                Check(game.Move(group,goal) && Until(game,5,()=>rescuer.Walking),"no march for rescue deadline check");
+                float gap=(fallen.Position-team.People[1].Position).sqrMagnitude;
+                Check(float.IsPositiveInfinity(team.People[1].AidCost(fallen,gap,game.Ticks)),"set out for a man forty metres off with eight seconds left");
+                fallen.Bleeding=0;
+                Check(float.IsFinite(team.People[1].AidCost(fallen,gap,game.Ticks)),"left a man who could have been reached in time");
+            }
         }
 
         static void TrenchCare(Vale flat,Vector2 at)
@@ -4228,6 +7042,8 @@ namespace Siltline.Editor
 
             var medic=new Section(1,1,Role.Medic,"Relief",at+Vector2.up,-1,map,40).Leader;
             medic.Assist(map,patient,tick:111);
+            // The fright of being hit has long worn off. These rounds came over while he is being dressed.
+            patient.Strain=.2f;
             patient.ReceiveAid(.999f);
             patient.Step(map,111);
             medic.Step(map,111);
@@ -4354,7 +7170,7 @@ namespace Siltline.Editor
             medic.Step(map,1);
             Check(medic.FollowingTrench && medic.Passenger==patient,"missing protected carry");
 
-            var truck=new RoadUser(new Section(1,1,Role.Hauler,"Truck",at,-1,map,20).Leader,null);
+            var truck=new RoadUser(new Section(1,1,Role.Hauler,"Truck",at,-1,map,20).Leader);
             truck.Begin(at,Vector2.right,false,at,0);
             var nav=map.Routes;
             nav.Traffic.Add(truck);
@@ -4369,6 +7185,7 @@ namespace Siltline.Editor
                 medic.Previous=medic.Position;
                 medic.ShareRoad(map,tick,medic.CheckPassage(nav));
                 medic.Step(map,tick);
+                if (tick==60) Check(medic.Pickup(tick,1)==1,"blocked carrier still circling the patient");
                 Check(TrenchWalk.OnFloor(map,medic.Previous,medic.Position) &&
                     map.CutWeight(patient.Position)>=Battlefield.TrenchFloor,"carry left the trench to pass a truck");
                 if (tick<=180) Check(medic.FollowingTrench && medic.Passenger==patient &&
@@ -4403,10 +7220,147 @@ namespace Siltline.Editor
             Check(fallen.Helper==far && far.FollowingTrench,"relief missed the reopened trench after retry");
         }
 
+        static void LiftFromGround(Vale flat,Vector2 at)
+        {
+            var map=new Battlefield(flat);
+            var crew=new Section(0,1,Role.Medic,"Pickup",at,-1,map,0).People;
+            var medic=crew[0];
+            var patient=crew[1];
+            var exit=at+Vector2.right*8;
+            // Within reach, but on the wrong side. The first carry step used to move the patient 2.38 m.
+            medic.Position=medic.Goal=at-Vector2.right*1.5f;
+            medic.Facing=Vector2.right;
+            patient.Position=at;
+            patient.Wound(true,1);
+            medic.Assist(map,patient,exit,1);
+            int lift=0;
+            for (int tick=2;tick<240;tick++)
+            {
+                map.Routes.NewTick(tick);
+                medic.Previous=medic.Position;
+                patient.Previous=patient.Position;
+                medic.Step(map,tick);
+                patient.Step(map,tick);
+                Check((medic.Position-medic.Previous).sqrMagnitude<=.35f*.35f &&
+                    (patient.Position-patient.Previous).sqrMagnitude<=.35f*.35f,"rescue jumped a stride");
+                var helper=new Motion(medic,1,tick,forView:true);
+                var load=new Motion(patient,1,tick,forView:true);
+                Check(helper.Pickup==load.Pickup,"helper and casualty lifted at different times");
+                if (helper.Pickup<0 && lift!=0) break;
+                if (helper.Pickup>=0 && lift==0)
+                {
+                    lift=tick;
+                    Check(medic.Position.x>at.x+.8f && helper.Pickup==0 && helper.Helping && load.Shouldered,
+                        "wrong shoulder");
+                }
+                if (helper.Pickup<1)
+                    Check(patient.Position==at && (lift==0 || medic.Stance==Stance.Crouch),"moved before lifting");
+                else Check(lift>0 && tick-lift>=30,"lift finished early");
+            }
+            Check(lift>0 && patient.Duty==Duty.Recovering && (patient.Position-exit).sqrMagnitude<1,
+                "did not set casualty down at care");
+        }
+
+        enum Rescue { Fire, Quiet, Beside, Open, Interrupted, Squadmate, OnRoute, Behind }
+
+        static void RescueUnderFire(Vale flat,Vector2 at)
+        {
+            foreach (Rescue scene in Enum.GetValues(typeof(Rescue)))
+            {
+                var game=flat.Encounter();
+                var map=game.Map;
+                var door=at+Vector2.right*32;
+                game.Complete(new Assignment { Type=Works.Clinic, Side=1, Start=door, End=door });
+                bool medic=scene!=Rescue.Squadmate;
+                var team=game.StageCheck(1,medic ? Role.Medic : Role.Line,at);
+                var helper=team.Leader;
+                var patient=team.People[1];
+                helper.Position=helper.Previous=helper.Goal=at;
+                patient.Position=patient.Previous=at-Vector2.right;
+                patient.Wound(true,0);
+                var cover=at+Vector2.right*(scene==Rescue.Beside ? 2 : 6);
+                if (scene!=Rescue.Open) map.Excavate(cover-Vector2.up*3,cover+Vector2.up*3);
+                if (scene==Rescue.Behind)
+                {
+                    var near=at-Vector2.right*4;
+                    map.Excavate(near-Vector2.up*3,near+Vector2.up*3);
+                }
+                helper.Assist(map,patient);
+                var station=helper.ReturnTo;
+                Check(medic ? station?.Site==game.Company.Sites[1] : !station.HasValue,$"{scene} wrong station");
+                int stops=0;
+                bool dragged=false,carried=false;
+                for (int tick=1;tick<=900;tick++)
+                {
+                    map.Routes.NewTick(tick);
+                    helper.Previous=helper.Position;
+                    patient.Previous=patient.Position;
+                    bool shot=scene switch
+                    {
+                        Rescue.Quiet => false,
+                        Rescue.Open => tick==1,
+                        Rescue.OnRoute => tick>=41,
+                        _ => true
+                    };
+                    if (shot && tick%Production.TicksPerSecond==1)
+                        helper.Suppress(scene==Rescue.Behind ? door : at+Vector2.up*40,Laws.PassStrain(1,helper.Pinned),tick);
+                    helper.CheckPassage(map.Routes);
+                    helper.Step(map,tick);
+                    Check(patient.Helper==helper,$"{scene} lost patient");
+                    if (helper.Passenger==patient)
+                    {
+                        Check(helper.ReturnTo==station,$"{scene} lost station");
+                        var pose=new Motion(patient,1,tick,forView:true);
+                        Check(pose.BeingDragged==(pose.Pickup>=0 && helper.Dragging) &&
+                            pose.Shouldered==(pose.Pickup>=0 && !helper.Dragging),
+                            $"{scene} patient and helper disagree");
+                        if (helper.Dragging)
+                        {
+                            dragged=true;
+                            if (scene==Rescue.Behind) Check(helper.Destination.x<at.x,"dragged towards fire past nearer cover");
+                            Check(scene!=Rescue.Quiet && stops==0 && (scene==Rescue.Open ?
+                                helper.Destination==station.Value.Point : map.CutWeight(helper.Destination)>=Battlefield.TrenchFloor),
+                                $"{scene} dragged to {helper.Destination}");
+                            if (scene==Rescue.Interrupted && patient.Position.x>at.x)
+                            {
+                                var here=patient.Position;
+                                helper.Wound(true,tick);
+                                Check(patient.Position==here && patient.Helper==null && patient.Duty==Duty.Recovering &&
+                                    !helper.Dragging && !helper.ReturningPatient && !helper.Walking,"hit helper kept the claim");
+                                break;
+                            }
+                        }
+                        else
+                        {
+                            carried=true;
+                            Check(medic && helper.Destination==station.Value.Point &&
+                                (scene==Rescue.Quiet || scene==Rescue.OnRoute && !dragged || stops==1 ||
+                                scene==Rescue.Open && !helper.UnderFire(tick)),$"{scene} carried while exposed at {tick}");
+                        }
+                        continue;
+                    }
+                    if (helper.ReturningPatient)
+                    {
+                        Check(++stops==1 && helper.ReturnTo==station && patient.Duty==Duty.Recovering &&
+                            patient.Aid==0 && map.CutWeight(patient.Position)>=Battlefield.TrenchFloor,
+                            $"{scene} bad stop at cover");
+                        continue;
+                    }
+                    Check(patient.Duty==Duty.Recovering && (medic ?
+                        (patient.Position-station.Value.Point).sqrMagnitude<16 && carried &&
+                        game.BattleEvents.Count(e=>e.Kind==BattleOutcome.Saved)==1 :
+                        map.CutWeight(patient.Position)>=Battlefield.TrenchFloor),$"{scene} failed delivery");
+                    break;
+                }
+                Check(!helper.ReturningPatient && !helper.Dragging && dragged==(scene!=Rescue.Quiet) &&
+                    stops==(scene is Rescue.Fire or Rescue.Beside or Rescue.OnRoute or Rescue.Behind ? 1 : 0),
+                    $"{scene} incomplete rescue at {helper.Position}, {stops} stops");
+            }
+        }
+
         static void InterruptedPickup(Vale flat,Vector2 at)
         {
-            var game=new Skirmish(flat);
-            game.StageEncounter(0);
+            var game=flat.Encounter();
             var map=game.Map;
             var crew=game.StageCheck(1,Role.Medic,at).People;
             var carrier=crew[0];
@@ -4438,6 +7392,17 @@ namespace Siltline.Editor
             relief.Assist(map,patient,at-Vector2.up*3,3);
             relief.Step(map,3);
             Check(relief.Passenger==patient && relief.FollowingTrench,"relief missed the joined trench");
+            int tick=3;
+            while (tick<90 && relief.Pickup(tick,1)<.5f)
+            {
+                map.Routes.NewTick(++tick);
+                relief.Previous=relief.Position;
+                relief.Step(map,tick);
+            }
+            Check(relief.Pickup(tick,1)==.5f && patient.Position==pickup,"relief moved the patient before lifting");
+            relief.Wound(true,tick);
+            Check(patient.Helper==null && patient.Duty==Duty.Recovering && patient.Position==pickup &&
+                relief.Pickup(tick,1)<0 && patient.Pickup(tick,1)<0,"a wounded helper held on to the casualty");
         }
 
         static void StartLeg(Battlefield map,Person p,Vector2 at)
@@ -4449,9 +7414,34 @@ namespace Siltline.Editor
             p.CheckPassage(map.Routes);
         }
 
+        // The handover itself has no grace period. At every tick compare
+        // progress with a free start from the same incoming speed.
+        static int Rush(Battlefield map,Person p,int tick,float distance=0,float speed=0,Person cover=null)
+        {
+            var start=p.Position;
+            float v=p.Velocity.magnitude, metres=0, projection=1;
+            for (int i=0;i<2*Production.TicksPerSecond;i++)
+            {
+                p.Previous=p.Position;
+                p.Step(map,++tick);
+                cover?.Step(map,tick);
+                float top=p.FreePace;
+                v=Laws.FootVelocity(Vector2.up*v,Vector2.up*top,top).y;
+                metres+=v*Skirmish.Step;
+                // A clear crossing can take a diagonal towards a screened lane.
+                if (i==0 && p.Team.RunOrder==p.Team.LastOrder) projection=(p.Position-start).normalized.y;
+                Check(projection>0 && (p.Position-start).magnitude>=.95f*metres && p.Position.y-start.y>=.95f*metres*projection,
+                    $"slow start at tick {tick}, advanced {p.Position.y-start.y:F3} m of {metres*projection:F3}");
+                if (metres*projection>distance && v>speed) return tick;
+            }
+            throw new InvalidOperationException("rush never reached its reference speed or distance");
+        }
+
         static void OpenGround(Vale flat,Vector2 at)
         {
             OrderedCrossing(flat,at);
+            HurtInCover(flat,at);
+            CoverAtHisPlace(flat,at);
             var map=new Battlefield(flat);
             var team=new Section(0,-1,Role.Line,"Crossing",at,-1,map,0);
             var runner=team.Leader;
@@ -4466,16 +7456,18 @@ namespace Siltline.Editor
             runner.Suppress(rear,.11f,1);
             guard.Suppress(at+Vector2.up*24,.11f,1);
             runner.See(new Sighting(66,1,"Scout",at+Vector2.up*30,Vector2.down,Role.Line));
-            for (int t=1;t<=35;t++)
+            int turn=0;
+            while (turn<35 && (turn<17 || runner.Facing.y<0))
             {
                 runner.Previous=runner.Position;
-                runner.Step(map,t);
-                guard.Step(map,t);
-                if (t==17)
+                runner.Step(map,++turn);
+                guard.Step(map,turn);
+                if (turn==17)
                     Check(runner.Facing.y<-.8f && runner.Position.y>at.y+1 && !runner.Running && runner.Target==null,
                         "lost the rear alert, sprinted backwards or acquired an unseen contact");
             }
-            var pose=new Motion(runner,1,35);
+            int handover=Rush(map,runner,turn,speed:3.8f,cover:guard);
+            var pose=new Motion(runner,1,handover);
             Check(pose.Facing.y>.8f && pose.Stance==Stance.Stand && pose.Speed>3.8f &&
                 runner.Running && runner.Fatigue>guard.Fatigue,
                 $"exposed walker did not accelerate: {pose.Stance}, {pose.Speed:F2}");
@@ -4484,14 +7476,15 @@ namespace Siltline.Editor
             Check(!guard.Delayed && !guard.InPassage && guard.Fatigue<.2f,
                 $"covering counted as a jam or a march: delayed={guard.Delayed}, fatigue={guard.Fatigue:F3}");
             team.Bound=runner.Slot%2;
-            for (int t=36;t<=52;t++) guard.Step(map,t);
-            Check(guard.Running && guard.Position.y>at.y+2,"covering member missed the handover");
+            Rush(map,guard,handover,distance:2);
+            // Rush lets a slight diagonal cost him a twentieth.
+            Check(guard.Running && guard.Position.y>at.y+.95f*2,"covering member missed the handover");
             team.OrderedStance=Stance.Crouch;
-            runner.Step(map,36);
+            runner.Step(map,handover+1);
             Check(runner.Stance==Stance.Crouch && !runner.Running,"dash ignored explicit crouch");
             team.OrderedStance=null;
             team.Overwatch=false;
-            for (int t=37;t<=75;t++) runner.Step(map,t);
+            for (int t=handover+2;t<=75;t++) runner.Step(map,t);
             Check(!runner.Running && runner.Walking && runner.Destination==runner.Goal,
                 "short dash persisted after danger or cost the march order");
             team.Bound=guard.Slot%2;
@@ -4510,7 +7503,8 @@ namespace Siltline.Editor
             var contact=game.StageCheck(-1,Role.Line,at+Vector2.up*30).Leader;
             watcher.See(new Sighting(contact.Key,0,"Scout",contact.Position,Vector2.down,Role.Line));
             watcher.Acquire(contact,0);
-            game.Tick();
+            // Before the others look up and see it too.
+            squad.ChooseTurns(game);
             Check(squad.Overwatch && squad.Bound==watcher.Slot%2,"lost the only observer on handover");
             squad.Leader.Accept(game.Map,squad.Leader.Position,1);
             game.Tick();
@@ -4534,15 +7528,11 @@ namespace Siltline.Editor
                 var threat=at+new Vector2(20,55);
                 p.See(new Sighting(77,1,"Contact",threat,Vector2.left,Role.IFV));
                 p.Suppress(threat,.15f,1);
-                for (int t=1;t<=20;t++)
-                {
-                    p.Previous=p.Position;
-                    p.Step(map,t);
-                }
+                int crossed=Rush(map,p,0,distance:2);
                 Check(p.Duty==Duty.Moving && p.Running && p.Position.y>at.y+2 && p.Destination==p.MarchGoal,
                     $"crossing from {at} to {p.MarchGoal} at {p.Position}, {p.Duty} {p.Stance}, "+
                     $"running {p.Running}, speed {p.Velocity.magnitude:F2}, heading to {p.Destination}");
-                if (pin) p.Suppress(threat,1,21);
+                if (pin) p.Suppress(threat,1,crossed+1);
                 else
                 {
                     p.Team.MarchOrder=p.Team.LastOrder=2;
@@ -4550,7 +7540,7 @@ namespace Siltline.Editor
                     Check(p.Accept(map,p.MarchGoal,2),"could not change run to move");
                 }
                 bool tookCover=false;
-                for (int t=21;t<=600;t++)
+                for (int t=crossed+1;t<=600;t++)
                 {
                     p.Previous=p.Position;
                     p.Step(map,t);
@@ -4560,6 +7550,61 @@ namespace Siltline.Editor
                 Check(tookCover && !p.Pinned && !p.TravelPending && (p.Position-p.MarchGoal).sqrMagnitude<.1f,
                     $"runner failed to take cover and resume after {(pin ? "pin" : "move")} at {p.Position}, {p.Duty}, covered {tookCover}");
             }
+        }
+
+        // A man who was hit on the march keeps the trench for as long as his squad reports somebody, and goes on afterwards.
+        static void HurtInCover(Vale flat,Vector2 at)
+        {
+            var map=new Battlefield(flat);
+            map.Excavate(at+new Vector2(5,-2),at+new Vector2(5,10));
+            var p=new Section(0,1,Role.Line,"Hurt",at,-1,map,0).Leader;
+            StartLeg(map,p,at);
+            var threat=at+new Vector2(20,55);
+            const int reported=40*Production.TicksPerSecond;
+            int covered=-1;
+            for (int t=1;t<=reported+60*Production.TicksPerSecond;t++)
+            {
+                map.Routes.NewTick(t);
+                if (t<reported && t%40==1) p.Hear(new Sighting(77,t,"Contact",threat,Vector2.left,Role.Line));
+                if (t is 5 or 7) p.Suppress(threat,.15f,t);
+                if (t==9) p.Health=Condition.Injured;
+                p.Previous=p.Position;
+                p.Step(map,t);
+                if (covered<0 && p.InTrench && p.Duty==Duty.Resting) covered=t;
+                Check(covered<0 || t>=reported || p.Sheltered && !p.Walking,$"hit, he left his cover after {t-covered} ticks with the enemy still reported");
+                if (t>reported && !p.TravelPending && p.Duty==Duty.Waiting) break;
+            }
+            Check(covered>0 && !p.TravelPending && (p.Position-p.MarchGoal).sqrMagnitude<.1f,
+                $"hit, he took cover at {covered} and ended at {p.Position} on the way to {p.MarchGoal}, {p.Duty}");
+        }
+
+        // Cover beside his place is his place. He has arrived in it, and never runs to and fro between the two.
+        static void CoverAtHisPlace(Vale flat,Vector2 at)
+        {
+            var map=new Battlefield(flat);
+            map.Excavate(at+new Vector2(5,26),at+new Vector2(5,38));
+            var p=new Section(0,1,Role.Line,"Arrived",at,-1,map,0).Leader;
+            StartLeg(map,p,at);
+            var threat=at+new Vector2(20,87);
+            int covered=-1;
+            for (int t=1;t<=180*Production.TicksPerSecond;t++)
+            {
+                map.Routes.NewTick(t);
+                // Fired at twice, with a quiet minute between.
+                int second=t/Production.TicksPerSecond;
+                if (second is >=30 and <60 or >=120 and <150)
+                {
+                    if (t%40==1) p.Hear(new Sighting(77,t,"Contact",threat,Vector2.left,Role.Line));
+                    if (t%(90*Production.TicksPerSecond)==30*Production.TicksPerSecond+2) p.Suppress(threat,.15f,t);
+                }
+                p.Previous=p.Position;
+                p.Step(map,t);
+                if (covered<0 && p.InTrench && p.Duty==Duty.Resting) covered=t;
+                // The order ends with his first look round from the cover.
+                Check(covered<0 || p.InTrench && (t==covered || !p.TravelPending),
+                    $"in cover {(p.Position-p.MarchGoal).magnitude:F1} m from his place, he was {(p.InTrench ? "still on his way" : "off again")} after {t-covered} ticks, {p.Duty}");
+            }
+            Check(covered>0,$"never took the cover beside his place, {p.Duty} at {p.Position}");
         }
 
         static void HoldGround(Vale flat,Vector2 at)
@@ -4594,6 +7639,8 @@ namespace Siltline.Editor
             }
             Check(a.Duty==Duty.Waiting && a.Goal==slot,"idle position never settled after contact");
 
+            // Only a man with an order has a station to hold.
+            squad.Accepted.Kind=Intent.Move;
             squad.LastOrder=3;
             Check(a.Accept(map,at,3),"new order lost after shelter");
             for (int t=241;t<=315;t++) a.Step(map,t);
@@ -4607,7 +7654,38 @@ namespace Siltline.Editor
             a.Suppress(contact,.15f,341);
             a.Step(map,341);
             Check(a.Duty==Duty.SeekingShelter && a.Goal==at,"ignored fresh pressure or lost station");
+
+            // Already displaced when a drone sends him into the trench. The original march still owns his place.
+            foreach (var (hold,far) in new[]{(false,true),(true,true),(false,false)})
+            {
+                var unit=new Section(0,1,Role.Line,"Return",at,-1,map,0);
+                var man=unit.Leader;
+                unit.Accepted.Kind=Intent.Move;
+                unit.MarchOrder=unit.LastOrder=1;
+                Check(man.Accept(map,man.Position,1),"station refused");
+                man.MarchGoal=far ? at-Vector2.right*Skirmish.OpenInterval : at;
+                man.Step(map,1);
+                int tick=2;
+                while (tick<60 && !man.Walking) man.HideFrom(map,contact,50,(1,1),false,tick++);
+                Check(man.Duty==Duty.SeekingShelter,"no refuge from drone");
+                var refuge=man.Destination;
+                if (hold) unit.Accepted.Kind=Intent.Hold;
+                int starts=0;
+                for (;tick<600;tick++)
+                {
+                    bool returning=man.Duty==Duty.Moving;
+                    man.Step(map,tick);
+                    if (!returning && man.Duty==Duty.Moving) starts++;
+                }
+                bool returns=far && !hold;
+                Check(!man.Walking && starts==(returns ? 1 : 0) && man.StandsAt(returns ? man.MarchGoal : refuge),
+                    $"return after shelter, hold {hold}, starts {starts}, at {man.Position}, refuge {refuge}, post {man.MarchGoal}");
+            }
         }
+
+        // Longer than the way takes flat on the ground, which is how he goes while the armour is in sight.
+        static int CrawlTicks(Person p,float metres) =>
+            Mathf.CeilToInt(metres/(p.Team.Stats.Speed*Person.CrawlPace)*Production.TicksPerSecond);
 
         static void ArmorCrossing(Vale flat,Vector2 at)
         {
@@ -4623,7 +7701,9 @@ namespace Siltline.Editor
                 p.Team.Overwatch=true;
                 p.Team.Bound=1;
                 int searches=map.Routes.Searches;
-                for (int t=1;t<=500;t++)
+                var beside=obstacle+Vector2.right*14;
+                int seen=occupied ? 500 : CrawlTicks(p,Vector2.Distance(at,beside)+Vector2.Distance(beside,goal));
+                for (int t=1;t<=seen;t++)
                 {
                     p.Previous=p.Position;
                     if (t%10==1) p.See(new Sighting(77,t,"Contact",obstacle,Vector2.down,Role.Tank));
@@ -4661,7 +7741,7 @@ namespace Siltline.Editor
                 Check(p.Accept(map,goal,1),"long advance refused");
                 bool seen=false, fired=false;
                 int stops=0;
-                for (int t=1;t<=1800;t++)
+                for (int t=1;t<=CrawlTicks(p,Vector2.Distance(at,goal));t++)
                 {
                     map.Routes.NewTick(t);
                     p.Previous=p.Position;
@@ -4715,8 +7795,21 @@ namespace Siltline.Editor
             house.BreakOrigin=house.Post(p.Post);
             house.Integrity=.49f;
             Check(!house.Available(p.Post),"damage missed the occupied room");
+            lost=p.Post;
             p.LosePost(map,tick);
             Check(p.Accept(map,p.Position,2) && p.Hold(map,house,3),"halt or repeat hold refused");
+            for (int i=0;i<300 && p.Post==lost;i++) p.Step(map,++tick);
+            ReachPost();
+            Check(p.Inside && house.Available(p.Post) && house.Holders[lost]==null,"a lost room cleared the whole house");
+
+            // The next room goes as well, and the rest of the house is taken.
+            var others=new Section(1,-1,Role.Line,"Others",at+Vector2.down*40,-1,map,20).Leader;
+            house.BreakOrigin=house.Post(p.Post);
+            house.Integrity=.24f;
+            Check(!house.Available(p.Post),"damage missed the second room");
+            for (int i=0;i<house.Holders.Length;i++) house.Holders[i]??=others;
+            p.LosePost(map,tick);
+            Check(p.Accept(map,p.Position,4) && p.Hold(map,house,5),"halt or repeat hold refused");
             var threat=house.Door+Vector2.right*25;
             for (int i=0;i<300 && p.Inside;i++)
             {
@@ -4727,10 +7820,11 @@ namespace Siltline.Editor
                 p.NextCheck==tick+1 && p.Target==null,"left a lost post into danger or skipped fresh observation");
             for (int i=0;i<12;i++) p.Step(map,++tick);
             Check(p.Facing.x>.8f && p.Position.x<house.Door.x,"walked away still facing down the hall");
-            Check(p.Hold(map,house,4),"reentry refused");
+            for (int i=0;i<house.Holders.Length;i++) house.Release(others,i);
+            Check(p.Hold(map,house,6),"reentry refused");
             ReachPost();
             var order=house.Door+Vector2.down*15;
-            Check(p.Accept(map,order,5),"evacuation refused");
+            Check(p.Accept(map,order,7),"evacuation refused");
             p.Step(map,++tick);
             house.Integrity=0;
             p.Eject(map,tick);
@@ -4741,7 +7835,7 @@ namespace Siltline.Editor
 
             var blocked=new Structure(1,"Farm","Blocked",at+Vector2.right*25,0,4,map.Routes,order);
             map.Routes.Block(blocked.Door,3,Travel.Foot);
-            Check(!p.Hold(map,blocked,6) && p.Building==null && !p.Walking &&
+            Check(!p.Hold(map,blocked,8) && p.Building==null && !p.Walking &&
                 Array.TrueForAll(blocked.Holders,h=>h==null),"kept trying a sealed doorway");
         }
 
@@ -4753,7 +7847,8 @@ namespace Siltline.Editor
             StartLeg(map,patient,at);
             patient.Health=Condition.Injured;
             medic.Assist(map,patient);
-            for (int t=1;t<=180;t++)
+            int care=Mathf.CeilToInt(Laws.AidSeconds(patient.WoundSite,Condition.Injured,true)/Skirmish.Step);
+            for (int t=1;t<=care+100;t++)
             {
                 patient.Step(map,t);
                 medic.Step(map,t);
@@ -4781,8 +7876,7 @@ namespace Siltline.Editor
         {
             foreach (bool helperFirst in new[]{true,false})
             {
-                var game=new Skirmish(flat);
-                game.StageEncounter(0);
+                var game=flat.Encounter();
                 var at=game.Company.Yard+new Vector2(9,-12);
                 var team=helperFirst ? game.StageCheck(1,Role.Line,at+Vector2.right*6) : null;
                 var patient=game.StageCheck(1,Role.Line,at).Leader;
@@ -4798,8 +7892,8 @@ namespace Siltline.Editor
                 var clinic=new Site { Type=Works.Clinic, Side=1, Position=at+Vector2.down*9 };
                 game.Company.Sites.Add(clinic);
                 game.Tick();
-                Check(patient.Medbay==game.Medbay(clinic) && Mathf.Abs(patient.Aid-Skirmish.Step/4)<.00001f &&
-                    !helper.Kit.Spent,"overlapping aid displaced the clinic or spent a dressing");
+                float dose=Skirmish.Step/Laws.AidSeconds(patient.WoundSite,Condition.Injured,true);
+                Check(patient.Medbay==game.Wards.Of(clinic) && Mathf.Abs(patient.Aid-dose)<.00001f && !helper.Kit.Spent,"overlapping aid displaced the clinic or spent a dressing");
 
                 // Finish field treatment under fire with the helper at the patient's feet.
                 var spot=patient.Position;
@@ -4815,7 +7909,8 @@ namespace Siltline.Editor
                     "crowding lifted the patient or prevented separation");
                 team.OrderedStance=Stance.Prone;
                 helper.Facing=Vector2.right;
-                game.Tick();
+                int free=Mathf.Max(game.Ticks+1,helper.Change.End);
+                while (game.Ticks<free) game.Tick();
                 Check(helper.Stance==Stance.Prone && patient.Stance==Stance.Prone,
                     "crowding cancelled the helper's prone order after release");
 
@@ -4842,20 +7937,19 @@ namespace Siltline.Editor
         {
             foreach (bool approaching in new[]{true,false})
             {
-                var game=new Skirmish(flat);
-                game.StageEncounter(0);
+                var game=flat.Encounter();
                 var clinic=at-Vector2.right*13;
                 game.Complete(new Assignment { Type=Works.Clinic, Side=1, Start=clinic, End=clinic });
                 var team=game.StageCheck(1,Role.Medic,at);
                 var medic=team.Leader;
                 var patient=team.People[1];
                 var goal=at+Vector2.up*12;
-                medic.NextCheck=0;
                 patient.Position=at+Vector2.up*(approaching ? 3 : 1);
                 patient.Wound(true);
                 patient.Accept(game.Map,goal,patient.LastOrder);
                 // Clinic care restores mobility on the second tick, on either side of pickup.
-                patient.ReceiveAid(.98f);
+                patient.ReceiveAid(1-1.5f*Skirmish.Step/Laws.AidSeconds(patient.WoundSite,patient.Health,true));
+                medic.Assist(game.Map,patient,tick:game.Ticks);
                 game.Tick();
                 var ward=patient.Medbay;
                 Check(patient.Helper==medic && medic.ReturningPatient && medic.Walking &&
@@ -4870,8 +7964,11 @@ namespace Siltline.Editor
                 // The same helper must finish locally even if the clinic closes.
                 ward.Site.Capture=.9f;
                 var here=patient.Position;
-                for (int i=0;i<120 && patient.Helper!=null;i++)
+                int care=Mathf.CeilToInt(Laws.AidSeconds(patient.WoundSite,Condition.Injured,true)/Skirmish.Step)+40;
+                for (int i=0;i<care && patient.Helper!=null;i++)
                 {
+                    // It stays closed for as long as the dressing takes.
+                    ward.Site.Capture=.9f;
                     game.Tick();
                     if (patient.Health==Condition.Injured)
                         Check(patient.Helper==medic && patient.Position==here && medic.Duty==Duty.Assisting,
@@ -4888,8 +7985,7 @@ namespace Siltline.Editor
             foreach (int side in new[]{1,-1})
             foreach (var condition in new[]{Condition.Unable,Condition.Dead})
             {
-                var game=new Skirmish(flat);
-                game.StageEncounter(0);
+                var game=flat.Encounter();
                 var force=game.Of(side);
                 var at=force.Yard+Vector2.right*(56*side);
                 game.Complete(new Assignment { Type=Works.Clinic, Side=side, Start=at, End=at });
@@ -4977,8 +8073,7 @@ namespace Siltline.Editor
         {
             foreach (CarryChange change in Enum.GetValues(typeof(CarryChange)))
             {
-                var game=new Skirmish(flat);
-                game.StageEncounter(0);
+                var game=flat.Encounter();
                 var nav=game.Map.Routes;
                 var at=game.Company.Yard+new Vector2(32.5f,.5f);
                 var care=at+Vector2.right*10;
@@ -5070,11 +8165,15 @@ namespace Siltline.Editor
                     $"medic {medic.LastOrder}/{group.Issued}, foot search {nav.FootSpent}/{nav.WalkSlice}");
                 if (change==CarryChange.Hold)
                 {
-                    Check(patient.Helper==null && patient.Duty==Duty.Recovering &&
+                    // The halt ends the trip, not the care: he is put down and seen to on the spot.
+                    var put=patient.Position;
+                    Check(patient.Duty==Duty.Recovering && medic.Duty!=Duty.Carrying &&
                         !medic.Walking && !medic.ReturningPatient,"halt kept the carry");
                     while (nav.FootSpent==nav.WalkSlice && game.Ticks<60) game.Tick();
                     Check(nav.FootSpent<nav.WalkSlice,"walk queue did not drain after halt");
                     Check(!medic.Walking && !medic.ReturningPatient && medic.Position==at,"cancelled carry restarted");
+                    for (int left=CheckLuck.CareTicks(patient,true)+20;patient.Health!=Condition.Fit && left>0;left--) game.Tick();
+                    Check(patient.Health==Condition.Fit && patient.Position==put && medic.Position==at,"the halt cost him his care");
                     continue;
                 }
 
@@ -5083,7 +8182,8 @@ namespace Siltline.Editor
                 while (patient.Duty==Duty.Evacuated && game.Ticks<400) game.Tick();
                 Check(patient.Duty==Duty.Recovering && medic.Position==care && (patient.Position-care).sqrMagnitude<1,
                     "delivered away from care");
-                while ((medic.InCare || medic.TravelPending) && game.Ticks<800) game.Tick();
+                // Four hundred ticks for the walk.
+                for (int left=CheckLuck.CareTicks(patient,true)+400;(medic.InCare || medic.TravelPending) && left>0;left--) game.Tick();
                 Check(patient.Health==Condition.Fit && patient.Helper==null && !medic.TravelPending &&
                     medic.Destination==move && (medic.Position-move).sqrMagnitude<.01f,
                     "did not resume the new move after care");
@@ -5114,11 +8214,48 @@ namespace Siltline.Editor
             Check(kind.Headway==1 && peer.Headway==1,"recovery did not release escort");
         }
 
+        static void Endurance()
+        {
+            float fatigue=0, fast=0;
+            void Travel(float pace,int seconds)
+            {
+                for (int i=0;i<seconds*Production.TicksPerSecond;i++)
+                    Laws.FootEffort(pace,ref fatigue,ref fast);
+            }
+            Check(Mathf.Abs(Laws.CriticalSpeed(18.63f)-3.11f)<.01f,"loaded critical speed");
+            Travel(2.85f,180);
+            Check(fatigue<.0001f,"sustainable pace drained the reserve");
+            Travel(5.43f,70);
+            Check(fatigue is >.90f and <.91f,"running did not spend the excess distance");
+            Travel(5.43f,10);
+            Check(fatigue==1,"a full run missed exhaustion");
+            Travel(0,30);
+            Check(fatigue is >.70f and <.72f,"first recovery after running");
+            Travel(0,90);
+            Check(fatigue is >.56f and <.58f,"slow recovery after running");
+            Travel(0,180);
+            Check(fatigue is >.41f and <.44f,"recovery after five minutes");
+            float before=fatigue;
+            Travel(2,30);
+            Check(fatigue<before && fatigue>before*.96f,"easy walking reset the slow recovery");
+
+            foreach (var role in Profile.Roster)
+            {
+                if (!role.Human) continue;
+                foreach (float spent in new[] { 0f,.4f,.85f })
+                foreach (float way in new[] { 0f,40f,300f,1000f })
+                {
+                    float time=Laws.MarchTime(role.Speed,way,spent);
+                    Check(Mathf.Abs(Laws.MarchReach(role.Speed,time,spent)-way)<.01f,"march forecast for "+role.Family);
+                }
+            }
+        }
+
         static void Recovery(Vale flat,Vector2 at)
         {
             var map=new Battlefield(flat);
             var team=new Section(0,1,Role.Line,"Rest",at,-1,map,0);
-            var careful=team.Leader;
+            var careful=Array.Find(team.People,p=>p.Temper==Disposition.Careful && p.Kit.Carried!=Special.Thermos);
             var resolute=Array.Find(team.People,p=>p.Temper==Disposition.Resolute);
             StartLeg(map,careful,at);
             StartLeg(map,resolute,at+Vector2.right*3);
@@ -5128,6 +8265,8 @@ namespace Siltline.Editor
             Check(careful.Duty==Duty.Resting && careful.Position==at && resolute.Walking,
                 "quiet rest did not reflect temperament");
             for (int t=2;t<=210;t++) careful.Step(map,t);
+            Check(!careful.Walking && careful.Fatigue>Laws.BreakOver,"brief stop restored a full march");
+            for (int t=211;t<=25*Production.TicksPerSecond;t++) careful.Step(map,t);
             Check(careful.Walking && careful.Destination==careful.Goal && careful.Position.y>at.y,
                 "rest did not resume the same order");
         }

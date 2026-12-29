@@ -8,33 +8,37 @@ using UnityEngine;
 
 namespace Siltline
 {
-    // Preserve the numeric IDs used by saved preferences and LAN settings.
-    public enum District { Alder, Frostmill, DryHollow, WhiteBasin, RedSalt, Foundry }
-
-    public readonly struct FieldSize
+    public readonly partial struct FieldSize
     {
-        public FieldSize(District district) { }
+        // Earlier surveys predate the size fields.
+        internal const int StandardWidth=1280;
+        internal const int StandardHeight=1024;
         public static FieldSize Standard => default;
-        public int Width => 1280;
-        public int Height => 1024;
+        readonly int width,height;
+        internal FieldSize(int width,int height) => (this.width,this.height)=(width,height);
+        public int Width => width==0 ? StandardWidth : width;
+        public int Height => height==0 ? StandardHeight : height;
         public Vector2 Center => new(Width*.5f,Height*.5f);
         public Vector2 Mirror(Vector2 p) => new(Width-p.x,Height-p.y);
+        // Which way a yard's front lies: 1 from the west of the field, -1 from the east. An army's number says nothing about it.
+        internal int Ahead(Vector2 yard) => yard.x<Width*.5f ? 1 : -1;
         public bool Inside(Vector2 p,float margin=0) =>
             p.x>=margin && p.x<Width-margin && p.y>=margin && p.y<Height-margin;
         public Vector2 Clamp(Vector2 p,float margin=.5f) =>
             new(Mathf.Clamp(p.x,margin,Width-margin),Mathf.Clamp(p.y,margin,Height-margin));
 
-        static readonly string[] squares=new string[8*6];
+        const int Columns=8, Rows=6;
+        static readonly string[] squares=new string[Columns*Rows];
         public string Grid(Vector2 at)
         {
-            int column=Mathf.Clamp((int)(at.x*8/Width),0,7);
-            int row=Mathf.Clamp((int)((Height-at.y)*6/Height),0,5);
-            return squares[row*8+column] ??= $"{(char)('A'+column)}{row+1}";
+            int column=Mathf.Clamp((int)(at.x*Columns/Width),0,Columns-1);
+            int row=Mathf.Clamp((int)((Height-at.y)*Rows/Height),0,Rows-1);
+            return squares[row*Columns+column] ??= $"{(char)('A'+column)}{row+1}";
         }
     }
 
     [Serializable]
-    public sealed class Vale
+    public sealed partial class Vale
     {
         [Serializable]
         public struct Prop
@@ -43,37 +47,50 @@ namespace Siltline
             public string variety;
             public bool Crop => variety is "Grain" or "Sunflower" or "Maize" or "Lavender" or "Flax";
             public float x, z, size, yaw, radius;
+            public bool fallen; // A house that came down before the battle.
             public Vector2 Point => new Vector2(x, z);
         }
 
+        public partial struct Place
+        {
+            internal readonly Vector2 point => new(x,y);
+        }
+
         public Prop[] props;
-        public Vector2 home;
-        public Vector2[] relays;
-        public float[] middle, halfWidth;
-        public int[] bridges;
-        [NonSerialized] public int[] levels;
-        public string roads;
+        public Vector2[] homes, relays;
+        public Vector2 home { get=>homes[0]; set=>homes[0]=value; }
+        [NonSerialized] public short[] levels;
+        // The town every army reaches at about the same time: the one whose farthest yard lies nearest. Where a river runs
+        // through the middle of the land, that is a bridgehead.
+        internal Vector2 Middle
+        {
+            get
+            {
+                var middle=Size.Center;
+                float least=float.MaxValue;
+                foreach (var town in towns)
+                {
+                    float farthest=0;
+                    for (int i=0;i<Armies;i++) farthest=Mathf.Max(farthest,(town.point-homes[i]).sqrMagnitude);
+                    if (farthest<least) (middle,least)=(town.point,farthest);
+                }
+                return middle;
+            }
+        }
+        public string roads, soft, paved;
         public District Id { get; private set; }
-        public FieldSize Size => FieldSize.Standard;
-        public bool Winter => false;
-        public bool OpenCountry => false;
-        public bool HasRiver => false;
+        [LanLocal("Survey dimensions copied into Battlefield.Size")] public int width,height;
+        public FieldSize Size => new(width,height);
         public string Name => Title(Id);
-        public static District Normalize(District id) => id==District.Foundry ? id : District.RedSalt;
-        public static string Title(District id) => id==District.Foundry ? "Foundry" : "Red Salt";
-        internal static string SurveyPath(District id) => id==District.Foundry ? "Field/Foundry" : "Field/RedSalt";
+        internal static string SurveyPath(District id) => "Field/"+Normalize(id);
 
-        // Batch editors and grouped captures have fixed inputs for the life
-        // of the process. Keep the decoded survey private. Tests legitimately
-        // flatten terrain, remove props and change roads on their own copy.
+        // Cache only the private survey. Each batch check can reshape its own copy.
         static Vale batchSurvey;
-        public static Vale Load() => Load(District.RedSalt);
-        public static Vale Load(bool winter=false) => Load();
-
+        internal static bool GroupedChecks;
         public static Vale Load(District id=District.RedSalt)
         {
             id=Normalize(id);
-            bool grouped=Application.isBatchMode && (Application.isEditor || SavedOptions.Flag("-siltline-scenarios"));
+            bool grouped=Application.isBatchMode && (Application.isEditor || GroupedChecks);
             if (grouped)
             {
                 if (batchSurvey?.Id!=id) batchSurvey=ReadSurvey(id);
@@ -82,41 +99,96 @@ namespace Siltline
             return ReadSurvey(id);
         }
 
-        Vale CopySurvey()
+        internal Vale CopyProps()
         {
             var copy=(Vale)MemberwiseClone();
             copy.props=(Prop[])props.Clone();
+            return copy;
+        }
+
+        Vale CopySurvey()
+        {
+            var copy=CopyProps();
+            copy.homes=(Vector2[])homes.Clone();
+            copy.towns=(Place[])towns.Clone();
             copy.relays=(Vector2[])relays.Clone();
-            copy.middle=(float[])middle.Clone();
-            copy.halfWidth=(float[])halfWidth.Clone();
-            copy.bridges=(int[])bridges.Clone();
-            copy.levels=(int[])levels.Clone();
+            copy.houses=(HouseSurvey[])houses.Clone();
+            copy.yards=(YardSurvey[])yards.Clone();
+            copy.levels=(short[])levels.Clone();
+            copy.city=null;
+            copy.lots=null;
             return copy;
         }
 
         static Vale ReadSurvey(District id)
         {
             string path=SurveyPath(id);
-            var survey=Resources.Load<TextAsset>(path);
+            var survey=RuleData.Text(path);
             if (!survey) throw new InvalidOperationException("Missing terrain survey: "+path);
+            return ReadSurvey(id,survey.text);
+        }
+
+        internal static Vale ReadSurvey(District id,string json)
+        {
+            string path=SurveyPath(id);
 #if SILTLINE_WATCH
-            // JsonUtility only recognizes nested Prop records registered during import.
-            var data=JsonUtility.FromJson<Imported::Siltline.Vale>(survey.text);
-            var map=new Vale { home=data.home, relays=data.relays, middle=data.middle, halfWidth=data.halfWidth,
-                bridges=data.bridges, roads=data.roads, props=Array.ConvertAll(data.props,
-                    p=>new Prop { model=p.model,variety=p.variety,x=p.x,z=p.z,size=p.size,yaw=p.yaw,radius=p.radius }) };
+            // JsonUtility only recognizes nested records registered during import.
+            var data=JsonUtility.FromJson<Imported::Siltline.Vale>(json);
+            var map=new Vale { width=data.width,height=data.height,facades=data.facades,homes=data.homes, towns=Array.ConvertAll(data.towns,p=>new Place { x=p.x,y=p.y }),
+                houses=Array.ConvertAll(data.houses ?? new Imported::Siltline.HouseSurvey[0],p=>new HouseSurvey { ring=p.ring,floors=p.floors,door=p.door,kind=p.kind }),
+                yards=Array.ConvertAll(data.yards ?? new Imported::Siltline.YardSurvey[0],p=>new YardSurvey { path=p.path,gate=p.gate,house=p.house }),
+                relays=data.relays, roads=data.roads, soft=data.soft, paved=data.paved, props=Array.ConvertAll(data.props,
+                    p=>new Prop { model=p.model,variety=p.variety,x=p.x,z=p.z,size=p.size,yaw=p.yaw,radius=p.radius,fallen=p.fallen }) };
+            if (data.river is { water:{} pools } river)
+                map.river=new RiverSurvey {
+                    water=Array.ConvertAll(pools,p=>new RiverSurvey.Water {
+                        bank=p.bank,level=p.level,depth=p.depth,
+                        islands=p.islands==null ? null : Array.ConvertAll(p.islands,i=>new RiverSurvey.Island { bank=i.bank })
+                    }),
+                    decks=river.decks==null ? null : Array.ConvertAll(river.decks,d=>new RiverSurvey.Deck {
+                        course=d.course,width=d.width,height=d.height,truss=d.truss,spans=d.spans
+                    })
+                };
 #else
-            var map=JsonUtility.FromJson<Vale>(survey.text);
+            var map=JsonUtility.FromJson<Vale>(json);
 #endif
             map.Id=id;
-            if (map.middle?.Length!=0 || map.halfWidth?.Length!=0 || map.bridges?.Length!=0)
-                throw new InvalidOperationException("Wrong terrain dimensions in "+path);
-            var heights=Resources.Load<TextAsset>(path+"Heights");
+            map.houses??=new HouseSurvey[0];
+            map.yards??=new YardSurvey[0];
+            YardSurvey.Plot(map.yards,map.houses);
+            // Unity can create an empty inline record for an absent JSON field.
+            if (map.river?.water is not { Length:>0 }) map.river=null;
+            else
+            {
+                map.river.decks??=Array.Empty<RiverSurvey.Deck>();
+                foreach (var pool in map.river.water) pool.islands??=Array.Empty<RiverSurvey.Island>();
+                foreach (var deck in map.river.decks) deck.spans??=Array.Empty<float>();
+            }
+            // The growth and sight grids consist of whole blocks.
+            if ((map.width==0)!=(map.height==0) || map.Size.Width<=0 || map.Size.Height<=0 ||
+                map.Size.Width%Battlefield.GrowthCell!=0 || map.Size.Height%Battlefield.GrowthCell!=0)
+                throw new InvalidOperationException("Invalid battlefield dimensions in "+path);
+            var names=map.Land.Towns;
+            if (map.homes?.Length!=4 || map.towns?.Length!=names.Length)
+                throw new InvalidOperationException("Wrong number of bases or towns in "+path);
+            var sites=new HashSet<Vector2>();
+            void CheckSite(Vector2 point,float margin)
+            {
+                if (!map.Size.Inside(point,margin) || !sites.Add(point))
+                    throw new InvalidOperationException("Invalid or duplicate site in "+path);
+            }
+            foreach (var yard in map.homes) CheckSite(yard,28);
+            for (int i=0;i<names.Length;i++)
+            {
+                CheckSite(map.towns[i].point,0);
+                map.towns[i].name=names[i];
+            }
+            var heights=RuleData.Text(path+"Heights");
             int count=(map.Size.Width+1)*(map.Size.Height+1);
             if (!heights || heights.dataSize!=count*sizeof(short))
                 throw new InvalidOperationException("Missing or incorrectly sized terrain heights for "+path);
             var samples=heights.GetData<short>();
-            map.levels=new int[count];
+            map.levels=new short[count];
             for (int i=0;i<count;i++)
                 map.levels[i]=BitConverter.IsLittleEndian ? samples[i] : BinaryPrimitives.ReverseEndianness(samples[i]);
             return map;
@@ -125,25 +197,37 @@ namespace Siltline
         // Extra assembly areas also clear the shade baked into the canopy.
         internal IReadOnlyList<Prop> SurveyClearedTrees { get; private set; }
 
-        // Only a multi-army match needs the two additional assembly areas.
-        // Keep the district shared by the menu and other games unchanged.
+        // Keep extra assembly areas out of the shared menu survey.
         int extraArmies;
+        bool pairs;
         internal int Armies => 2+extraArmies;
-        internal Vale WithArmies(int count)
+        internal int Alliance(int side) => MatchRules.Alliance(side,pairs);
+        internal int Opposing(int side) => (uint)MatchRules.IndexOf(-side)<Armies ? -side : 1;
+
+        internal int NearestYard(Vector2 point)
         {
-            if (count==Armies) return this;
+            int nearest=0;
+            for (int i=1;i<Armies;i++)
+                if ((point-homes[i]).sqrMagnitude<(point-homes[nearest]).sqrMagnitude) nearest=i;
+            return nearest;
+        }
+
+        internal Vale WithArmies(int count,bool pairs=false)
+        {
+            if (count==Armies && pairs==this.pairs) return this;
             var field=CopySurvey();
             field.extraArmies=count-2;
+            field.pairs=pairs;
             var trees=new List<Prop>(SurveyClearedTrees??Array.Empty<Prop>());
             var lots=new List<Prop>(props);
             for (int i=2;i<count;i++)
             {
-                var yard=Skirmish.Home(this,MatchRules.SideAt(i));
+                var yard=homes[i];
                 lots.RemoveAll(p=>
                 {
                     if ((p.Point-yard).sqrMagnitude>24*24) return false;
                     if (Battlefield.Tree(p.model)) { trees.Add(p); return true; }
-                    return p.model is "Tuft" or "Brush" or "Stone" or "SplitRail" or "Waypost";
+                    return Battlefield.Shrub(p.model) || p.model is "Tuft" or "Stone" or "SplitRail";
                 });
                 int stride=Size.Width+1, x=(int)yard.x, z=(int)yard.y;
                 int level=levels[z*stride+x];
@@ -152,7 +236,7 @@ namespace Siltline
                 {
                     int at=(z+j)*stride+x+k;
                     float blend=Mathf.InverseLerp(28,12,Mathf.Sqrt(k*k+j*j));
-                    field.levels[at]=Mathf.RoundToInt(Mathf.Lerp(levels[at],level,blend));
+                    field.levels[at]=checked((short)Mathf.RoundToInt(Mathf.Lerp(levels[at],level,blend)));
                 }
             }
             field.props=lots.ToArray();
@@ -165,32 +249,48 @@ namespace Siltline
     {
         public static Vector3 World(this Vector2 p, float height) => new Vector3(p.x, height, p.y);
         public static Vector2 Ground(this Vector3 p) => new Vector2(p.x, p.z);
+        internal static Vector3 Corner(this Bounds box,int i) =>
+            box.center+Vector3.Scale(box.extents,new Vector3((i&1)*2-1,(i&2)-1,(i>>1&2)-1));
     }
 
-    // The view samples the same envelope between ticks. Cache the integer
-    // sample once for all observers, independent of camera and detail settings.
+    // Cache one tick for all observers. The view interpolates the same envelope.
     internal readonly struct SmokeCloud
     {
         public const int Lifetime=280;
         internal const float MaxRadius=4;
         public readonly Vector3 Origin;
         public readonly int Tick,Side;
+        internal readonly int SmokeTube;
+        // What a falling building raises, with a reach and a life of its own. Its picture is the film of the fall.
+        internal readonly bool Dust;
+        readonly int life;
+        readonly float reach,pace;
         readonly Vector3 center;
-        readonly float radiusSquared,density;
+        readonly float radius,radiusSquared,density;
 
-        internal SmokeCloud(Vector3 origin,int tick,int side,int now) : this()
+        internal SmokeCloud(Vector3 origin,int tick,int side,int now,int smokeTube=0) :
+            this(origin,tick,side,now,smokeTube,MaxRadius,Lifetime,false) {}
+
+        internal SmokeCloud(Vector3 origin,int tick,float reach,int life) : this(origin,tick,0,tick,0,reach,life,true) {}
+
+        SmokeCloud(Vector3 origin,int tick,int side,int now,int smokeTube,float reach,int life,bool dust) : this()
         {
-            Origin=origin;
-            Tick=tick;
-            Side=side;
-            center=Center(now,out float r);
-            radiusSquared=r*r;
-            density=r>0 ? Opacity(now)/radiusSquared : 0;
+            (Origin,Tick,Side,SmokeTube)=(origin,tick,side,smokeTube);
+            (Dust,this.reach,this.life)=(dust,reach,life);
+            pace=life/(float)Lifetime;
+            center=Center(now,out radius);
+            radiusSquared=radius*radius;
+            density=radius>0 ? Opacity(now)/radiusSquared : 0;
         }
 
-        public float Radius(float tick) => Mathf.SmoothStep(0,MaxRadius,(tick-Tick)/48);
-        public float Opacity(float tick) => Mathf.SmoothStep(0,1,(tick-Tick)/22)*
-            Mathf.SmoothStep(0,1,(Tick+Lifetime-tick)/100);
+        internal SmokeCloud At(int now) => new(Origin,Tick,Side,now,SmokeTube,reach,life,Dust);
+        internal bool Gone(int now) => now-Tick>=life;
+
+        public float Radius(float tick) => Mathf.SmoothStep(0,reach,(tick-Tick)/(SmokeTube!=0 ? 20 : 48*pace));
+        public float Opacity(float tick) => Mathf.SmoothStep(0,1,(tick-Tick)/(22*pace))*
+            Mathf.SmoothStep(0,1,(Tick+life-tick)/(100*pace));
+        // Full centre chord of the same parabolic density integral as Depth.
+        internal float CentreDepth(float tick) => (4f/3)*Radius(tick)*Opacity(tick);
         public Vector3 Center(float tick) => Center(tick,out _);
         internal Vector3 Center(float tick,out float radius)
         {
@@ -199,10 +299,9 @@ namespace Siltline
         }
 
         internal bool InBounds(Vector2 low,Vector2 high) => density!=0 &&
-            center.x>=low.x && center.x<=high.x && center.z>=low.y && center.z<=high.y;
+            center.x+radius>=low.x && center.x-radius<=high.x && center.z+radius>=low.y && center.z-radius<=high.y;
 
-        // Integrate a soft sphere (density falls with squared radius) only
-        // along the part of the sight segment actually inside the cloud.
+        // Integrate parabolic density only over the segment inside the sphere.
         internal float Depth(Vector3 eye,Vector3 dir,float length)
         {
             var offset=center-eye;
@@ -215,18 +314,24 @@ namespace Siltline
         }
     }
 
-    internal sealed class BridgeSpan
+    internal sealed partial class BridgeSpan
     {
         internal const float TrackOffset=1.086f, TrackWidth=.738f, TrackLift=.0845f;
         internal const float HalfLength=9, Width=6.5f;
-        internal float HalfWidth => Width*.5f;
+        [LanLocal("Dimensions from the selected crossing")] internal readonly float Reach=HalfLength, HalfWidth=Width*.5f;
+        [LanLocal("Immutable course in the district survey")] internal readonly RiverSurvey.Deck River;
         internal readonly int Id;
         internal readonly bool Road;
         internal readonly Vector2 Center,Axis,A,B;
-        internal readonly List<(Vector2 point,Travel mode)> Lanes=new();
+        // The planks people can walk on, and the whole deck as a hull sees it while it is missing.
+        internal readonly List<Vector2> Lanes=new();
+        internal Routes.Strip Deck => new(Center,Axis,new Vector2(River==null ? CutReach : Reach,HalfWidth-Kerb));
+        // Beyond this the drain is shallow enough to put a wheel in.
+        internal const float CutReach=6.32f, Kerb=.17f;
         readonly float level,grade;
-        internal int Strength, Fuse, ArmedBy, FellAt=-1;
+        internal int Strength=100, Fuse, ArmedBy, FellAt=-1;
         internal Vector3 Charge;
+        internal Person Demolitionist;
         internal bool Temporary;
         internal bool Open => Strength>0;
         internal bool Ruined => !Open && FellAt>=0;
@@ -239,7 +344,7 @@ namespace Siltline
             Axis=axis;
             A=center-axis*HalfLength;
             B=center+axis*HalfLength;
-            Strength=road ? 100 : 0;
+            if (!road) Strength=0;
             // A planning survey shares the excavated bed, never another game's damage.
             if (original!=null) { level=original.level; grade=original.grade; return; }
             float a=field.Bed(A), b=field.Bed(B);
@@ -247,27 +352,43 @@ namespace Siltline
             grade=(b-a)/(2*HalfLength);
         }
 
+        internal BridgeSpan(int id,RiverSurvey.Deck river,Vector2 a,Vector2 b)
+        {
+            Id=id;
+            River=river;
+            Road=true;
+            A=a;
+            B=b;
+            Axis=(b-a).normalized;
+            Center=(a+b)*.5f;
+            Reach=(b-a).magnitude*.5f;
+            HalfWidth=river.width*.5f;
+            level=river.height;
+        }
+
         internal float Along(Vector2 p) => Vector2.Dot(p-Center,Axis);
         internal float Across(Vector2 p) => Vector2.Dot(p-Center,Vector2.Perpendicular(Axis));
         internal float Height(Vector2 p) => level+Along(p)*grade;
         internal float BoardHeight(Vector2 p,Vector2 halfTread=default)
         {
+            if (River!=null && !Temporary) return Height(p);
             // A wide track can rest on a raised strip even when its centre misses.
             float width=Mathf.Abs(Vector2.Dot(Vector2.Perpendicular(Axis),halfTread));
             bool board=Mathf.Abs(Mathf.Abs(Across(p))-TrackOffset)<=TrackWidth*.5f+width;
             return Height(p)+(board ? TrackLift : 0);
         }
-        internal bool Contains(Vector2 p,float width) => Mathf.Abs(Along(p))<=HalfLength && Mathf.Abs(Across(p))<=width;
+        internal bool Contains(Vector2 p,float width) => Mathf.Abs(Across(p))<=width &&
+            (River==null ? Mathf.Abs(Along(p))<=Reach : Vector2.Dot(p-A,Axis)>=0 && Vector2.Dot(p-B,Axis)<=0);
 
         // A cell straddling a deck edge has a discontinuity. Clip the ray to the
         // deck plane separately from the bilinear earth below it.
-        internal bool Blocks(Vector2 a,double start,Vector2 b,double end)
+        internal bool DeckInterval(Vector2 a,Vector2 b,out double first,out double last)
         {
-            double low=start-Height(a), high=end-Height(b);
-            if (low>=0 && high>=0) return false;
             double enter=0, leave=1;
-            return Clip(Along(a),Along(b),HalfLength) && Clip(Across(a),Across(b),HalfWidth) &&
-                low+(high-low)*(low<high ? enter : leave)<0;
+            bool crosses=Clip(Along(a),Along(b),Reach) && Clip(Across(a),Across(b),HalfWidth);
+            first=enter;
+            last=leave;
+            return crosses;
 
             bool Clip(double first,double last,double half)
             {
@@ -280,7 +401,7 @@ namespace Siltline
         }
     }
 
-    public sealed class Battlefield
+    public sealed partial class Battlefield
     {
         public readonly FieldSize Size;
         public int Width => Size.Width;
@@ -294,8 +415,18 @@ namespace Siltline
         public readonly Routes Routes;
         internal readonly List<BridgeSpan> Bridges=new(4);
         internal int BridgeRevision { get; private set; }
-        internal int SurfaceRevision => Cuts.Count+BridgeRevision;
-        public readonly List<(Vector2 a, Vector2 b,int front)> Cuts = new();
+        internal int SurfaceRevision => Cuts.Count+Scrapes.Count+BridgeRevision;
+        public readonly struct Excavation
+        {
+            public readonly Vector2 a,b;
+            public readonly int front,side;
+            internal Excavation(Vector2 a,Vector2 b,int front,int side) =>
+                (this.a,this.b,this.front,this.side)=(a,b,front,side);
+            public void Deconstruct(out Vector2 start,out Vector2 end,out int facing) => (start,end,facing)=(a,b,front);
+        }
+        public readonly List<Excavation> Cuts = new();
+        // Every layer that people have taken off a metre on its way down to a trench floor.
+        internal readonly List<(Vector2 a,Vector2 b,int layer)> Scrapes=new();
         internal readonly CraterBed Craters=new();
         readonly CraterBed[] craterReports={new(0),new(1),new(2),new(3)};
         internal CraterBed KnownCraters(int side) => side==0 ? Craters : craterReports[MatchRules.IndexOf(side)];
@@ -306,21 +437,38 @@ namespace Siltline
         internal int PhysicalRevision => SurfaceRevision+Craters.Holes.Count;
         internal readonly List<TrenchHub> TrenchHubs = new();
         internal TrenchBanks Banks { get; private set; }
+        // The first bites of a trench cut the ground before there is a place to stand in it.
+        internal bool TrenchHere(Vector2 at) => Banks!=null && CutWeight(at)>.13f;
+        internal int BankRevision { get; private set; }
         internal void AddHub(TrenchHub hub)
         {
             TrenchHubs.Add(hub);
             Banks?.Connect(hub);
         }
         public readonly List<Structure> Structures = new List<Structure>();
+        // The houses of a city that something has happened to, in that order. All the others stand as they were built.
+        internal readonly List<Structure> Altered=new();
         readonly int districtStructures;
         internal readonly List<Section> Residents = new List<Section>();
-        // Finished sandbag walls, wire and tank traps, for the view and the chart.
-        public readonly List<(Works type, Vector2 a, Vector2 b, int side)> Defences = new List<(Works, Vector2, Vector2, int)>();
-        // BlockLine also receives the laid portions of unfinished walls.
+        readonly WallLines walls=new();
+        public List<(Works type,Vector2 a,Vector2 b,int side)> Defences => walls.Defences;
+        internal List<WallBox> Sandbags => walls.Sandbags;
+        internal List<(int first,int end,Vector2 low,Vector2 high)> BagRuns => walls.BagRuns;
         internal const float BagHeight=1.15f, BagHalfWidth=.228f, BagMargin=2;
-        internal readonly List<(Vector2 at,Vector2 axis,float half,float ground)> Sandbags=new();
-        internal readonly List<(int first,int end,Vector2 low,Vector2 high)> BagRuns=new();
-        Vector2 lastBagEnd;
+
+        internal void State(ref Skirmish.LanHash h)
+        {
+            h.Add(Cuts.Count);
+            foreach (var cut in Cuts) { h.Exact(cut.a); h.Exact(cut.b); h.Add(cut.front); h.Add(cut.side); }
+            h.Add(Scrapes.Count);
+            foreach (var (a,b,layer) in Scrapes) { h.Exact(a); h.Exact(b); h.Add(layer); }
+            walls.State(ref h);
+            h.Add(YardGaps.Count);
+            foreach (var gap in YardGaps) { h.Add(gap.Yard); h.Exact(gap.A); h.Exact(gap.B); }
+            h.Add(Smoke.Count);
+            foreach (var cloud in Smoke) { h.Add(cloud.Tick); h.Add(cloud.Side); h.Add(cloud.Origin); }
+        }
+
         // Open ground next to each main yard that every doorstep must connect to.
         readonly Vector2[] aprons;
         public Vector2 Yard => aprons[0];
@@ -335,13 +483,12 @@ namespace Siltline
             if (toward.sqrMagnitude>1 && Vector2.Dot(toward,at-home)>=0) return toward;
             return (at-home).sqrMagnitude>1 ? at-home : Front(side)-home;
         }
-        // Most sight samples clear the entire cell. Maintain the top when
-        // terrain changes so the inner loop only needs a single comparison.
+        // Maintain a cell ceiling so most sight samples need only one comparison.
         struct SightCell
         {
             internal float Top;
             internal readonly float Ceiling;
-            internal (Structure building,float top,int bag,TrenchBanks.Cut bank)[] Walls;
+            internal (int building,float top,int bag,TrenchBanks.Cut bank)[] Walls;
             float silhouette, canopy;
             internal SightCell(float ceiling)
             {
@@ -354,21 +501,20 @@ namespace Siltline
             internal float Canopy { get=>canopy; set { canopy=value; Update(); } }
             internal readonly float Obstacle => Mathf.Max(canopy,silhouette);
             internal readonly bool Blocks(Battlefield map,double low,Vector3 a,Vector3 b,Structure from,Structure into,ref (Structure room,int prop) tested,
-                SurveyMask survey=null,int slot=-1)
+                SurveyMask survey=null,int slot=-1,bool pressure=false)
             {
                 foreach (ref readonly var wall in Walls.AsSpan())
                 {
-                    if (wall.top<=low) continue;
+                    // A round cracking against the bags or trench lip still makes the crew duck.
+                    if (wall.top<=low || pressure && wall.building<0 && (wall.bag>=0 || wall.bank!=null)) continue;
                     if (wall.bank!=null)
                     {
-                        if (ShotPath.Crosses(wall.bank,a,b)) return true;
+                        if (ShotPath.Crosses(wall.bank,a,b)) return Hit();
                         continue;
                     }
-                    var room=wall.building;
-                    if (room==null)
+                    if (wall.building<0)
                     {
-                        // Static props use the negative indices. A scenery ray
-                        // and a bullet visit exactly the same solid faces.
+                        // Negative indices select scenery. Sight and shots share the same faces.
                         if (wall.bag<0)
                         {
                             if (tested.prop==wall.bag) continue;
@@ -376,22 +522,33 @@ namespace Siltline
                             var obstacle=map.scenery[~wall.bag];
                             if (obstacle.Site!=null && survey!=null && survey.Unpublished(obstacle.Site)) continue;
                             if (slot<0 ? ShotPath.Crosses(obstacle,a,b) :
-                                ShotPath.Crosses(obstacle,a,b,ref map.sightLines[slot].Blocker.Panel)) return true;
+                                ShotPath.Crosses(obstacle,a,b,ref map.sightLines[slot].Blocker.Panel)) return Hit();
                             continue;
                         }
                         if (survey!=null && survey.Unpublished(wall.bag)) continue;
-                        if (ShotPath.CrossesBag(map,wall.bag,a,b)) return true;
+                        if (ShotPath.CrossesBag(map,wall.bag,a,b)) return Hit();
                         continue;
                     }
+                    var room=map.Structures[wall.building];
                     if (room==from || room==into || room==tested.room) continue;
                     // Test the entire ray once, even when a breach spans several grid cells.
                     tested.room=room;
-                    if (slot<0 ? ShotPath.Crosses(map,room,a,b) :
-                        ShotPath.Crosses(map,room,a,b,ref map.sightLines[slot].Blocker.Panel)) return true;
+                    if (survey!=null)
+                    {
+                        if (ShotPath.Crosses(map,room,a,b,out survey.Wall)) return Hit(room);
+                    }
+                    else if (slot<0 ? ShotPath.Crosses(map,room,a,b) :
+                        ShotPath.Crosses(map,room,a,b,ref map.sightLines[slot].Blocker.Panel)) return Hit(room);
                 }
                 return false;
+
+                bool Hit(Structure building=null)
+                {
+                    survey?.Reject(building==null ? Look.Obstruction.Cover : Look.Obstruction.Building,building);
+                    return true;
+                }
             }
-            internal void AddWall((Structure building,float top,int bag,TrenchBanks.Cut bank)[] wall)
+            internal void AddWall((int building,float top,int bag,TrenchBanks.Cut bank)[] wall)
             {
                 // One shared entry for every cell touched by this object, except overlaps.
                 if (Walls==null) Walls=wall;
@@ -407,7 +564,7 @@ namespace Siltline
                 if (Walls==null) return;
                 for (int i=0;i<Walls.Length;i++)
                 {
-                    if (Walls[i].bank!=cut || cut==null && (Walls[i].building!=building || Walls[i].bag!=prop)) continue;
+                    if (Walls[i].bank!=cut || cut==null && (Walls[i].building!=(building?.Id ?? -1) || Walls[i].bag!=prop)) continue;
                     // Preserve swap-remove then append order without resizing a retained overlap.
                     Walls[i]=Walls[^1];
                     if (keep) Walls[^1]=cut.Wall[0];
@@ -425,18 +582,26 @@ namespace Siltline
                     foreach (var wall in Walls) Top=Mathf.Max(Top,wall.top);
             }
         }
-        // Bare ground needs only its surveyed height. Allocate the wall and
-        // canopy records one 4 m tile at a time, independently for each map.
-        readonly float[] ceilings;
+        // Only bridges raise the ceiling above the terrain. Keep those rows, read the rest from the bed.
+        readonly float[][] deckTops;
+        float Ceiling(int x,int z)
+        {
+            int i=z*Stride+x;
+            float high=Mathf.Max(Mathf.Max(surface[i],surface[i+1]),Mathf.Max(surface[i+Stride],surface[i+Stride+1]));
+            if (Layout.river!=null) high=Mathf.Max(high,WaterLevel);
+            return Mathf.Max(deckTops[z]?[x] ?? 0,high+Spoil);
+        }
+
+        // Only walls and foliage need tiles. A level tile under one roof needs just one entry.
         readonly SightCell[][] sight;
-        static int LocalCell(int x,int z) => (z&(TileSize-1))*TileSize+(x&(TileSize-1));
+        [LanLocal("Copy ownership only, sight is derived from the field")] bool[] sharedSight;
+        static int LocalCell(SightCell[] cells,int x,int z) => cells.Length==1 ? 0 : (z&(TileSize-1))*TileSize+(x&(TileSize-1));
         SightCell ReadSight(int x,int z) => sight[Tile(x,z)] is { } cells ?
-            cells[LocalCell(x,z)] : new SightCell(ceilings[z*Width+x]);
+            cells[LocalCell(cells,x,z)] : new SightCell(Ceiling(x,z));
         readonly int[] sightEdits;
         int sightRevision=1,shellRevision=1;
         internal int SightRevision => sightRevision;
-        // Physical edits advance once per stamped hole. Each survey tracks
-        // discovery separately, so an unseen impact cannot flush every eye.
+        // Track discoveries separately so unseen impacts cannot flush every eye.
         internal int SurveyRevision => sightRevision-Craters.Holes.Count;
         internal void ShellChanged() => shellRevision=NextSightRevision();
 
@@ -461,19 +626,33 @@ namespace Siltline
             if (cells==null)
             {
                 cells=sight[tile]=new SightCell[TileSize*TileSize];
-                int origin=(z&~(TileSize-1))*Width+(x&~(TileSize-1));
+                int left=x&~(TileSize-1), bottom=z&~(TileSize-1);
                 for (int j=0;j<TileSize;j++)
                 for (int i=0;i<TileSize;i++)
-                    cells[j*TileSize+i]=new SightCell(ceilings[origin+j*Width+i]);
+                    cells[j*TileSize+i]=new SightCell(Ceiling(left+i,bottom+j));
             }
-            return ref cells[LocalCell(x,z)];
+            else if (cells.Length==1 || sharedSight!=null && sharedSight[tile])
+            {
+                if (sharedSight!=null) sharedSight[tile]=false;
+                if (cells.Length==1)
+                {
+                    var first=cells[0];
+                    cells=sight[tile]=new SightCell[TileSize*TileSize];
+                    Array.Fill(cells,first);
+                }
+                else cells=sight[tile]=(SightCell[])cells.Clone();
+                foreach (ref var entry in cells.AsSpan())
+                    if (entry.Walls!=null) entry.Walls=entry.Walls.AsSpan().ToArray();
+            }
+            return ref cells[LocalCell(cells,x,z)];
         }
+        const int RailScale=2;
         ushort[,] fences;
-        // Remaining scenery a job can clear, by 16 m cell, so starting a job
-        // looks only at the ground round it, never at every tuft on the map.
-        const int GrowthCell = 16;
+        // Index remaining scenery by cell so construction only scans nearby props.
+        internal const int GrowthCell = 16;
         int GrowthColumns => Width/GrowthCell;
-        readonly List<Vale.Prop>[] growth;
+        // Flattened pieces stay listed: they still have to be cleared before anything is built on them.
+        readonly List<(Vale.Prop prop,bool flat)>[] growth;
         readonly List<Scenery> scenery=new();
         readonly List<int>[] propCells;
         float propReach;
@@ -482,15 +661,20 @@ namespace Siltline
         (int x0,int z0,int x1,int z1,int count) shotBounds;
         int indexedStructures;
         float shotReach;
-        internal readonly List<(Vale.Prop prop,int tick,int side,Vector2 direction)> Cleared = new();
-        internal static bool Tree(string model) => model.StartsWith("Fir",StringComparison.Ordinal) ||
-            model.StartsWith("Aspen",StringComparison.Ordinal);
+        internal readonly List<(Vale.Prop prop,int tick,int side,Vector2 direction,bool flat)> Cleared = new();
+        // Each kind has numbered shapes. Art/ground.py plants the same two lists.
+        static bool Grows(string model,string kind) => model.StartsWith(kind,StringComparison.Ordinal);
+        internal static bool Tree(string model) => Grows(model,"Birch") || Grows(model,"Maple") || Grows(model,"Poplar") ||
+            Grows(model,"Palm") || Grows(model,"Fir");
+        internal static bool Shrub(string model) => Grows(model,"Sapling") || Grows(model,"Hawthorn") || Grows(model,"Hedge");
+
+        // Half the length of scenery laid end to end along its own right.
+        internal static float Reach(Vale.Prop prop) => prop.model=="SplitRail" ? 1.743f : Grows(prop.model,"Hedge") ? 2*prop.size : 0;
         readonly bool[][] cover;
-        readonly byte[] roads;
+        readonly byte[] roads, soft, paved;
         int Stride => Width+1;
         readonly float[] surface;
-        // The highest corner plus the most a trench's spoil raises it.
-        // A sight line above this bound needs no exact height in the cell.
+        // Above the highest corner plus maximum spoil a ray clears the whole cell.
         const float Spoil = .23f;
         const int TileShift=2, TileSize=1<<TileShift;
         const byte TrenchTile=1, CraterTile=2;
@@ -499,22 +683,36 @@ namespace Siltline
         readonly int tileColumns;
         int Tile(int x,int z) => (z>>TileShift)*tileColumns+(x>>TileShift);
 
-        // Cell ceilings already include the full spoil allowance. Only edits
-        // to scenery and walls can change a tile's bound, in either direction.
+        // Ceilings include maximum spoil. Only scenery and walls change the tile bound.
         float RefreshTop(int x,int z,int tile)
         {
             float high=float.NegativeInfinity;
             if (sight[tile] is { } cells)
             {
-                foreach (ref readonly var cell in cells.AsSpan()) high=Mathf.Max(high,cell.Top);
+                ref readonly var first=ref cells[0];
+                bool uniform=cells.Length>1;
+                foreach (ref readonly var cell in cells.AsSpan())
+                {
+                    high=Mathf.Max(high,cell.Top);
+                    uniform=uniform && cell.Walls==first.Walls && cell.Ceiling==first.Ceiling &&
+                        cell.Canopy==first.Canopy && cell.Silhouette==first.Silhouette && cell.Top==first.Top;
+                }
+                if (uniform) sight[tile]=new[] { first };
             }
             else
             {
                 for (int j=z;j<z+TileSize;++j)
                 for (int i=x;i<x+TileSize;++i)
-                    high=Mathf.Max(high,ceilings[j*Width+i]);
+                    high=Mathf.Max(high,Ceiling(i,j));
             }
             return tileTops[tile]=high;
+        }
+
+        float TileTop(int x,int z)
+        {
+            int tile=Tile(x,z);
+            float top=tileTops[tile];
+            return top==float.PositiveInfinity ? RefreshTop(x,z,tile) : top;
         }
 
         float RefreshBlock(int x,int z)
@@ -523,35 +721,50 @@ namespace Siltline
             for (int j=z;j<z+GrowthCell;j+=TileSize)
             for (int i=x;i<x+GrowthCell;i+=TileSize)
             {
-                int tile=Tile(i,j);
-                float top=tileTops[tile];
-                high=Mathf.Max(high,top==float.PositiveInfinity ? RefreshTop(i,j,tile) : top);
+                high=Mathf.Max(high,TileTop(i,j));
             }
             return blockTops[SightBlock(x,z)]=high;
         }
 
         // A half-metre sampling lattice is shared by the terrain mesh and the movement model.
         readonly float[][] brush;
+        const int BrushShift=1, BrushScale=1<<BrushShift; // Trench samples per metre.
         readonly float[] uncut;
         bool hasExcavation;
 
         public Battlefield(Vale layout) : this(layout,null) {}
 
-        // The planner sees the starting district. Only immutable survey samples
-        // are shared. Cuts, obstacles, damage and routes belong to each field.
-        internal Battlefield Survey() => new(Layout,this);
+        // Take the planner's copy before the first private change, including reserving the supply lanes.
+        // The planner keeps the original survey, while the view needs the goods in their settled places.
+        [LanLocal("Survey after initial goods placement")] readonly Vale placed;
+        internal Battlefield(Vale layout,out Battlefield survey,Battlefield start=null) :
+            this(start?.placed ?? layout,start) => survey=new(layout,this);
+
+#if UNITY_EDITOR
+        // Checks can request a fresh survey long after a battle has begun.
+        internal Battlefield Survey() => new(Layout);
+#endif
 
         Battlefield(Vale layout,Battlefield source)
         {
-            Layout = layout;
-            Size=layout.Size;
-            Routes=new Routes(Size);
+            (Layout,Size)=(layout,layout.Size);
+            if (source!=null)
+                foreach (var span in source.Bridges)
+                {
+                    var copy=span.River==null ? new BridgeSpan(span.Id,span.Center,span.Axis,this,span,span.Road) :
+                        new BridgeSpan(span.Id,span.River,span.A,span.B);
+                    copy.Rails=span.Rails;
+                    copy.Lanes.AddRange(span.Lanes);
+                    Bridges.Add(copy);
+                }
+            Routes=new Routes(Size,source?.Routes,Bridges,out var wallCopies,this) { Houses=Structures, Residents=Residents };
             tileColumns=Width/TileSize;
             int tileCount=tileColumns*(Height/TileSize);
             sight=new SightCell[tileCount][];
-            ceilings=source?.ceilings ?? new float[Width*Height];
-            growth=new List<Vale.Prop>[GrowthColumns*(Height/GrowthCell)];
+            deckTops=source?.deckTops ?? new float[Height][];
+            growth=new List<(Vale.Prop,bool)>[GrowthColumns*(Height/GrowthCell)];
             propCells=new List<int>[growth.Length];
+            yardPieces=new List<YardPiece>[growth.Length];
             sightEdits=new int[growth.Length];
             shotCells=new List<Structure>[growth.Length];
             cover=new bool[Height*2][];
@@ -560,124 +773,308 @@ namespace Siltline
             tileTops=new float[tileCount];
             blockTops=new float[growth.Length];
             // Most half-metre rows never see a trench. Share an untouched row until the first cut.
-            brush=new float[Height*2+1][];
-            uncut=new float[Width*2+1];
+            brush=new float[Height*BrushScale+1][];
+            uncut=new float[Width*BrushScale+1];
             System.Array.Fill(brush,uncut);
-            if (source!=null) roads=source.roads;
-            else if (!string.IsNullOrEmpty(layout.roads))
+            roads=source!=null ? source.roads : Cells(layout.roads);
+            soft=source!=null ? source.soft : Cells(layout.soft);
+            paved=source!=null ? source.paved : Cells(layout.paved);
+            if (source!=null)
             {
-                roads=Convert.FromBase64String(layout.roads);
-                if (roads.Length!=(Width*Height+7)/8) throw new ArgumentException("Road mask does not match the battlefield");
-            }
-            if (source==null)
-                for (int i=0;i<surface.Length;i++) surface[i]=layout.levels[i]*.01f;
-            BridgeCuts(source);
-            for (int z = 0; z < Height; ++z)
-            for (int x = 0; x < Width; ++x)
-            {
-                int i=z*Stride+x;
-                if (source==null)
+                placed=source.Layout;
+                FixedWorks=source.FixedWorks;
+                aprons=source.aprons;
+                districtStructures=source.districtStructures;
+                foreach (var building in source.Structures) Structures.Add(building.CopyForSurvey(this));
+                IndexShotCells();
+                Courses=new(source.Courses);
+                scenery.AddRange(source.scenery);
+                propReach=source.propReach;
+                fences=(ushort[,])source.fences?.Clone();
+                for (int i=0;i<growth.Length;i++)
                 {
-                    float high=Mathf.Max(Mathf.Max(surface[i],surface[i+1]),Mathf.Max(surface[i+Stride],surface[i+Stride+1]));
-                    ceilings[z*Width+x]=Mathf.Max(ceilings[z*Width+x],high+Spoil);
+                    if (source.growth[i] is {} plants) growth[i]=new(plants);
+                    if (source.propCells[i] is {} props) propCells[i]=new(props);
+                    // Opening a gap removes the exact span indexed on this map.
+                    if (source.yardPieces[i] is {} pieces)
+                        yardPieces[i]=pieces.ConvertAll(p=>new YardPiece(p.Yard,p.A,p.B,wallCopies[p.Span.Id]));
                 }
-                // Gradient of the bilinear ground at the cell centre. A
-                // surfaced road replaces the soil below.
-                float dx=surface[i+1]-surface[i]+surface[i+Stride+1]-surface[i+Stride];
-                float dz=surface[i+Stride]-surface[i]+surface[i+Stride+1]-surface[i+1];
-                if (dx*dx+dz*dz>4*.32f*.32f && !OnRoad(new Vector2(x+.5f,z+.5f))) Routes.Steep(x,z);
+                CopySight(source);
+                return;
+            }
+            for (int i=0;i<surface.Length;i++) surface[i]=layout.levels[i]*.01f;
+            if (layout.river!=null) RiverCrossings(layout.river);
+            else BridgeCuts();
+            Routes.SurveyRoads(roads,paved);
+            if (layout.river!=null)
+            {
+                var kit=new Blockwork();
+                foreach (var span in Bridges)
+                {
+                    span.Build(kit);
+                    span.Rails=new CoverMesh(kit.Survey());
+                    var turn=BattleMath.LookRotation(span.Axis.World(0));
+                    AddCover(new Scenery(span.Rails,span.Center.World(span.River.height),turn,Vector3.one,CoverMaterial.Metal));
+                }
             }
             // Movement reserves the whole apron. The force supplies the actual building.
-            BlockSite(layout.home,6,footprint:true);
-            BlockSite(Size.Mirror(layout.home),6,footprint:true);
-            for (int i=2;i<layout.Armies;i++)
-                BlockSite(Skirmish.Home(layout,MatchRules.SideAt(i)),6,footprint:true);
+            var yard=Blueprint.Of(Works.ForwardBase);
+            for (int i=0;i<layout.Armies;i++)
+            {
+                var home=layout.homes[i];
+                BlockRect(home,Force.Heading(Size,home),yard.Width,yard.Depth,footprint:true);
+            }
+            // The stacks stand in the southwest yard, whoever starts there.
+            var stacks=layout.home;
+            foreach (var home in layout.homes) if (home.x+home.y<stacks.x+stacks.y) stacks=home;
+            // Keep the stores on the far side of the yard when the truck comes in from the west.
+            bool across=new DeliverySchedule(stacks,Size).Direction.y==0;
+            (string,Vector2,float,int) Stores(Vector2 offset,float yaw)
+            {
+                var mesh=Architecture.Cover("Stores");
+                var mid=(mesh.Low+mesh.High).Ground()*.5f;
+                var half=(mesh.High-mesh.Low).Ground()*.5f;
+                var middle=Footprint.ToWorld(new(-mid.x,mid.y),offset,yaw);
+                var axis=Footprint.ToWorld(Vector2.right,Vector2.zero,yaw);
+                var move=yard.Clearance(Force.Heading(Size,stacks),middle,axis,half,Blueprint.Gap);
+                return ("Stores",stacks+offset+move,yaw,1);
+            }
             FixedWorks=new[]
             {
-                ("Stores",layout.home+new Vector2(3,-7.6f),-19f,1),
-                ("Stores",layout.home+new Vector2(-8,2),71f,1),
+                Stores(new(3,across ? 7.6f : -7.6f),-19f),
+                Stores(new(-8,2),71f),
                 ("Relay",layout.relays[1],0f,0)
             };
             foreach (var (model,at,yaw,_) in FixedWorks)
             {
                 if (!Size.Inside(at)) continue;
                 bool stores=model=="Stores";
-                BlockSite(at,stores ? 1.37f : 3.6f,footprint:true);
-                float k=Blueprint.ModelScale(model);
-                AddCover(new Scenery(Architecture.Cover(model),at.World(Natural(at)),
-                    Quaternion.Euler(0,yaw,0),new(k,1,k),stores ? CoverMaterial.Timber : CoverMaterial.Metal));
+                var mesh=Architecture.Cover(model);
+                var footprint=Print(mesh,at,yaw,1);
+                BlockRect(footprint.Center,yaw,footprint.Half.x*2,footprint.Half.y*2,footprint:true);
+                AddCover(new Scenery(mesh,at.World(Natural(at)),
+                    BattleMath.Yaw(yaw),Vector3.one,stores ? CoverMaterial.Timber : CoverMaterial.Metal));
             }
-            BlockSite(layout.relays[0],3.6f,footprint:true);
-            BlockSite(layout.relays[2],3.6f,footprint:true);
+            SiteRoutes(layout.relays[0],3.6f,false);
+            SiteRoutes(layout.relays[2],3.6f,false);
             var enterable = new List<Vale.Prop>();
             foreach (var prop in layout.props)
             {
                 if (Structure.Enterable(prop.model) && Size.Inside(prop.Point)) enterable.Add(prop);
                 if (!Size.Inside(prop.Point)) continue;
-                if (prop.model is "Tuft" or "Brush" or "SplitRail" or "Waypost" || Tree(prop.model))
+                if (prop.radius<0 || prop.model is "Tuft" or "SplitRail" || Tree(prop.model) || Shrub(prop.model))
                 {
+                    if (Goods(prop)!=null) continue;
                     int cell = (int)prop.z/GrowthCell*GrowthColumns+(int)prop.x/GrowthCell;
-                    (growth[cell] ??= new List<Vale.Prop>()).Add(prop);
+                    (growth[cell] ??= new()).Add((prop,false));
                     MarkGrowth(prop,false);
                     continue;
                 }
-                if (prop.radius<0) continue;
                 var mesh=PlaceCover(prop);
-                if (mesh?.WallPath is {Length:>1} path)
+                if (mesh?.WallPath is {Length:>1})
                 {
-                    // Wall slots let infantry hug either face and round the end of the return.
-                    Vector2 At(Vector2 v) => Footprint.ToWorld(new Vector2(-v.x,v.y)*prop.size,prop.Point,prop.yaw);
-                    for (int i=1;i<path.Length;i++)
-                    {
-                        var a=At(path[i-1]);
-                        var b=At(path[i]);
-                        Routes.Wall(a,b);
-                        BlockStrip(a,b,2.1f,Travel.Wheel);
-                    }
+                    BlockWall(prop,mesh);
                     continue;
                 }
-                if (prop.radius > 0)
-                {
-                    BlockSite(prop.Point,prop.radius,prop.radius > 2 ? 4.6f : 1.15f,mesh!=null || Structure.Enterable(prop.model));
-                    continue;
-                }
-                bool rock = prop.model == "Stone";
-                BlockSite(prop.Point, rock ? 1.7f * prop.size : .55f, rock ? 1.9f*prop.size : 5.4f*prop.size,mesh!=null);
+                bool house=Structure.Enterable(prop.model), rock=prop.model=="Stone";
+                float radius=prop.radius>0 ? prop.radius : rock ? 1.7f*prop.size : .55f;
+                float high=prop.radius>0 ? prop.radius>2 ? 4.6f : 1.15f : rock ? 1.9f*prop.size : 5.4f*prop.size;
+                BlockSite(prop.Point,radius,high,mesh!=null || house,mesh==null && !house);
+                // Nothing much fills the corners of the box round a boulder.
+                if (mesh!=null) Routes.Stand(Print(mesh,prop.Point,prop.yaw,rock ? prop.size*.9f : prop.size));
             }
+            var land=layout.Land;
             // The two search sites stand on the outer relays.
-            Structures.Add(new Structure(0,"Farm",layout.Id==District.Foundry?"Pump house":"Well House",layout.relays[0],12,3.6f,Routes));
-            Structures.Add(new Structure(1,"Mill",layout.Id==District.Foundry?"Machine shop":"Salt Works",layout.relays[2],-34,3.6f,Routes));
+            Structures.Add(new Structure(0,"Farm",land.Farm,layout.relays[0],12,3.6f,Routes,land.Desert));
+            Structures.Add(new Structure(1,"Mill",land.Mill,layout.relays[2],-34,3.6f,Routes,land.Desert));
             foreach (var prop in enterable)
             {
                 Structures.Add(new Structure(Structures.Count,prop.model,null,
-                    prop.Point,prop.yaw,prop.radius,Routes));
+                    prop.Point,prop.yaw,prop.radius,Routes,land.Desert,prop.fallen));
             }
-            // Label connected ground once, after every rotated footprint is solid.
+            // Keep survey order even for houses across the edge of the map.
+            int firstHouse=Structures.Count;
+            foreach (var house in layout.City()) Structures.Add(new Structure(Structures.Count,house,Size));
             districtStructures=Structures.Count;
-            // On a clear plateau the nearest free cells around the FOB tie.
-            // Give each route the same inward-facing start on its own apron.
             aprons=new Vector2[layout.Armies];
-            var apron=layout.home;
-            apron+=(Size.Mirror(apron)-apron).normalized*8;
-            Routes.Nearest(apron,Travel.Foot,out aprons[0]);
-            Routes.Nearest(Size.Mirror(apron),Travel.Foot,out aprons[1]);
-            for (int i=2;i<aprons.Length;i++)
+
+            // Routes and sight read the same plans. Each writes its own grid in survey order.
+            void Streets()
             {
-                var home=Skirmish.Home(layout,MatchRules.SideAt(i));
-                Routes.Nearest(home+(Size.Center-home).normalized*8,Travel.Foot,out aprons[i]);
+                for (int i=firstHouse;i<Structures.Count;i++) Structures[i].BlockFootprint(Routes,false);
+                RaiseYards(BlockYard);
+                for (int i=0;i<aprons.Length;i++)
+                {
+                    var home=layout.homes[i];
+                    Routes.Nearest(home+(layout.Middle-home).normalized*8,Travel.Wheel,out aprons[i]);
+                }
             }
-            foreach (var building in Structures)
+            void Walls()
             {
-                building.SetDoor(Routes,Yard);
-                Silhouette(building);
+                RaiseYards(CoverYard);
+                foreach (var building in Structures) Silhouette(building);
             }
+#if UNITY_WEBGL && !UNITY_EDITOR
+            Streets();
+            Walls();
+#else
+            System.Threading.Tasks.Parallel.Invoke(Streets,Walls);
+#endif
+            foreach (var building in Structures) building.SetDoor(Routes,Yard);
             IndexShotCells();
+            // Choose doorsteps on the permanent ground first. A planner inherits the resulting survey.
+            var lanes=new List<(DeliverySchedule freight,Routes.Strip apron)>();
+            var walks=new List<Routes.Strip>();
+            if (source==null)
+                foreach (var home in layout.homes)
+                {
+                    var lane=new DeliverySchedule(home,Size);
+                    lanes.Add((lane,Production.Apron(home,Size,lane.Direction)));
+                    // The flank camps don't lie exactly opposite each other. Both halves of the map keep the same ground clear.
+                    foreach (var town in layout.towns)
+                    {
+                        walks.Add(StraightIn(town.point,home));
+                        walks.Add(StraightIn(town.point,Size.Mirror(home)));
+                    }
+                }
+            for (int i=0;i<layout.props.Length;i++)
+            {
+                var prop=layout.props[i];
+                if (Goods(prop) is not { } mesh || !Size.Inside(prop.Point)) continue;
+                if (source==null && !RoomForGoods(prop,mesh,lanes,walks))
+                {
+                    if (Layout==layout) Layout=layout.CopyProps();
+                    Layout.props[i]=prop=MoveGoods(prop,mesh,lanes,walks);
+                }
+                (growth[ShotRow(prop.z)*GrowthColumns+ShotColumn(prop.x)]??=new()).Add((prop,false));
+                MarkGrowth(prop,false);
+            }
             Array.Fill(tileTops,float.PositiveInfinity);
-            for (int z=0;z<Height;z+=GrowthCell)
-            for (int x=0;x<Width;x+=GrowthCell)
-                RefreshBlock(x,z);
+            void SurveyBlocks(int row)
+            {
+                for (int x=0;x<Width;x+=GrowthCell) RefreshBlock(x,row*GrowthCell);
+            }
+#if UNITY_WEBGL && !UNITY_EDITOR
+            for (int row=0;row<Height/GrowthCell;row++) SurveyBlocks(row);
+#else
+            System.Threading.Tasks.Parallel.For(0,Height/GrowthCell,SurveyBlocks);
+#endif
             // Split the ground into pieces now, not in the first tick that asks.
             Routes.Prepare();
+        }
+
+        internal Laws.Ground Grade(int x,int z)
+        {
+            int i=z*Stride+x;
+            var at=new Vector2(x+.5f,z+.5f);
+            // Bilinear gradient at the centre of a metre of ground. Use the deck, not the stream bed.
+            float dx=(surface[i+1]-surface[i]+surface[i+Stride+1]-surface[i+Stride])*.5f;
+            float dz=(surface[i+Stride]-surface[i]+surface[i+Stride+1]-surface[i+1])*.5f;
+            if (DeckAt(at) is {} deck)
+            {
+                dx=deck.Height(at+Vector2.right)-deck.Height(at);
+                dz=deck.Height(at+Vector2.up)-deck.Height(at);
+            }
+            return new Laws.Ground(dx,dz,Laws.SoilAt(this,at),Snow(at));
+        }
+
+        void CopySight(Battlefield source)
+        {
+            sightRevision=source.sightRevision;
+            shellRevision=source.shellRevision;
+            source.sightEdits.CopyTo(sightEdits,0);
+            source.tileTops.CopyTo(tileTops,0);
+            source.blockTops.CopyTo(blockTops,0);
+            // Wall indices resolve against each field's own buildings. Only edited tiles diverge.
+            source.sight.CopyTo(sight,0);
+            source.sharedSight??=new bool[sight.Length];
+            sharedSight=new bool[sight.Length];
+            for (int i=0;i<sight.Length;i++)
+                sharedSight[i]=source.sharedSight[i]=sight[i]!=null;
+        }
+
+        // The same removable dressings include grass cards, flat litter and solid cargo.
+        // Only rigid pieces have a surveyed mesh. Apply the step height after instance scaling.
+        internal static CoverMesh Goods(Vale.Prop prop,bool anySize=false) =>
+            prop.radius<0 && !string.IsNullOrEmpty(prop.variety) && Architecture.Cover(prop) is { } mesh &&
+            (anySize || mesh.High.y*prop.size>Laws.RubbleStep) ? mesh : null;
+
+        internal static Routes.Strip GoodsPrint(Vale.Prop prop,CoverMesh mesh) =>
+            Print(mesh,prop.Point,prop.yaw,prop.size,goods:true);
+
+        // The straight way out of the middle of a town towards a camp, as far as nothing solid stands in it. The shapes decide,
+        // since a middle on the border of four cells counts to another one when the map is turned half round.
+        Routes.Strip StraightIn(Vector2 town,Vector2 camp)
+        {
+            var way=(camp-town).normalized;
+            var body=new Vector2(.5f,Skirmish.BodyGap*.5f);
+            int open=0;
+            while (open<Town.SearchRadius && !Routes.Hits(town+way*(open+.5f),way,body)) ++open;
+            return new(town,town+way*open,Skirmish.ProneRear);
+        }
+
+        bool RoomForGoods(Vale.Prop prop,CoverMesh mesh,List<(DeliverySchedule freight,Routes.Strip apron)> lanes,List<Routes.Strip> walks)
+        {
+            var box=GoodsPrint(prop,mesh);
+            if (!Size.Inside(box.Center,box.Radius+Routes.WheelRoom) || Routes.Hits(box.Center,box.Axis,box.Half)) return false;
+            foreach (var (freight,apron) in lanes)
+                if (apron.Touches(box) || freight.Reserved(box.Center,box.Axis,box.Half)) return false;
+            foreach (var walk in walks) if (walk.Touches(box)) return false;
+            var reach=box.Extent+Vector2.one*Routes.WheelRoom;
+            foreach (var house in ShotCandidates(box.Center-reach,box.Center+reach))
+            {
+                if ((house.Door-box.Center).sqrMagnitude<144 && (house.Threshold.Touches(box) ||
+                    box.Away(house.Door)<Routes.WheelRoom*Routes.WheelRoom)) return false;
+                if (!house.Contains(box.Center,box.Radius+Skirmish.ProneRear)) continue;
+                var axis=house.ToWorld(Vector2.right)-house.Center;
+                if (house.City==null)
+                {
+                    if (BlocksTurn(new(house.Center,axis,house.Half))) return false;
+                }
+                else foreach (var part in house.City.Parts)
+                    if (BlocksTurn(new(house.ToWorld(part.center),axis,part.size*.5f))) return false;
+            }
+            return Routes.RoomForGoods(box,this);
+
+            bool BlocksTurn(Routes.Strip wall)
+            {
+                // Compare in survey millimetres so a half turn cannot open a gap.
+                // Allow a man's width at a flush stack, his prone reach in a passage.
+                float gap=box.Gap(wall.Center,wall.Axis,wall.Half);
+                int room=Millimetres(Millimetres(gap)<Millimetres(Skirmish.BodyGap) ? Skirmish.BodyGap : Skirmish.ProneRear);
+                for (int i=0;i<4;i++) if (Millimetres(Mathf.Sqrt(box.Away(wall.Corner(i))))<room) return true;
+                return false;
+
+                static int Millimetres(float metres) => Mathf.RoundToInt(metres*1000);
+            }
+        }
+
+        Vale.Prop MoveGoods(Vale.Prop prop,CoverMesh mesh,List<(DeliverySchedule freight,Routes.Strip apron)> lanes,List<Routes.Strip> walks)
+        {
+            var start=prop.Point;
+            // Search the same corners first when the yard is turned half round.
+            int ahead=Size.Ahead(start);
+            for (int r=1;r<Mathf.Max(Width,Height);r++)
+            for (int n=-r;n<r;n++)
+            for (int side=0;side<4;side++)
+            {
+                var offset=side switch { 0=>new Vector2(n,-r),1=>new Vector2(r,n),2=>new Vector2(-n,r),_=>new Vector2(-r,-n) };
+                var at=start+offset*ahead;
+                if (!Routes.Free(at,Travel.Foot) || OnRoad(at) || InRiver(at)) continue;
+                prop.x=at.x;
+                prop.z=at.y;
+                if (RoomForGoods(prop,mesh,lanes,walks)) return prop;
+            }
+            throw new InvalidOperationException("No free ground for "+prop.variety);
+        }
+
+        const int RailSteps=7;
+        static Vector2 RailStep(Vale.Prop prop) => (BattleMath.Yaw(prop.yaw)*Vector3.right).Ground()*(Reach(prop)/RailSteps);
+
+        static Routes.Strip RailPrint(Vale.Prop prop)
+        {
+            var end=RailStep(prop)*(RailSteps+.4f);
+            return new(prop.Point-end,prop.Point+end,.1f,fragile:true);
         }
 
         void MarkGrowth(Vale.Prop prop,bool remove)
@@ -686,21 +1083,30 @@ namespace Siltline
             if (Tree(prop.model))
             {
                 Routes.Scenery(at,1.1f,Travel.Foot,remove);
-                Routes.Scenery(at,2.23f,Travel.Wheel,remove);
+                Routes.Stand(new(at,Vector2.right,Vector2.one*.5f),remove);
                 if (remove) Fell(prop);
                 else if (PlaceCover(prop)==null) MarkCanopy(prop);
             }
+            else if (Goods(prop) is { } mesh)
+            {
+                Routes.Stand(GoodsPrint(prop,mesh),remove);
+                if (remove) RemoveCover(mesh,at);
+                else PlaceCover(prop,mesh);
+            }
             else if (prop.model=="SplitRail")
             {
-                fences??=new ushort[Width*2,Height*2];
-                var step=(Quaternion.Euler(0,prop.yaw,0)*Vector3.right).Ground()*.249f;
-                for (int n=-7;n<=7;n++)
+                fences??=new ushort[Width*RailScale,Height*RailScale];
+                var step=RailStep(prop);
+                var end=step*RailSteps;
+                Routes.Stand(RailPrint(prop),remove);
+                if (remove) Routes.OpenWall(at-end,at+end,growth:true);
+                else Routes.Wall(at-end,at+end,.99f*prop.size,.21f*prop.size,CoverMaterial.Timber,growth:true);
+                for (int n=-RailSteps;n<=RailSteps;n++)
                 {
                     var p=at+step*n;
                     if (!Size.Inside(p)) continue;
-                    ref ushort count=ref fences[(int)(p.x*2),(int)(p.y*2)];
+                    ref ushort count=ref RailCell(p);
                     count=checked((ushort)(count+(remove ? -1 : 1)));
-                    Routes.Scenery(p,1.67f,Travel.Wheel,remove);
                 }
             }
         }
@@ -712,15 +1118,16 @@ namespace Siltline
             cell.Canopy=Mathf.Max(cell.Canopy,Natural(prop.Point)+5.4f*prop.size);
         }
 
-        // Called once, on actual work rather than the placement preview. The
-        // shared Vale is immutable: each match owns its own remaining scenery.
+        // Clear the match copy on actual work. Previews and the shared survey stay intact.
         internal void ClearGrowth(Assignment job,int tick)
         {
             if (job.Building!=null && !job.Hardening) return;
             float edge=job.Line ? job.Plan.Width*.5f : 0;
-            float range=(job.Line ? job.Length+edge : job.Plan.Radius)+4;
+            bool pad=job.Plan.Pad;
+            float range=(pad ? Landing.Reach : job.Line ? job.Length+edge : job.Plan.Radius)+4;
             var focus=job.Focus;
             felled.Clear();
+            walls.ClearSpills(job,edge);
             int x0=Mathf.Max(0,(int)((job.Start.x-range)/GrowthCell)), x1=Mathf.Min(GrowthColumns-1,(int)((job.Start.x+range)/GrowthCell));
             int z0=Mathf.Max(0,(int)((job.Start.y-range)/GrowthCell)), z1=Mathf.Min(growth.Length/GrowthColumns-1,(int)((job.Start.y+range)/GrowthCell));
             for (int cz=z0;cz<=z1;cz++)
@@ -730,48 +1137,142 @@ namespace Siltline
                 if (list==null) continue;
                 for (int i=list.Count-1;i>=0;i--)
                 {
-                    var prop=list[i];
+                    var prop=list[i].prop;
                     if ((prop.Point-job.Start).sqrMagnitude>range*range) continue;
-                    float padding=Tree(prop.model) ? 1.55f : prop.model=="Brush" ? .9f :
+                    float padding=Tree(prop.model) ? 1.55f : Shrub(prop.model) ? .9f :
                         prop.Crop ? .78f : .42f;
-                    if (prop.model=="SplitRail")
+                    var (at,half)=Run(prop);
+                    if (Goods(prop) is { } mesh)
                     {
-                        var step=(Quaternion.Euler(0,prop.yaw,0)*Vector3.right).Ground()*.249f;
-                        bool hit=false;
-                        for (int n=-7;n<=7 && !hit;n++) hit=job.Away(prop.Point+step*n)<=edge+padding;
-                        if (!hit) continue;
+                        var box=GoodsPrint(prop,mesh);
+                        at=box.Center;
+                        padding=box.Radius;
                     }
-                    else if (job.Away(prop.Point)>edge+padding) continue;
-                    MarkGrowth(prop,true);
-                    var push=prop.Point-focus;
-                    if (push.sqrMagnitude<.001f) push=Vector2.right;
-                    if (prop.model=="SplitRail")
-                    {
-                        var normal=(Quaternion.Euler(0,prop.yaw,0)*Vector3.forward).Ground();
-                        push=Vector2.Dot(normal,push)<0 ? -normal : normal;
-                    }
-                    Cleared.Add((prop,tick,job.Side,push.normalized));
-                    list[i]=list[list.Count-1];
-                    list.RemoveAt(list.Count-1);
+                    bool Remove(Vector2 p) => pad ? Vector2.Distance(p,job.Start)<=Landing.PadRadius+padding ||
+                        Landing.InBay(p,job.Start,job.Yaw,padding) : job.Away(p)<=edge+padding;
+                    bool hit=Remove(at);
+                    for (int n=-7;n<=7 && !hit && half!=default;n++) hit=Remove(at+half*(n/7f));
+                    if (hit) ClearPiece(list,i,tick,job.Side,focus);
                 }
             }
-            // A tree's canopy fills its own one-metre cell: redo just those
-            // cells from the trees still standing in them.
+            // Refresh only the one-metre cells where a canopy changed.
             foreach (var tree in felled)
             {
                 int x=(int)tree.x, z=(int)tree.z;
                 EditSight(z*Width+x).Canopy=float.NegativeInfinity;
-                foreach (var prop in growth[z/GrowthCell*GrowthColumns+x/GrowthCell])
+                foreach (var (prop,_) in growth[z/GrowthCell*GrowthColumns+x/GrowthCell])
                     if ((int)prop.x==x && (int)prop.z==z && Tree(prop.model) && Architecture.Cover(prop)==null) MarkCanopy(prop);
             }
         }
+        void ClearPiece(List<(Vale.Prop prop,bool flat)> list,int i,int tick,int side,Vector2 focus)
+        {
+            var (prop,flat)=list[i];
+            if (!flat) MarkGrowth(prop,true);
+            Cleared.Add((prop,tick,side,Topple(prop,prop.Point-focus),false));
+            list[i]=list[^1];
+            list.RemoveAt(list.Count-1);
+        }
+
         readonly List<Vale.Prop> felled = new List<Vale.Prop>();
+
+        // The stretch of a piece that a vehicle can roll flat: its middle, and half its length along it.
+        internal static (Vector2 at,Vector2 half) Run(Vale.Prop prop)
+        {
+            if (Architecture.Cover(prop) is not { Broken:{ } } wall)
+                return (prop.Point,(BattleMath.Yaw(prop.yaw)*Vector3.right).Ground()*Reach(prop));
+            var (a,b)=(OnWall(prop,wall.LowRun.a),OnWall(prop,wall.LowRun.b));
+            return ((a+b)*.5f,(b-a)*.5f);
+        }
+
+        // Fences, hedges and walls go over across their run. Anything else falls the way it is pushed.
+        static Vector2 Topple(Vale.Prop prop,Vector2 push)
+        {
+            var half=Run(prop).half;
+            if (half==default) return push.sqrMagnitude<.001f ? Vector2.right : push.normalized;
+            var across=Vector2.Perpendicular(half).normalized;
+            return Vector2.Dot(across,push)<0 ? -across : across;
+        }
+
+        internal static bool Flattens(Vale.Prop prop) =>
+            prop.model=="SplitRail" || Shrub(prop.model) || Goods(prop)!=null || Architecture.Cover(prop)?.Broken!=null;
+
+        // Flatten once per match. Side zero reports debris to everyone.
+        internal bool Flatten(Vale.Prop prop,Vector2 travel,int side,int tick)
+        {
+            if (!Flattens(prop)) return false;
+            ref var list=ref growth[(int)prop.z/GrowthCell*GrowthColumns+(int)prop.x/GrowthCell];
+            if (Architecture.Cover(prop) is { Broken:{ } stub } whole)
+            {
+                if (!RemoveCover(whole,prop.Point)) return false;
+                BlockWall(prop,whole,remove:true);
+                BlockWall(prop,PlaceCover(prop,stub));
+                (list??=new()).Add((prop,true));
+            }
+            else
+            {
+                int i=list?.FindIndex(g=>!g.flat && g.prop.Point==prop.Point && g.prop.model==prop.model) ?? -1;
+                if (i<0) return false;
+                MarkGrowth(prop,true);
+                list[i]=(prop,true);
+            }
+            Cleared.Add((prop,tick,side,Topple(prop,travel),true));
+            return true;
+        }
+
+        internal void Crush(Vector2 at,Vector2 facing,Vector2 half,Vector2 travel,int tick,bool goodsOnly=false)
+        {
+            CrushYards(at,facing,half,travel,tick);
+            float reach=half.magnitude+4;
+            for (int z=ShotRow(at.y-reach);z<=ShotRow(at.y+reach);z++)
+            for (int x=ShotColumn(at.x-reach);x<=ShotColumn(at.x+reach);x++)
+            {
+                var list=growth[z*GrowthColumns+x];
+                if (list==null) continue;
+                for (int i=0;i<list.Count;i++)
+                {
+                    var (prop,flat)=list[i];
+                    if (flat || (prop.Point-at).sqrMagnitude>reach*reach) continue;
+                    if (prop.model=="SplitRail" ? RailPrint(prop).Touches(at,facing,half) :
+                        Goods(prop) is { } mesh && GoodsPrint(prop,mesh).Touches(at,facing,half)) Flatten(prop,travel,0,tick);
+                }
+            }
+            if (goodsOnly) return;
+            foreach (var prop in Layout.props)
+            {
+                if ((prop.Point-at).sqrMagnitude>reach*reach || Goods(prop)!=null || !Flattens(prop)) continue;
+                var (middle,run)=Run(prop);
+                bool under=false;
+                for (int n=-4;n<=4 && !under;n++) under=Landing.Hull(middle+run*(n/4f),at,facing,half,.3f);
+                if (under) Flatten(prop,travel,0,tick);
+            }
+            for (int i=Defences.Count-1;i>=0;i--)
+            {
+                var (type,a,b,_)=Defences[i];
+                if (type!=Works.Sandbags) continue;
+                int steps=Mathf.CeilToInt((b-a).magnitude*2);
+                for (int n=0;n<=steps;n++)
+                {
+                    var p=Vector2.Lerp(a,b,n/(float)Mathf.Max(1,steps));
+                    if (!Landing.Hull(p,at,facing,half,.3f)) continue;
+                    FlattenWall(i,p,half.y,travel);
+                    break;
+                }
+            }
+        }
 
         public Structure StructureAt(Vector2 p, float margin = .4f)
         {
-            foreach (var b in Structures)
-                if ((b.Center-p).sqrMagnitude < (b.Radius+3)*(b.Radius+3) && b.Contains(p,margin)) return b;
-            return null;
+            // A city has thousands of houses, so only those of the cells around are asked. Where two overlap the older one counts.
+            if (indexedStructures!=Structures.Count) IndexShotCells();
+            float reach=shotReach+1.5f*margin;
+            Structure found=null;
+            int right=ShotColumn(p.x+reach), top=ShotRow(p.y+reach);
+            for (int z=ShotRow(p.y-reach);z<=top;z++)
+            for (int x=ShotColumn(p.x-reach);x<=right;x++)
+                if (shotCells[z*GrowthColumns+x] is { } rooms)
+                    foreach (var b in rooms)
+                        if ((found==null || b.Id<found.Id) && b.Contains(p,margin)) found=b;
+            return found;
         }
 
         int ShotColumn(float x) => Mathf.Clamp((int)(x/GrowthCell),0,GrowthColumns-1);
@@ -788,37 +1289,73 @@ namespace Siltline
 
             internal Scenery(CoverMesh mesh,Vector3 at,Quaternion turn,Vector3 scale,CoverMaterial material,Site site=null)
             {
-                Site=site;
-                Mesh=mesh;
-                Material=material;
-                origin=at;
-                Center=at.Ground();
+                (Site,Mesh,Material)=(site,mesh,material);
+                (origin,Center)=(at,at.Ground());
                 // Art coordinates mirror X. Steel defences also pitch and stretch along the road.
                 var right=turn*Vector3.left;
                 var up=turn*Vector3.up;
                 var forward=turn*Vector3.forward;
-                x=right/scale.x;
-                y=up/scale.y;
-                z=forward/scale.z;
+                (x,y,z)=(right/scale.x,up/scale.y,forward/scale.z);
                 var r=Vector3.Scale(Vector3.Max(-mesh.Low,mesh.High),scale);
                 var half=Vector3.Max(right,-right)*r.x+Vector3.Max(up,-up)*r.y+Vector3.Max(forward,-forward)*r.z;
                 Extent=half.Ground()+Vector2.one*.002f;
                 Radius=Extent.magnitude;
                 Top=at.y+half.y+.002f;
             }
+            // What of it stands between the axles and the roof. A lamp's arm hangs clear above.
+            internal (Routes.Strip print,float foot,float top) Block
+            {
+                get
+                {
+                    var (side,ahead)=(x.Ground(),z.Ground());
+                    var middle=Mesh.Base.center;
+                    side/=side.sqrMagnitude;
+                    ahead/=ahead.sqrMagnitude;
+                    return (new(Center+side*middle.x+ahead*middle.y,side.normalized,
+                        .5f*new Vector2(Mesh.Base.width*side.magnitude,Mesh.Base.height*ahead.magnitude)),origin.y,Top);
+                }
+            }
             internal Vector3 Local(Vector3 p) => Direction(p-origin);
             internal Vector3 Direction(Vector3 v) => new(Vector3.Dot(x,v),Vector3.Dot(y,v),Vector3.Dot(z,v));
             internal Vector3 Normal(Vector3 n) => (x*n.x+y*n.y+z*n.z).normalized;
         }
 
-        CoverMesh PlaceCover(Vale.Prop prop)
+        // The ground a model takes up between a vehicle's wheels and its roof.
+        static Routes.Strip Print(CoverMesh mesh,Vector2 at,float yaw,float size,bool goods=false)
         {
-            if (prop.size<=0 || Architecture.Cover(prop) is not { } mesh) return null;
-            float ground=prop.model=="Stone" || Tree(prop.model) ? RootHeight(prop.Point) : Natural(prop.Point);
-            var material=prop.model=="Cistern" || prop.variety=="Granary" ? CoverMaterial.Metal :
-                Tree(prop.model) || prop.model=="Stores" || prop.variety is "RugStall" or "SpiceStall" ?
+            var turn=BattleMath.Yaw(yaw);
+            Vector2 right=(turn*Vector3.left).Ground(), ahead=(turn*Vector3.forward).Ground();
+            var footprint=goods ? mesh.BaseAt(size) : mesh.Base;
+            var middle=footprint.center*size;
+            return new(at+right*middle.x+ahead*middle.y,right,footprint.size*(.5f*size),goods:goods);
+        }
+
+        internal static Vector2 OnWall(Vale.Prop prop,Vector2 v) =>
+            Footprint.ToWorld(new Vector2(-v.x,v.y)*prop.size,prop.Point,prop.yaw);
+
+        // Wall slots let infantry hug either face and round the end of the return.
+        void BlockWall(Vale.Prop prop,CoverMesh mesh,bool remove=false)
+        {
+            foreach (var (from,to,height,width) in mesh.WallSections)
+            {
+                var (a,b)=(OnWall(prop,from),OnWall(prop,to));
+                if (remove) Routes.OpenWall(a,b);
+                else Routes.Wall(a,b,height*prop.size,width*prop.size,CoverMaterial.Stone);
+            }
+            for (int i=1;i<mesh.WallPath.Length;i++)
+                Routes.Stand(new(OnWall(prop,mesh.WallPath[i-1]),OnWall(prop,mesh.WallPath[i]),.42f),remove);
+        }
+
+        CoverMesh PlaceCover(Vale.Prop prop,CoverMesh mesh=null)
+        {
+            if (prop.size<=0 || (mesh??=Architecture.Cover(prop))==null) return null;
+            float ground=prop.model is "Stone" or "Tuft" || Tree(prop.model) ? RootHeight(prop.Point) : Natural(prop.Point);
+            var material=prop.model=="Cistern" || prop.variety is "Granary" or "StreetLamp" or "BusShelter"
+                or "Saloon" or "PanelVan" or "PowerPole" or "PowerPoleTransformer" or "Generator" ? CoverMaterial.Metal :
+                Tree(prop.model) || prop.model=="Stores" || prop.variety is "RugStall" or "SpiceStall"
+                    or "ProduceStall" or "ClothStall" or "Handcart" or "FruitUmbrella" ?
                 CoverMaterial.Timber : CoverMaterial.Stone;
-            AddCover(new Scenery(mesh,prop.Point.World(ground),Quaternion.Euler(0,prop.yaw,0),Vector3.one*prop.size,material));
+            AddCover(new Scenery(mesh,prop.Point.World(ground),BattleMath.Yaw(prop.yaw),Vector3.one*prop.size,material));
             return mesh;
         }
 
@@ -826,29 +1363,87 @@ namespace Siltline
         {
             AddHub(new TrenchHub(site.Plan,site.Position,site.Yaw,site.Side,site,main:main));
             site.CoverIndex=scenery.Count;
-            AddCover(ServiceShape(site,faction,false));
+            AddCover(ServiceShape(site,faction));
+            if (site.Plan.Pad) AddCover(BayShape(site,false));
         }
 
-        internal Scenery ReportedService(Site site,Faction faction,bool ruined) =>
-            site.CoverIndex>=0 && ruined==site.Lost ? scenery[site.CoverIndex] : ServiceShape(site,faction,ruined);
+        internal void RemoveHub(Structure gun,Site site)
+        {
+            int i=TrenchHubs.FindIndex(h=>gun!=null ? h.Entrance==gun : h.site==site);
+            if (i<0) return;
+            var hub=TrenchHubs[i];
+            TrenchHubs.RemoveAt(i);
+            Banks?.Disconnect(hub);
+        }
 
-        Scenery ServiceShape(Site site,Faction faction,bool ruined)
+        internal void RemoveService(Site site)
+        {
+            BlockRect(site.SupplyPoint,site.Yaw,site.SupplyPlan.Width,site.SupplyPlan.Depth,footprint:true,remove:true);
+            var shape=scenery[site.CoverIndex];
+            RemoveCover(shape.Mesh,shape.Center);
+            site.CoverIndex=-1;
+            ShellChanged();
+        }
+
+        // Level yards at their highest point and bank the low side. Guns rest at centre height.
+        internal float PadHeight(Blueprint plan,Vector2 at,float yaw) => PadHeight(plan,at,yaw,out _);
+
+        internal float PadHeight(Blueprint plan,Vector2 at,float yaw,out float cubicMetres)
+        {
+            cubicMetres=0;
+            float top=Natural(at);
+            if (plan==null || plan.Line || plan.Garrison) return top;
+            var size=plan.ModelSize;
+            int across=Mathf.CeilToInt(size.x), along=Mathf.CeilToInt(size.y);
+            double sum=0;
+            for (int j=0;j<=along;j++)
+            for (int i=0;i<=across;i++)
+            {
+                float height=Natural(Footprint.ToWorld(new Vector2(size.x*((float)i/across-.5f),
+                    size.y*((float)j/along-.5f)),at,yaw));
+                top=Mathf.Max(top,height);
+                if (plan.Pad)
+                    sum+=height*(i==0 || i==across ? .5 : 1)*(j==0 || j==along ? .5 : 1);
+            }
+            if (plan.Pad)
+                cubicMetres=size.x*size.y*(Landing.PadBed+Mathf.Max(0,top-(float)(sum/(across*along))));
+            return top;
+        }
+
+        internal Scenery ServiceCover(Site site,Faction faction) =>
+            site.CoverIndex>=0 ? scenery[site.CoverIndex] : ServiceShape(site,faction);
+
+        internal Scenery ServiceShape(Site site,Faction faction)
         {
             var plan=site.Plan;
-            string model=ruined ? "SiteRuin" : Blueprint.ModelFor(plan.Model,faction);
-            var scale=ruined ? site.RuinScale : new Vector3(plan.Scale,1,plan.Scale);
             // The attached command roof is procedural. Baked services identify each face.
-            var material=ruined ? CoverMaterial.Stone : faction==Faction.Union ? CoverMaterial.Metal : CoverMaterial.Fabric;
-            return new Scenery(Architecture.ServiceCover(model,faction),site.Position.World(Natural(site.Position)),
-                Quaternion.Euler(0,site.Yaw,0),scale,material,site);
+            var material=faction==Faction.Union ? CoverMaterial.Metal : CoverMaterial.Fabric;
+            var shape=plan.Pad ? PadSurface : Architecture.ServiceCover(Blueprint.ModelFor(plan.Model,faction),faction);
+            return new Scenery(shape,site.Position.World(PadHeight(plan,site.Position,site.Yaw)),
+                BattleMath.Yaw(site.Yaw),Vector3.one,material,site);
         }
 
-        internal void RefreshService(Site site,Faction faction)
+        // The bay is the second cover mesh of the same site, with the same owner and damage.
+        internal Scenery ReportedBay(Site site,bool ruined) =>
+            site.CoverIndex>=0 && ruined==site.Broken ? scenery[site.CoverIndex+1] : BayShape(site,ruined);
+
+        Scenery BayShape(Site site,bool ruined)
         {
-            int id=site.CoverIndex;
-            if (id<0) return; // Conversions and outposts use their host's walls.
+            var bay=Blueprint.PadBay;
+            var at=Landing.Bay(site.Position,site.Yaw);
+            return new Scenery(Architecture.Cover(ruined ? bay.Model+"Fallen" : bay.Model),
+                at.World(PadHeight(bay,at,site.Yaw)),BattleMath.Yaw(site.Yaw),Vector3.one,CoverMaterial.Metal,site);
+        }
+
+        // Bombs have broken the pad, or it lies whole again.
+        internal void RefreshBay(Site site)
+        {
+            if (site.CoverIndex>=0) ReplaceCover(site.CoverIndex+1,BayShape(site,site.Broken));
+        }
+
+        void ReplaceCover(int id,in Scenery shape)
+        {
             CoverCells(scenery[id],id,false);
-            var shape=ServiceShape(site,faction,site.Lost);
             scenery[id]=shape;
             propReach=Mathf.Max(propReach,shape.Radius);
             CoverCells(shape,id,true);
@@ -863,6 +1458,26 @@ namespace Siltline
             CoverCells(shape,id,true);
         }
 
+        // The walls, wagons, trunks and camp buildings round a light that stand in its way.
+        internal void Standing(Vector2 at,float reach,List<(Routes.Strip print,float foot,float top)> found)
+        {
+            float wide=reach+propReach;
+            for (int z=ShotRow(at.y-wide);z<=ShotRow(at.y+wide);z++)
+            for (int x=ShotColumn(at.x-wide);x<=ShotColumn(at.x+wide);x++)
+            {
+                if (propCells[z*GrowthColumns+x] is not { } ids) continue;
+                foreach (int id in ids)
+                    if ((scenery[id].Center-at).sqrMagnitude<Laws.Square(reach+scenery[id].Radius)) found.Add(scenery[id].Block);
+            }
+            foreach (var (type,a,b,_) in Defences)
+            {
+                if (!Solid(type) || a==b || DistanceToLine(at,a,b)>reach) continue;
+                var middle=.5f*(a+b);
+                float foot=Natural(middle);
+                found.Add((new(middle,(b-a).normalized,new Vector2(.5f*(b-a).magnitude,WallHalfWidth(type))),foot,foot+WallHeight(type)));
+            }
+        }
+
         void Fell(Vale.Prop prop)
         {
             var mesh=Architecture.Cover(prop);
@@ -870,25 +1485,26 @@ namespace Siltline
             RemoveCover(mesh,prop.Point);
         }
 
-        void RemoveCover(CoverMesh mesh,Vector2 at)
+        bool RemoveCover(CoverMesh mesh,Vector2 at)
         {
             var ids=propCells[SightBlock((int)at.x,(int)at.y)];
-            if (ids==null) return;
+            if (ids==null) return false;
             for (int i=ids.Count-1;i>=0;i--)
             {
                 var shape=scenery[ids[i]];
                 if (shape.Mesh!=mesh || shape.Center!=at) continue;
                 CoverCells(shape,ids[i],false);
                 ids.RemoveAt(i);
-                return;
+                return true;
             }
+            return false;
         }
 
         void CoverCells(in Scenery shape,int id,bool add)
         {
             var low=shape.Center-shape.Extent;
             var high=shape.Center+shape.Extent;
-            var wall=add ? new[]{((Structure)null,shape.Top,~id,(TrenchBanks.Cut)null)} : null;
+            var wall=add ? new[]{(-1,shape.Top,~id,(TrenchBanks.Cut)null)} : null;
             for (int z=Mathf.Max(0,(int)low.y);z<=high.y && z<Height;z++)
             for (int x=Mathf.Max(0,(int)low.x);x<=high.x && x<Width;x++)
             {
@@ -898,8 +1514,7 @@ namespace Siltline
             }
         }
 
-        // Visit only the strip swept by the shot, including props rooted
-        // just outside a crossed cell. Horizontal travel stays monotone.
+        // Horizontal travel is monotone. Widen the strip for props rooted outside it.
         internal void TraceScenery(ref ShotPath shot,Vector3 from,Vector3 to,Vector2 a,Vector2 d,float inverse)
         {
             int z0=ShotRow(Mathf.Min(a.y,a.y+d.y)-propReach), z1=ShotRow(Mathf.Max(a.y,a.y+d.y)+propReach);
@@ -921,7 +1536,7 @@ namespace Siltline
                         if (shape.Site!=null && shot.SkipServices) continue;
                         var off=shape.Center-a;
                         var near=off-d*Mathf.Clamp01(Vector2.Dot(off,d)*inverse);
-                        if (near.sqrMagnitude<=shape.Radius*shape.Radius) shot.Trace(shape,from,to);
+                        if (near.sqrMagnitude<=shape.Radius*shape.Radius && shot.Trace(shape,from,to) && shot.Stopped) return;
                     }
                 }
             }
@@ -939,8 +1554,7 @@ namespace Siltline
             }
         }
 
-        // Rockets also travel monotonically along their horizontal segment.
-        // Include the full pose margin and round out across cell boundaries.
+        // Round out across cell boundaries including the full pose margin.
         internal List<Structure> ShotCandidates(Vector2 a,Vector2 b)
         {
             if (indexedStructures!=Structures.Count) IndexShotCells();
@@ -959,9 +1573,10 @@ namespace Siltline
 
         internal readonly Dictionary<float[],ShotPath.Course[]> Courses=new();
 
-        void IndexCourses(float[] boxes)
+        void IndexCourses(float[] boxes) => IndexCourses(Courses,boxes);
+        internal static void IndexCourses(Dictionary<float[],ShotPath.Course[]> index,float[] boxes)
         {
-            if (boxes.Length<=6 || Courses.ContainsKey(boxes)) return;
+            if (boxes.Length<=6 || index.ContainsKey(boxes)) return;
             var groups=new List<ShotPath.Course>();
             for (int i=0;i<boxes.Length;)
             {
@@ -969,16 +1584,15 @@ namespace Siltline
                 groups.Add(group);
                 i=group.End;
             }
-            // Keep small sets flat. Larger sets share a stackless tree per
-            // immutable model array, so a breach selects its own index.
+            // Small sets stay flat. Larger sets share a stackless tree per immutable model array.
             if (groups.Count<4)
             {
-                Courses.Add(boxes,groups.Count*6<boxes.Length ? groups.ToArray() : null);
+                index.Add(boxes,groups.Count*6<boxes.Length ? groups.ToArray() : null);
                 return;
             }
             var nodes=new ShotPath.Course[groups.Count*2-1];
             Write(0,0,groups.Count);
-            Courses.Add(boxes,nodes);
+            index.Add(boxes,nodes);
 
             int Write(int node,int first,int count)
             {
@@ -998,19 +1612,22 @@ namespace Siltline
         // The grid stores the maximum envelope. Damage changes the solids inside it.
         internal void Silhouette(Structure b,bool enlarged=false)
         {
-            if (b.Model=="Outpost" || b.SightMap==this && !enlarged) return;
+            if (b.Ring || b.SightMap==this && !enlarged) return;
             if (enlarged) shotReach=Mathf.Max(shotReach,Mathf.Sqrt(ShotPath.PoseRadiusSquared(b))+.01f);
             b.SightMap=this;
             b.Foundation=Natural(b.Center);
-            if (b.CanAdapt && b.Shell is { } shell)
+            if (b.City==null && b.Shell is { } shell)
             {
                 IndexCourses(shell.intact);
                 IndexCourses(shell.damaged);
                 IndexCourses(shell.rooms);
                 IndexCourses(shell.bags);
                 IndexCourses(shell.boards);
+                b.Furnish(Structures);
+                IndexCourses(b.Furniture);
             }
-            var wall=new[]{(building:b,top:b.Foundation+b.Height+.01f,bag:-1,bank:(TrenchBanks.Cut)null)};
+            if (b.City==null && b.Fallen!=null) IndexCourses(b.Fallen);
+            var wall=new[]{(building:b.Id,top:b.Foundation+b.Height+.01f,bag:-1,bank:(TrenchBanks.Cut)null)};
             foreach (var point in b.FootprintCells(ShotPath.ShellMargin(b)))
             {
                 if (!Size.Inside(point)) continue;
@@ -1019,7 +1636,7 @@ namespace Siltline
                 {
                     // Replace the pit's entry without duplicating it in overlapping cells.
                     int i=0;
-                    while (i<cell.Walls.Length && cell.Walls[i].building!=b) i++;
+                    while (i<cell.Walls.Length && cell.Walls[i].building!=b.Id) i++;
                     if (i<cell.Walls.Length)
                     {
                         cell.Walls[i]=wall[0];
@@ -1031,25 +1648,13 @@ namespace Siltline
             }
         }
 
-        void BagSilhouette(int index)
-        {
-            var bag=Sandbags[index];
-            var wall=new[]{(building:(Structure)null,top:bag.ground+BagHeight+.001f,bag:index,bank:(TrenchBanks.Cut)null)};
-            float dx=Mathf.Abs(bag.axis.x), dz=Mathf.Abs(bag.axis.y);
-            var extent=new Vector2(dx*bag.half+dz*BagHalfWidth,dz*bag.half+dx*BagHalfWidth)+Vector2.one*.001f;
-            var low=bag.at-extent;
-            var high=bag.at+extent;
-            for (int z=Mathf.Max(0,Mathf.FloorToInt(low.y));z<=high.y && z<Height;z++)
-            for (int x=Mathf.Max(0,Mathf.FloorToInt(low.x));x<=high.x && x<Width;x++)
-                EditSight(z*Width+x).AddWall(wall);
-        }
-
         readonly HashSet<int> bankCells=new();
         readonly List<int> nextBankCells=new(8);
 
         internal void SetBank(TrenchBanks.Cut cut,List<TrenchBanks.Sack> bags)
         {
             if (cut.Unchanged(bags)) return;
+            ++BankRevision;
             bankCells.Clear();
             nextBankCells.Clear();
             cut.Bags.Clear();
@@ -1058,10 +1663,7 @@ namespace Siltline
             foreach (var bag in bags)
             {
                 top=Mathf.Max(top,bag.At.y+bag.Rise+Mathf.Abs(bag.Tilt));
-                float dx=Mathf.Abs(bag.Along.x),dz=Mathf.Abs(bag.Along.y);
-                var extent=new Vector2(dx*bag.Half+dz*bag.Width,dz*bag.Half+dx*bag.Width)+Vector2.one*.001f;
-                var low=bag.At.Ground()-extent;
-                var high=bag.At.Ground()+extent;
+                var (low,high)=WallBounds(bag.At.Ground(),bag.Along,bag.Half,bag.Width);
                 for (int z=Mathf.Max(0,Mathf.FloorToInt(low.y));z<=high.y && z<Height;z++)
                 for (int x=Mathf.Max(0,Mathf.FloorToInt(low.x));x<=high.x && x<Width;x++)
                 {
@@ -1071,8 +1673,8 @@ namespace Siltline
             }
             if (nextBankCells.Count!=0)
             {
-                cut.Wall??=new (Structure,float,int,TrenchBanks.Cut)[1];
-                cut.Wall[0]=(null,top+.001f,-1,cut);
+                cut.Wall??=new (int,float,int,TrenchBanks.Cut)[1];
+                cut.Wall[0]=(-1,top+.001f,-1,cut);
             }
             // Only new cells need another entry. Keep the survey's first-touch order.
             foreach (int index in cut.Cells) EditSight(index).RefreshWall(cut,bankCells.Remove(index));
@@ -1083,39 +1685,52 @@ namespace Siltline
                 if (bankCells.Contains(index)) EditSight(index).AddWall(cut.Wall);
         }
 
-        public void Rubble(Structure b) => Silhouette(b);
+        public void Rubble(Structure b) => Silhouette(b,b.Walled);
+
+        internal bool Buried(Vector2 at)
+        {
+            foreach (var b in ShotCandidates(at,at)) if (b.Rubble && b.Buries(at)) return true;
+            return false;
+        }
 
         internal void ReleaseFootprint(Structure b)
         {
             b.BlockFootprint(Routes,true);
-            if (b.Id<districtStructures && b.Radius>0) SiteRoutes(b.Center,b.Radius,true);
-            else if (b.BuiltBy!=0 && b.Model is "Bunker" or "MGNest")
-            {
-                var plan=Blueprint.Of(b.Model=="Bunker" ? Works.Bunker : Works.MGNest);
-                BlockRect(b.Center,b.Yaw,plan.Width-.5f,plan.Depth-.5f,footprint:true,remove:true);
-            }
+            if (b.Id<districtStructures && b.Radius>0 && b.City==null) SiteRoutes(b.Center,b.Radius,true);
+            else if (b.BuiltBy!=0 && b.HasFixedGun)
+                BlockRect(b.Center,b.Yaw,b.Row.Width-.5f,b.Row.Depth-.5f,footprint:true,remove:true,outline:false);
         }
 
         internal void ClearRubble(Structure b)
         {
+            // Take the goods buried in the heap with it. Otherwise the view clears a yard
+            // where the routes and incoming fire still meet an invisible obstacle.
+            float reach=b.Half.magnitude+b.Spill;
+            for (int z=ShotRow(b.Center.y-reach);z<=ShotRow(b.Center.y+reach);z++)
+            for (int x=ShotColumn(b.Center.x-reach);x<=ShotColumn(b.Center.x+reach);x++)
+            {
+                if (growth[z*GrowthColumns+x] is not { } list) continue;
+                for (int i=list.Count-1;i>=0;i--)
+                    if (Goods(list[i].prop)!=null && b.HeapUnder(list[i].prop.Point,float.MaxValue)>Laws.RubbleStep)
+                        ClearPiece(list,i,Routes.Game?.Ticks ?? 0,0,b.Center);
+            }
             // Keep the id for old orders, reports and the district roster.
             ReleaseFootprint(b);
-            if (b.Model!="Outpost")
+            if (!b.Ring)
                 foreach (var p in b.FootprintCells(ShotPath.ShellMargin(b)))
                     if (Size.Inside(p)) EditSight((int)p.y*Width+(int)p.x).RefreshWall(null,false,-1,b);
             b.Cleared=true;
+            b.Alter();
             ShellChanged();
         }
 
-        void SiteRoutes(Vector2 center,float radius,bool remove)
-        {
+        void SiteRoutes(Vector2 center,float radius,bool remove) =>
             Routes.Block(center,radius+.55f,Travel.Foot,remove);
-            Routes.Block(center,radius+1.68f,Travel.Wheel,remove);
-        }
 
-        public void BlockSite(Vector2 center, float radius, float high = 3.3f, bool footprint=false)
+        public void BlockSite(Vector2 center, float radius, float high = 3.3f, bool footprint=false, bool outline=true)
         {
             SiteRoutes(center,radius,false);
+            if (outline) Routes.Stand(new(center,Vector2.right,Vector2.one*(.9f*radius)));
             if (footprint) return;
             float top = Natural(center) + high;
             int r = Mathf.CeilToInt(radius);
@@ -1145,6 +1760,18 @@ namespace Siltline
             // Keep the side's live bed. Discovery can happen without another Refresh.
             internal CraterBed Holes { get; private set; }
 
+            // Only the view needs a reason for a failed ray. Keep it off the simulation's sight lines.
+            internal (Look.Obstruction reason,Structure building) LastBlock;
+            // What stopped the last ray: the metre, one past its index, and the piece of wall if it was one.
+            // The next ray looks there first.
+            internal int Blocker;
+            internal ShotPath.Solid Wall;
+            internal bool Reject(Look.Obstruction reason,Structure building=null)
+            {
+                LastBlock=(reason,building);
+                return false;
+            }
+
             internal bool Refresh(IReadOnlyList<Force> forces,int side)
             {
                 BeginScan();
@@ -1152,21 +1779,19 @@ namespace Siltline
                 for (int i=0;i<forces.Count;i++)
                 {
                     var foe=forces[i];
-                    if (foe.Side==side) continue;
+                    if (map.Layout.Alliance(foe.Side)==map.Layout.Alliance(side)) continue;
                     total+=foe.Sites.Count;
                     foreach (var site in foe.Sites)
                         if (!site.SeenBy(side) && site.Host==null) ++hidden;
                     foreach (var job in foe.Works)
-                        if (job.Type==Works.Sandbags && job.Laid>0) ++building;
+                        if (Solid(job.Type) && job.Laid>0) ++building;
                 }
                 bool changed=building!=walls;
                 walls=building;
                 if (forces==armies && viewer==side && sites==total && missing==hidden) return changed;
-                armies=forces;
-                viewer=side;
+                (armies,viewer)=(forces,side);
                 Holes=map.KnownCraters(side);
-                sites=total;
-                missing=hidden;
+                (sites,missing)=(total,hidden);
                 return true;
             }
 
@@ -1188,7 +1813,7 @@ namespace Siltline
                 if (walls==0) return false;
                 ref var entry=ref bags[index&(bags.Length-1)];
                 if (entry.scan!=scan || entry.index!=index)
-                    entry=(index,scan,Unpublished(map.Sandbags[index].at));
+                    entry=(index,scan,Unpublished(map.Sandbags[index].At));
                 return entry.hidden;
             }
 
@@ -1200,7 +1825,7 @@ namespace Siltline
                 for (int army=0;army<armies.Count;army++)
                 foreach (var job in armies[army].Works)
                 {
-                    if (armies[army].Side==viewer || job.Type!=Works.Sandbags) continue;
+                    if (armies[army].Side==viewer || !Solid(job.Type)) continue;
                     float left=job.Laid;
                     for (int i=1;i<job.Path.Count && left>0;i++)
                     {
@@ -1215,9 +1840,10 @@ namespace Siltline
         }
 
         // Built works reserve a rectangular yard for traffic and use their own mesh for cover.
-        public void BlockRect(Vector2 center,float yaw,float width,float depth,float high=3.3f,bool footprint=false,bool remove=false)
+        public void BlockRect(Vector2 center,float yaw,float width,float depth,bool footprint=false,bool remove=false,bool outline=true)
         {
-            float top = Natural(center)+high;
+            float top = Natural(center)+3.3f;
+            if (outline) Routes.Stand(new(center,Footprint.ToWorld(Vector2.right,center,yaw)-center,new Vector2(width,depth)*.5f),remove);
             for (float z = -depth*.5f; z <= depth*.5f+.01f; z += .7f)
             for (float x = -width*.5f; x <= width*.5f+.01f; x += .7f)
             {
@@ -1225,7 +1851,6 @@ namespace Siltline
                 if (!Size.Inside(p)) continue;
                 int index=(int)p.y*Width+(int)p.x;
                 Routes.Block(p,.75f,Travel.Foot,remove);
-                Routes.Block(p,1.9f,Travel.Wheel,remove);
                 if (footprint) continue;
                 ref var cell=ref EditSight(index);
                 cell.Silhouette=Mathf.Max(cell.Silhouette,top);
@@ -1233,56 +1858,111 @@ namespace Siltline
         }
 
         public bool Rail(Vector2 p) => Size.Inside(p) && RailInside(p);
-        bool RailInside(Vector2 p) => fences!=null && fences[(int)(p.x*2),(int)(p.y*2)]!=0;
+        ref ushort RailCell(Vector2 p) => ref fences[(int)(p.x*RailScale),(int)(p.y*RailScale)];
+        bool RailInside(Vector2 p) => fences!=null && RailCell(p)!=0;
 
         public bool CrossesRail(Vector2 p,Vector2 travel)
         {
             if (fences==null) return false;
+            const int steps=5;
             if (Rail(p)) return true;
-            for (int i=1;i<=5;i++)
-                if (Rail(p+travel*(i*.2f))) return true;
+            for (int i=1;i<=steps;i++)
+                if (Rail(p+travel*(i*(1f/steps)))) return true;
             return false;
         }
 
         public bool AtEdge(Vector2 p) => Sheltered(p) || NearBarrier(p);
 
+        // One bit for each metre of ground.
+        byte[] Cells(string packed)
+        {
+            if (string.IsNullOrEmpty(packed)) return null;
+            var cells=Convert.FromBase64String(packed);
+            if (cells.Length!=(Width*Height+7)/8) throw new ArgumentException("Survey mask does not match the battlefield");
+            return cells;
+        }
+
+        bool Marked(byte[] cells,Vector2 p)
+        {
+            if (cells==null || !Size.Inside(p)) return false;
+            int cell=(int)p.y*Width+(int)p.x;
+            return (cells[cell>>3] & (1<<(cell&7)))!=0;
+        }
+
+        /// Loose sand on Red Salt, worked fields at Foundry.
+        internal bool Soft(Vector2 p) => Marked(soft,p);
+
+        /// Asphalt, flags and cast yards. Red Salt has none: its roads are beaten earth.
+        internal bool Paved(Vector2 p) => Marked(paved,p);
+
+        internal bool Snow(Vector2 at) => Layout.Land.Celsius<0 && !Surfaced(at);
+        internal bool Surfaced(Vector2 p) => Bridge(p) || Paved(p) || OnRoad(p);
+
         internal bool OnRoad(Vector2 p)
         {
             if (roads==null || !Size.Inside(p)) return false;
             if (Routes.Crossing(p) is { } span && span.Contains(p,span.HalfWidth)) return span.Open;
-            int cell=(int)p.y*Width+(int)p.x;
-            return (roads[cell>>3] & (1<<(cell&7)))!=0;
+            return Marked(roads,p);
         }
 
         internal bool NearBarrier(Vector2 p)
         {
             // The margin covers all eight probes, even at the map corners.
             if (!Size.Inside(p,1.4f)) return false;
-            if (fences!=null && (RailInside(p+Vector2.right*.85f) || RailInside(p-Vector2.right*.85f) ||
-                RailInside(p+Vector2.up*.85f) || RailInside(p-Vector2.up*.85f))) return true;
-            return !Routes.FreeInside(p+Vector2.right*1.24f,Travel.Foot) ||
-                   !Routes.FreeInside(p-Vector2.right*1.24f,Travel.Foot) ||
-                   !Routes.FreeInside(p+Vector2.up*1.24f,Travel.Foot) ||
-                   !Routes.FreeInside(p-Vector2.up*1.24f,Travel.Foot);
+            const float rail=.85f, wall=1.24f;
+            if (fences!=null && (RailInside(p+Vector2.right*rail) || RailInside(p-Vector2.right*rail) ||
+                RailInside(p+Vector2.up*rail) || RailInside(p-Vector2.up*rail))) return true;
+            if (Routes.ClearStrideArea(p)) return false;
+            return !Routes.FreeInside(p+Vector2.right*wall,Travel.Foot) ||
+                   !Routes.FreeInside(p-Vector2.right*wall,Travel.Foot) ||
+                   !Routes.FreeInside(p+Vector2.up*wall,Travel.Foot) ||
+                   !Routes.FreeInside(p-Vector2.up*wall,Travel.Foot);
         }
 
-        // Live slots double as reservations: changing orders, arriving or replacing
-        // a member never leaves an orphan claim in the map.
+        // Live slots also reserve space, so cancellations leave no stale claims.
         const float SlotGap=1.4f;
         internal const float SlotGapSquared=SlotGap*SlotGap;
-        internal bool RoomFor(Person walker, Vector2 point,bool reserved=false) =>
-            !FindSlots(walker,point,SlotGapSquared,reserved,null);
+        internal bool StepClear(Person walker,Vector2 at,bool reserved=false) =>
+            !FindSlots(walker,at,Skirmish.BodyGapSquared,reserved,null);
+
+        internal bool RoomFor(Person walker, Vector2 point,bool reserved=false,bool ownOnly=false) =>
+            !FindSlots(walker,point,SlotGapSquared,reserved,null,ownOnly);
+
+        // Survey occupants, reservations and casualties once for nearby candidates.
+        readonly List<Vector2> claims=new(32);
+        readonly List<Person> fallen=new(16);
+        internal void Survey(Person walker,Vector2 at,float reach)
+        {
+            fallen.Clear();
+            FindSlots(walker,at,reach*reach,true,claims,fallen:fallen);
+        }
+
+        internal bool Vacant(Vector2 at,float gapSquared)
+        {
+            foreach (var claim in claims) if ((claim-at).sqrMagnitude<gapSquared) return false;
+            foreach (var man in fallen) if (man.LiesOn(at)) return false;
+            return true;
+        }
 
         // A single position can stop at the first conflict. A refuge search needs all nearby slots.
-        bool FindSlots(Person walker,Vector2 point,float rangeSquared,bool reserved,List<Vector2> slots)
+        bool FindSlots(Person walker,Vector2 point,float rangeSquared,bool reserved,List<Vector2> slots,bool ownOnly=false,List<Person> fallen=null)
         {
             slots?.Clear();
             foreach (var team in Residents)
             {
-                if (team.Safe || team.Wiped) continue;
+                if (team.Safe) continue;
+                if (fallen!=null)
+                    foreach (var man in team.People)
+                    {
+                        const float body=Skirmish.ProneRear+Skirmish.BodyGap;
+                        if (!man.Mobile && (man.Position-point).sqrMagnitude<2*(rangeSquared+body*body)) fallen.Add(man);
+                    }
+                if (team.Wiped || ownOnly && team.Hostile(walker.Team)) continue;
                 foreach (var other in team.People)
                 {
                     if (other==walker || other.Inside || other.Aboard || other.Health==Condition.Dead) continue;
+                    // Riders sharing a line reserve its foot together until they touch down.
+                    if (other.Descent is { OffRoof:false } && other.Carrier==walker?.Carrier) continue;
                     bool walking=other.Walking;
                     if ((!reserved || !walking) && (other.Position-point).sqrMagnitude<rangeSquared)
                     {
@@ -1290,7 +1970,7 @@ namespace Siltline
                         slots.Add(other.Position);
                     }
                     // Only our own orders reserve space. An opponent can occupy a spot on arrival.
-                    if (walking && team.Side==walker.Team.Side && (other.Destination-point).sqrMagnitude<rangeSquared)
+                    if (walking && !team.Hostile(walker.Team) && (other.Destination-point).sqrMagnitude<rangeSquared)
                     {
                         if (slots==null) return true;
                         slots.Add(other.Destination);
@@ -1303,15 +1983,13 @@ namespace Siltline
         readonly List<Vector2> shelterPath = new List<Vector2>();
         readonly List<Vector2> refugeSlots=new(32);
 
-        // Nearby walkers search overlapping rings. Remember only cells ruled
-        // out by terrain. The full cell number (one-based) guards against
-        // collisions in this rolling 32 m square.
-        const int RefugeSide=32, RefugeReach=12;
+        // Cache only terrain rejections. A one-based cell key tells apart the fields that share a place (256 m apart).
+        const int RefugeSide=256; // Wider than any search, so that one doesn't overwrite what it has just learned.
+        internal const int RefugeReach=12; // Fire avoidance and a moving column’s short diversion.
         readonly int[] rejectedRefuges=new int[RefugeSide*RefugeSide];
         ((int,int,int),int) refugeRevision;
 
-        // Only foot obstacles, excavations and cleared rails change the
-        // terrain test. A new tick or a moving neighbour doesn't change it.
+        // Only foot obstacles, excavation and rail removal invalidate the terrain test.
         internal (int routes,int cuts,int cleared) RefugeTerrain =>
             (Routes.RevisionOf(Travel.Foot),Cuts.Count,Cleared.Count);
 
@@ -1319,20 +1997,88 @@ namespace Siltline
         {
             var now=RefugeTerrain;
             if (since.routes!=now.routes || since.cleared!=now.cleared) return true;
-            // A crew can extend a trench every metre. Only wake a failed
-            // search if the new floor could be in its reach.
+            // Only a new floor within reach can change a failed search.
             for (int i=since.cuts;i<now.cuts;i++)
             {
                 var (a,b,_)=Cuts[i];
-                if (DistanceToLine(at,a,b)<=RefugeReach+TrenchFloorRadius) return true;
+                if (DistanceToLine(at,a,b)<=Skirmish.LocalReach+TrenchFloorRadius) return true;
             }
             var holes=KnownCraters(side).Holes;
             for (int i=surveyed;i<holes.Count;i++)
-                if (Vector2.Distance(at,holes[i].At)<=RefugeReach+holes[i].Radius) return true;
+                if (Vector2.Distance(at,holes[i].At)<=Skirmish.LocalReach+holes[i].Radius) return true;
             return false;
         }
 
+        // Rebuilt with the fire step. Each opening adds its share of the skin limit outside its wall.
+        [LanLocal("Rebuilt from the hashed fires, openings and tick at each siege step.")]
+        internal readonly List<(Structure house,Vector3 mouth,Vector2 facing,float now,float full)> HotWindows=new();
+        internal bool HotAhead(Vector2 from,Vector2 to,out Vector2 at)
+        {
+            at=default;
+            if (HotWindows.Count==0) return false;
+            var end=Vector2.MoveTowards(from,to,RefugeReach);
+            foreach (var window in HotWindows)
+            {
+                var mouth=window.mouth.Ground();
+                if ((from-mouth).sqrMagnitude>4*RefugeReach*RefugeReach) continue;
+                at=NearestOnLine(mouth,from,end);
+                if (TooHot(at,cell:true)) return !TooHot(from);
+            }
+            return false;
+        }
+
+        internal bool TooHot(Vector2 at,bool settling=false,int knownTo=0,bool cell=false)
+        {
+            if (HotWindows.Count==0) return false;
+            // Only test sight for a proposed spot that heat would actually rule out.
+            if (knownTo!=0 && !TooHot(at,settling,cell:cell)) return false;
+            float chest=GroundHeight(at)+Skirmish.BodyHeight(this,at,true,Stance.Stand);
+            float exposure=0;
+            for (int i=0;i<HotWindows.Count;i++)
+            {
+                var (house,mouth,facing,now,full)=HotWindows[i];
+                var delta=at-mouth.Ground();
+                if (Vector2.Dot(delta,facing)<0) continue;
+                // A shortcut can clip a corner of a metre cell without touching its centre.
+                if (cell)
+                {
+                    delta.x=Mathf.MoveTowards(delta.x,0,.5f);
+                    delta.y=Mathf.MoveTowards(delta.y,0,.5f);
+                }
+                if (knownTo!=0 && !Known(i,house,mouth,facing)) continue;
+                // Leave when the heat reaches him. Settle only where the same openings can finish flaring up safely.
+                float rangeSquared=settling ? full : now;
+                if (rangeSquared<=0) continue;
+                float rise=mouth.y-chest;
+                float squared=delta.sqrMagnitude+rise*rise;
+                if (squared<rangeSquared) return true;
+                exposure+=rangeSquared/squared;
+                if (exposure>1) return true;
+            }
+            return false;
+
+            bool Known(int i,Structure house,Vector3 mouth,Vector2 facing)
+            {
+                if (searching && heatSeen[i] is bool known) return known;
+                bool seen=house.Side==knownTo && house.Inside>0 || Routes.Game.SeenBlast(mouth+facing.World(0)*.24f,knownTo);
+                if (searching) heatSeen[i]=seen;
+                return seen;
+            }
+        }
+
+        // Nobody moves while a side looks for cover, so it looks at each burning window once.
+        [LanLocal("Lives for one search")] bool searching;
+        [LanLocal("Lives for one search")] bool?[] heatSeen=System.Array.Empty<bool?>();
+
         internal bool RefugeGround(Vector2 p,out bool shelter,out bool floor,int side=0)
+        {
+            if (!CoverGround(p,out shelter,out floor,side)) return false;
+            if (!TooHot(p,true,side)) return true;
+            shelter=floor=false;
+            return false;
+        }
+
+        bool CoverGround(Vector2 p,out bool shelter,out bool floor,int side)
         {
             shelter=floor=false;
             if (!Routes.Free(p,Travel.Foot) || RailInside(p)) return false;
@@ -1340,7 +2086,10 @@ namespace Siltline
             return shelter ? floor || cut<=TrenchBank : NearBarrier(p);
         }
 
-        internal Vector2 Refuge(Person walker,int tick,out List<Vector2> detour)
+        // Search rings for a runner or gather the frontage for a formation. Retest occupancy and fire.
+        readonly List<(Vector2 at,bool sheltered)> refuges=new();
+        internal void CoverPlaces(Vector2 at,int side,Vector2? threat,int reach,
+            List<(Vector2 at,bool sheltered)> places,int ring=-1,float rangeSquared=float.PositiveInfinity)
         {
             var revision=(RefugeTerrain,Craters.Holes.Count);
             if (revision!=refugeRevision)
@@ -1348,44 +2097,19 @@ namespace Siltline
                 Array.Clear(rejectedRefuges,0,rejectedRefuges.Length);
                 refugeRevision=revision;
             }
-            detour=null;
-            var at=walker.Position;
-            var result=at;
-            var bend=at;
-            float best=float.PositiveInfinity, indirect=float.PositiveInfinity;
-            bool gathered=false;
-            bool InReach(float d) => d>=.25f && d<=RefugeReach*RefugeReach && d<best;
-
-            void Offer(Vector2 p,float cost,bool shelter)
-            {
-                bool direct=Routes.OpenSegment(at,p,Travel.Foot);
-                if (!direct && (!shelter || cost>=indirect)) return;
-                if (!gathered)
-                {
-                    // Round outwards for the broad phase. The next walker can reserve a new slot this tick.
-                    float reach=RefugeReach+Mathf.Ceil(SlotGap);
-                    FindSlots(walker,at,reach*reach,false,refugeSlots);
-                    gathered=true;
-                }
-                foreach (var slot in refugeSlots)
-                    if ((slot-p).sqrMagnitude<SlotGapSquared) return;
-                if (direct) { best=cost; result=p; }
-                else { indirect=cost; bend=p; }
-            }
-
-            // The terrain's half-metre lattice can fit a person between two
-            // claims even when neither metre centre is free. Visit each edge
-            // once and only between floor samples.
+            places.Clear();
+            if (heatSeen.Length<HotWindows.Count) heatSeen=new bool?[2*HotWindows.Count];
+            Array.Clear(heatSeen,0,HotWindows.Count);
+            searching=true;
             void Gap(Vector2 from,Vector2 axis)
             {
                 var p=from+axis*.5f;
-                float d=(p-at).sqrMagnitude;
-                if (!InReach(d) || CutWeight(from+axis)<TrenchFloor) return;
-                if (RefugeGround(p,out _,out bool floor) && floor) Offer(p,d,true);
+                if ((p-at).sqrMagnitude<=reach*reach && CutWeight(from+axis)>=TrenchFloor &&
+                    RefugeGround(p,out _,out bool floor,side) && floor) places.Add((p,true));
             }
 
-            // A half-step can reach the near edge of the next ring.
-            for (int r=0;r<=RefugeReach && (r-1)*(r-1)<best;r++)
+            int last=ring<0 ? reach+1 : ring;
+            for (int r=Mathf.Max(0,ring);r<=last;r++)
             for (int j=-r;j<=r;j++)
             for (int i=-r;i<=r;i+=Mathf.Abs(j)==r ? 1 : 2*r)
             {
@@ -1396,68 +2120,240 @@ namespace Siltline
                 if (rejected==cell) continue;
                 var center=new Vector2(x+.5f,y+.5f);
                 var p=Routes.WallSlot(center,at);
-                float d=(p-at).sqrMagnitude;
-                // The midpoint may be closer than this centre.
-                bool inReach=InReach(d);
-                if (!inReach && CutWeight(p)<TrenchFloor) continue;
-                if (!RefugeGround(p,out bool shelter,out bool floor,walker.Team.Side))
+                int radius=p==center ? reach : reach+1;
+                bool near=(p-at).sqrMagnitude<=radius*radius;
+                // A trench gap half a metre nearer may still be in range.
+                if (near && threat.HasValue && (p-threat.Value).sqrMagnitude>rangeSquared) near=false;
+                if (!near && CutWeight(p)<TrenchFloor) continue;
+                if (!CoverGround(p,out bool shelter,out bool floor,side))
                 {
                     // Wall slots depend on the walker, crater surveys on the side.
                     if (!Routes.ByWall(center) && !Craters.Shelters(p)) rejected=cell;
                     continue;
                 }
-                float cost=d+(shelter ? 0 : 4);
-                if (inReach && cost<best && walker.CoveredHere(this,p,tick)) Offer(p,cost,shelter);
-                if (floor)
+                if (near && !TooHot(p,true,ring<0 ? side : 0) && (floor || !threat.HasValue || Person.Screens(this,p,threat.Value,side)))
+                    places.Add((p,shelter));
+                // A half-metre step fits between claims on a trench floor.
+                if (!floor) continue;
+                Gap(p,Vector2.right);
+                Gap(p,Vector2.up);
+            }
+            searching=false;
+        }
+
+        // How wide the street is there: the shortest line across the place from one house to another, or 0 in open country.
+        internal float StreetWidth(Vector2 at)
+        {
+            const float step=1;
+            float best=float.PositiveInfinity;
+            for (int k=0;k<8;k++)
+            {
+                var way=Person.Rotate(Vector2.right,k*22.5f);
+                float width=0;
+                foreach (int side in stackalloc[]{ -1,1 })
                 {
-                    Gap(p,Vector2.right);
-                    Gap(p,Vector2.up);
+                    float far=step;
+                    while (far<=Town.SearchRadius && StructureAt(at+way*(side*far)) is not { Collapsed:false }) far+=step;
+                    width+=far<=Town.SearchRadius ? far : float.PositiveInfinity;
+                }
+                best=Mathf.Min(best,width);
+            }
+            return best<=Town.SearchRadius ? best : 0;
+        }
+
+        // The nearest cover to a place, against a threat from there.
+        internal Vector2? CoverBy(Vector2 at,int side,Vector2 threat,Predicate<Vector2> open)
+        {
+            Vector2? result=null;
+            float best=float.PositiveInfinity;
+            CoverPlaces(at,side,threat,RefugeReach,refuges);
+            foreach (var (p,_) in refuges)
+            {
+                float cost=(p-at).sqrMagnitude;
+                if (cost>=best || !open(p)) continue;
+                (best,result)=(cost,p);
+            }
+            return result;
+        }
+
+        internal Vector2 Refuge(Person walker,int tick,out List<Vector2> detour,bool pickup=false,Sighting? view=null,
+            (Vector2 at,float height)? above=null,(Vector2 At,float Eye)? gun=null,KnownFire others=null)
+        {
+            detour=null;
+            var at=walker.Position;
+            var aircraft=above ?? (pickup || view.HasValue || walker.AirThreat(tick) is not Sighting gunship ? null :
+                (gunship.Position,gunship.FlightHeight));
+            bool local=pickup || view.HasValue || walker.Duty==Duty.Waiting || walker.Duty is Duty.Resting or Duty.SeekingShelter && !walker.MarchPaused;
+            float near=view is Sighting far ? Skirmish.WatchReach(walker.Team,walker.Place,far) : Skirmish.LocalReach;
+            int reach=local ? Mathf.CeilToInt(near) : RefugeReach;
+            // A casualty may still need moving even when the helper himself is screened.
+            bool stayClose=!pickup && walker.UnderFire(tick) && !TooHot(at) && RefugeGround(at,out _,out bool onFloor,walker.Team.Side) &&
+                walker.CoveredHere(this,at,tick,onFloor);
+            var result=at;
+            var bend=at;
+            float best=float.PositiveInfinity, indirect=float.PositiveInfinity;
+            bool gathered=false;
+            // The wall slot can be one cell beyond the first sheltered approach.
+            int wallReach=reach+1;
+            // On the way somewhere, ground given up has to be crossed again under the same fire.
+            bool onward=!local && walker.OnMarch && walker.Team.Accepted.Purpose!=MovePurpose.Withdraw;
+            float left=onward ? (walker.Goal-at).magnitude : 0;
+            float Way(Vector2 p,float squared)
+            {
+                if (!onward) return squared;
+                float travel=Mathf.Sqrt(squared)+Mathf.Max(0,(walker.Goal-p).magnitude-left);
+                return travel*travel;
+            }
+
+            // A scout drone doesn't stay where it was heard. The metres he could run while it flies its loop count by the share of
+            // the sky a place leaves open.
+            float lingers=2*Mathf.PI/VehicleLibrary.DroneOrbitRate*walker.EscapePace(tick);
+
+            void Offer(Vector2 p,float cost,bool shelter)
+            {
+                if (stayClose && (p-at).sqrMagnitude>36 || TooHot(p,true)) return;
+                if (local && !gun.HasValue && ((walker.Place-p).sqrMagnitude>near*near ||
+                    Routes.Game?.KeepsBlock(walker.Place,p,walker)==false)) return;
+                bool direct=Routes.OpenSegment(at,p,Travel.Foot);
+                if (!direct && (!shelter && !aircraft.HasValue || cost>=indirect)) return;
+                if (view is Sighting seen && !walker.CanSeeFrom(this,p,seen,tick)) return;
+                // A casualty is brought out of sight of the gun on him, whether his helper has noticed it or not.
+                if (gun is { } on && walker.SeenFrom(on,p)) return;
+                // Nobody leaves a wall that hides him from one gun to hide from another behind one that doesn't.
+                if (others?.Reaches(p) is { } other && !walker.SeenFrom(other,at)) return;
+                if (aircraft is { } air && !Person.BelowAircraft(this,p,air.at,air.height)) return;
+                if (above.HasValue && (cost=Laws.Square(Mathf.Sqrt(cost)+OpenSky(p)*lingers))>=(direct ? best : indirect)) return;
+                if (!gathered)
+                {
+                    // Round outwards for the broad phase. The next walker can reserve a new slot this tick.
+                    float radius=wallReach+SlotGap;
+                    FindSlots(walker,at,radius*radius,false,refugeSlots);
+                    gathered=true;
+                }
+                foreach (var slot in refugeSlots)
+                    if ((slot-p).sqrMagnitude<SlotGapSquared) return;
+                if (direct) { best=cost; result=p; }
+                else { indirect=cost; bend=p; }
+            }
+
+            // Jambs can fall between grid centres. Offer the screened face first.
+            if (walker.UnderFire(tick) && OnRoad(at) && !walker.InTrench)
+                foreach (var house in ShotCandidates(at-Vector2.one*reach,at+Vector2.one*reach))
+                {
+                    if (!house.CanAdapt ||
+                        (house.Door-at).sqrMagnitude>(reach+2)*(reach+2)) continue;
+                    var jamb=Vector2.Perpendicular((house.Door-house.Doorway).normalized)*(house.DoorHalfWidth+.55f);
+                    for (int side=-1;side<=1;side+=2)
+                    {
+                        var p=house.Door+jamb*side;
+                        float squared=(p-at).sqrMagnitude, cost=Way(p,squared);
+                        if (squared>=.25f && squared<=reach*reach && cost<best && RefugeGround(p,out bool sheltered,out bool floor,walker.Team.Side) &&
+                            (gun.HasValue || walker.CoveredHere(this,p,tick,floor))) Offer(p,cost,sheltered);
+                    }
+                }
+
+            float rangeSquared=view.HasValue ? walker.RangeSquared : float.PositiveInfinity;
+            for (int r=0;r<=wallReach && (r-1)*(r-1)<best;r++)
+            {
+                CoverPlaces(at,walker.Team.Side,aircraft.HasValue ? null : gun?.At ?? view?.Position ?? walker.Alarm(tick),reach,refuges,r,rangeSquared);
+                foreach (var (p,shelter) in refuges)
+                {
+                    float cost=(p-at).sqrMagnitude;
+                    if (cost<.25f || cost>=best || (cost=Way(p,cost))>=best) continue;
+                    // A trench or a crater is worth two metres more travel.
+                    if (!shelter && !aircraft.HasValue)
+                    {
+                        float travel=Mathf.Sqrt(cost)+2;
+                        cost=travel*travel;
+                    }
+                    if (cost<best) Offer(p,cost,shelter);
                 }
             }
             if (indirect<best && Routes.Spare && Routes.TryFootDetour(at,bend,shelterPath))
             {
-                float length=0;
-                var last=at;
-                foreach (var point in shelterPath) { length+=(point-last).magnitude; last=point; }
-                if (length<=14 && length*length<best)
+                float length=Routes.WalkLength(at,shelterPath);
+                if (length<=(stayClose ? 6 : reach+2) && length*length<best)
                 {
                     detour=shelterPath;
                     return bend;
                 }
             }
+            // A clear stretch of open ground beats staying under burning windows, or behind a wall that hides the enemy.
+            if (result==at && (view.HasValue ? !walker.UnderFire(tick) : TooHot(at)))
+                return Shelter(at,available:p=>(view is not Sighting seen ||
+                    Skirmish.NearPlace(walker.Team.Destination,p) && Routes.Game?.KeepsBlock(walker.Team.Destination,p,walker)!=false &&
+                    walker.CanSeeFrom(this,p,seen,tick)) && RoomFor(walker,p,reserved:true),open:true);
             return result;
         }
 
-        // Find a reachable edge of actual occupied ground. Changes to a work site
-        // or trench are visible immediately, with no pre-authored refuge points.
-        public Vector2 Shelter(Vector2 at, int preference = 0)
+        // From how many of eight sides a scout drone halfway up the sky sees him crouch there.
+        float OpenSky(Vector2 at)
+        {
+            const int sides=8;
+            int open=0;
+            for (int i=0;i<sides;i++)
+                if (!Person.BelowAircraft(this,at,at+Person.Rotate(Vector2.right,i*360f/sides)*VehicleLibrary.DroneHeight,VehicleLibrary.DroneHeight)) ++open;
+            return open/(float)sides;
+        }
+
+        // Find a reachable edge on the current ground, including unfinished works.
+        public Vector2 Shelter(Vector2 at, int preference = 0, Predicate<Vector2> available=null,bool open=false)
         {
             float best = 13*13;
             var result = at;
-            Vector2 offset = new Vector2(Mathf.Sin(preference*2.4f),Mathf.Cos(preference*2.4f))*.91f;
+            var offset=available==null ? new Vector2(BattleMath.Sin(preference*2.4f),BattleMath.Cos(preference*2.4f))*.91f : Vector2.zero;
             for (int j=-12; j<=12; ++j)
             for (int i=-12; i<=12; ++i)
             {
                 var p=Routes.WallSlot(new Vector2((int)at.x+i+.5f,(int)at.y+j+.5f),at);
                 float d = (p-at-offset).sqrMagnitude;
-                if (d >= best || !Routes.Free(p, Travel.Foot) || RailInside(p) || !AtEdge(p)) continue;
-                if (!Routes.OpenSegment(at,p,Travel.Foot)) continue;
-                best = d;
-                result = p;
+                if (d >= best || !Routes.Free(p, Travel.Foot) || RailInside(p) || !open && !AtEdge(p) || TooHot(p,true)) continue;
+                if (!Routes.OpenSegment(at,p,Travel.Foot) || available!=null && !available(p)) continue;
+                (best,result)=(d,p);
             }
             return result;
         }
 
-        internal void AddSmoke(Vector3 origin,int tick,int side=0) =>
-            Smoke.Add(new SmokeCloud(origin,tick,side,tick));
+        internal void AddSmoke(Vector3 origin,int tick,int side=0,int smokeTube=0) =>
+            Smoke.Add(new SmokeCloud(origin,tick,side,tick,smokeTube));
+
+        // Dust follows FieldEffects.Fall. A wider short cloud and a lingering core both scale with building size.
+        internal void RaiseDust(Structure house,int tick)
+        {
+            float side=house.Bulk, pace=Mathf.Sqrt(side)*Production.TicksPerSecond;
+            var (rolls,hangs)=DustStands(house);
+            var foot=house.Center.World(house.Foundation);
+            const int breaks=12;
+            Smoke.Add(new SmokeCloud(foot,tick+breaks,1.6f*side,Mathf.RoundToInt(rolls*pace)));
+            Smoke.Add(new SmokeCloud(foot,tick+breaks,.9f*side,Mathf.RoundToInt(hangs*pace)));
+        }
+
+        // For how many seconds a common house's dust rolls and hangs, for each root of its size.
+        static (float rolls,float hangs) DustStands(Structure house) => house.Tower ? (1.9f,2.6f) : (1.5f,2.4f);
+
+        // After so many seconds one sees through it again.
+        internal static float DustHides(Structure house) => DustStands(house).hangs*Mathf.Sqrt(house.Bulk);
+
+        // The smoke over a burning house is torn off when it falls.
+        internal void CutSoot(Structure house,int tick)
+        {
+            const int torn=5*Production.TicksPerSecond;
+            int from=tick+torn-SmokeCloud.Lifetime;
+            for (int i=0;i<Smoke.Count;i++)
+            {
+                var cloud=Smoke[i];
+                if (cloud.Side==0 && cloud.Tick>from && house.Contains(cloud.Origin.Ground(),.8f))
+                    Smoke[i]=new SmokeCloud(cloud.Origin,from,0,tick);
+            }
+        }
 
         internal void AdvanceSmoke(int tick)
         {
             for (int i=Smoke.Count-1;i>=0;--i)
             {
                 var cloud=Smoke[i];
-                if (tick-cloud.Tick>=SmokeCloud.Lifetime) Smoke.RemoveAt(i);
-                else Smoke[i]=new SmokeCloud(cloud.Origin,cloud.Tick,cloud.Side,tick);
+                if (cloud.Gone(tick)) Smoke.RemoveAt(i);
+                else Smoke[i]=cloud.At(tick);
             }
         }
 
@@ -1467,69 +2363,77 @@ namespace Siltline
             if (room!=null)
             {
                 if (room.FixedDeck) return Natural(room.Center);
-                if (room.Model=="Outpost") return ImpactFloor(point);
+                if (room.Ring) return ImpactFloor(point);
             }
             return BedHeight(point,survey?.Holes ?? Craters);
         }
 
         // Trace from the lower end so terrain and haze agree on the return view.
-        static bool ReverseSight(Vector2 a,float start,Vector2 b,float end) =>
+        internal static bool ReverseSight(Vector2 a,float start,Vector2 b,float end) =>
             start>end || start==end && (a.x>b.x || a.x==b.x && a.y>b.y);
 
-        // Only live observations see the haze. Static map queries (road
-        // planning, solid obstructions, etc.) keep using ClearView.
+        // Live sight sees haze. Static planning uses ClearView.
         internal bool ClearSight(Vector2 a,float aHeight,Vector2 b,float bHeight,Structure from=null,Structure into=null,
-            SurveyMask survey=null)
+            SurveyMask survey=null,bool smoke=true,float reach=0,bool search=false)
         {
             if (survey==null)
             {
                 SightHint blocker=default;
-                return CachedView(a,aHeight,b,bHeight,from,into,false,0,0,ref blocker,Smoke.Count!=0);
+                return CachedView(a,aHeight,b,bHeight,from,into,false,0,0,ref blocker,smoke && Smoke.Count!=0,reach);
             }
+            // Whoever asks here may want the reason, and that is the first thing on the way, not a remembered one. A search
+            // through thousands of places only wants to know whether, and the same wall hides most of them.
+            survey.LastBlock=(Look.Obstruction.Ground,null);
+            if (!search) survey.Blocker=0;
             if (!Size.Inside(a) || !Size.Inside(b)) return false;
             float start=SightBase(a,from,survey)+aHeight, end=SightBase(b,into,survey)+bHeight;
-            return SurveyGeometry(a,start,b,end,survey,from,into) &&
-                (Smoke.Count==0 || ClearSmoke(a.World(start),b.World(end)));
+            if (!SurveyGeometry(a,start,b,end,survey,from,into)) return false;
+            return !smoke || Smoke.Count==0 || ClearSmoke(a.World(start),b.World(end),reach:reach) ||
+                survey.Reject(Look.Obstruction.Smoke);
         }
 
         internal bool SurveyGeometry(Vector2 a,float start,Vector2 b,float end,SurveyMask survey,
-            Structure from=null,Structure into=null) =>
-            ClearCells(a,start,b,end,from,into,survey:survey);
+            Structure from=null,Structure into=null)
+        {
+            // The barrel of a vehicle at the edge of the land reaches out over it.
+            if (!Size.Inside(a)) a=Size.Clamp(a);
+            if (!Size.Inside(b)) b=Size.Clamp(b);
+            return ClearCells(a,start,b,end,from,into,survey:survey);
+        }
 
-        internal bool ClearSmoke(Vector3 eye,Vector3 point)
+        // Hands on a job need no view through the dust of a fall, so field work asks without it.
+        internal bool ClearSmoke(Vector3 eye,Vector3 point,bool dust=true,float reach=0)
         {
             if (Smoke.Count==0) return true;
             // Pad for rounding at a grazing endpoint. Only a nearby cloud needs a 3D ray.
-            var reach=Vector2.one*(SmokeCloud.MaxRadius+.01f);
-            var low=Vector2.Min(eye.Ground(),point.Ground())-reach;
-            var high=Vector2.Max(eye.Ground(),point.Ground())+reach;
-            const float obscured=1.55f;
+            var pad=Vector2.one*.01f;
+            var a=eye.Ground();
+            var b=point.Ground();
+            var low=Vector2.Min(a,b)-pad;
+            var high=Vector2.Max(a,b)+pad;
             Vector3 dir=default;
             float length=0,depth=0;
             foreach (var cloud in Smoke)
             {
-                if (!cloud.InBounds(low,high)) continue;
+                if (!cloud.InBounds(low,high) || cloud.Dust && !dust) continue;
                 if (length==0)
                 {
-                    if (ReverseSight(eye.Ground(),eye.y,point.Ground(),point.y)) (eye,point)=(point,eye);
+                    if (ReverseSight(a,eye.y,b,point.y)) (eye,point)=(point,eye);
                     var line=point-eye;
                     length=line.magnitude;
-                    if (length<=obscured) return true;
+                    if (length==0) return true;
                     dir=line/length;
                 }
                 depth+=cloud.Depth(eye,dir,length);
-                if (depth>=obscured) return false;
+                if (depth>=Laws.Opaque) return false;
             }
-            return true;
+            return depth==0 || Laws.ThroughSmoke(depth,(a-b).sqrMagnitude,reach);
         }
 
         static bool AtWindow(Structure building,Vector2 p) => building!=null && building.Contains(p,.8f);
 
         const float SightDensity=1.5f;
-        // Observation, tracking and the camera can ask about the same ground.
-        // Reuse only the terrain trace. Facing, range and posture are always
-        // tested anew by the caller. Keep two exact views per bucket so
-        // observers in the same cells needn't evict each other on every pass.
+        // Cache two exact terrain rays per bucket. Facing, range and posture stay live.
         internal struct SightHint
         {
             public int Cell,Panel;
@@ -1543,8 +2447,7 @@ namespace Siltline
             public bool Sampled, Clear;
             public Structure From, Into;
         }
-        // The last slot is outside the two ways. A moving pair can retest its
-        // obstruction without overwriting either stationary view.
+        // Moving pairs retest a blocker outside both stationary slots.
         const int SightBits=12, SightBuckets=1<<SightBits, ProbeSlot=SightBuckets*2;
         readonly SightLine[] sightLines=new SightLine[ProbeSlot+1];
         readonly byte[] recentSight=new byte[SightBuckets];
@@ -1553,20 +2456,25 @@ namespace Siltline
         bool SightCurrent(ref SightLine line)
         {
             if (line.Revision==sightRevision) return true;
-            if (line.Revision<shellRevision || !Size.Inside(line.A) || !Size.Inside(line.B)) return false;
-            // Include both endpoints since digging can change the observer's or target's elevation.
-            int x0=(int)Mathf.Min(line.A.x,line.B.x)/GrowthCell, x1=(int)Mathf.Max(line.A.x,line.B.x)/GrowthCell;
-            int z0=(int)Mathf.Min(line.A.y,line.B.y)/GrowthCell, z1=(int)Mathf.Max(line.A.y,line.B.y)/GrowthCell;
-            int columns=GrowthColumns;
-            for (int row=z0*columns;row<=z1*columns;row+=columns)
-            for (int i=row+x0;i<=row+x1;i++)
-                if (sightEdits[i]>line.Revision) return false;
+            if (!Size.Inside(line.A) || !Size.Inside(line.B) ||
+                !SightHolds(Vector2.Min(line.A,line.B),Vector2.Max(line.A,line.B),line.Revision)) return false;
             line.Revision=sightRevision;
             return true;
         }
 
-        // Ground observers share the same exact trace as tracking, with elevations
-        // already sampled for their current positions. Smoke is always live.
+        // Include both endpoints because digging can change their elevation.
+        internal bool SightHolds(Vector2 low,Vector2 high,int since)
+        {
+            if (since<shellRevision || since>sightRevision) return false;
+            int columns=GrowthColumns, x0=Mathf.Max(0,(int)low.x/GrowthCell), x1=Mathf.Min(columns-1,(int)high.x/GrowthCell);
+            int z0=Mathf.Max(0,(int)low.y/GrowthCell), z1=Mathf.Min((Height-1)/GrowthCell,(int)high.y/GrowthCell);
+            for (int row=z0*columns;row<=z1*columns;row+=columns)
+            for (int i=row+x0;i<=row+x1;i++)
+                if (sightEdits[i]>since) return false;
+            return true;
+        }
+
+        // Ground observers reuse sampled elevations. Smoke stays live.
         internal bool ClearGroundSight(Vector2 a,float aHeight,float aBase,Vector2 b,float bHeight,float bBase)
         {
             SightHint blocker=default;
@@ -1574,15 +2482,14 @@ namespace Siltline
         }
 
         internal bool ClearGroundSight(Vector2 a,float aHeight,float aBase,Vector2 b,float bHeight,float bBase,
-            ref SightHint blocker,bool moving=false)
+            ref SightHint blocker,bool moving=false,float reach=0)
         {
-            // A moving pair behind cover rarely repeats the exact endpoints. Retest
-            // its last obstruction without displacing either stationary cache entry.
+            // Retest moving pairs without evicting stationary rays.
             if (!moving || blocker.Cell==0)
-                return CachedView(a,aHeight,b,bHeight,null,null,true,aBase,bBase,ref blocker,Smoke.Count!=0);
+                return CachedView(a,aHeight,b,bHeight,null,null,true,aBase,bBase,ref blocker,Smoke.Count!=0,reach);
             float start=aBase+aHeight,end=bBase+bHeight;
             return TraceSight(a,start,b,end,null,null,ref blocker) &&
-                (Smoke.Count==0 || ClearSmoke(a.World(start),b.World(end)));
+                (Smoke.Count==0 || ClearSmoke(a.World(start),b.World(end),reach:reach));
         }
 
         bool TraceSight(Vector2 a,float start,Vector2 b,float end,Structure from,Structure into,ref SightHint blocker)
@@ -1596,27 +2503,15 @@ namespace Siltline
 
         static bool ClipCell(Vector2 a,double dx,double dz,int x,int z,out double enter,out double leave)
         {
-            enter=0;
-            leave=1;
-            if (dx==0)
+            static bool ClipAxis(double start,double delta,int cell,ref double low,ref double high)
             {
-                if (x!=(int)a.x) return false;
+                if (delta==0) return cell==(int)start;
+                low=Math.Max(low,((delta>0 ? cell : cell+1)-start)/delta);
+                high=Math.Min(high,((delta>0 ? cell+1 : cell)-start)/delta);
+                return true;
             }
-            else
-            {
-                enter=Math.Max(enter,((dx>0 ? x : x+1)-(double)a.x)/dx);
-                leave=Math.Min(leave,((dx>0 ? x+1 : x)-(double)a.x)/dx);
-            }
-            if (dz==0)
-            {
-                if (z!=(int)a.y) return false;
-            }
-            else
-            {
-                enter=Math.Max(enter,((dz>0 ? z : z+1)-(double)a.y)/dz);
-                leave=Math.Min(leave,((dz>0 ? z+1 : z)-(double)a.y)/dz);
-            }
-            return leave>enter;
+            (enter,leave)=(0,1);
+            return ClipAxis(a.x,dx,x,ref enter,ref leave) && ClipAxis(a.y,dz,z,ref enter,ref leave) && leave>enter;
         }
 
         public bool ClearView(Vector2 a,float aHeight,Vector2 b,float bHeight,Structure from=null,Structure into=null)
@@ -1626,7 +2521,7 @@ namespace Siltline
         }
 
         bool CachedView(Vector2 a,float aHeight,Vector2 b,float bHeight,Structure from,Structure into,
-            bool sampled,float aBase,float bBase,ref SightHint blocker,bool smoke=false)
+            bool sampled,float aBase,float bBase,ref SightHint blocker,bool smoke=false,float reach=0)
         {
             // Opposite views share the solid trace, including the room at each end.
             if (ReverseSight(a,aHeight,b,bHeight))
@@ -1637,8 +2532,7 @@ namespace Siltline
                 (aBase,bBase)=(bBase,aBase);
             }
             int first=(int)a.y*Width+(int)a.x, second=(int)b.y*Width+(int)b.x;
-            // For a fixed first cell, each aligned page of 4096 target cells
-            // permutes all buckets, including on streets parallel to the grid.
+            // Each aligned page of 4096 targets spans all buckets, even on grid-aligned streets.
             int hash=(first*397)^second;
             int bucket=(hash^(hash>>SightBits))&(SightBuckets-1);
             bool Matches(in SightLine entry) => entry.A.Equals(a) && entry.B.Equals(b) &&
@@ -1659,74 +2553,87 @@ namespace Siltline
                     aBase=SightBase(a,from);
                     bBase=SightBase(b,into);
                 }
-                // In a moving smoke screen a new ray can end before any terrain
-                // work. A known solid blocker is cheaper to retry first.
+                float start=aBase+aHeight, end=bBase+bHeight;
+                // Retry known blockers first. On a new ray smoke may save a terrain trace.
                 if (smoke && blocker.Cell==0)
                 {
-                    if (!ClearSmoke(a.World(aBase+aHeight),b.World(bBase+bHeight))) return false;
+                    if (!ClearSmoke(a.World(start),b.World(end),reach:reach)) return false;
                     smoke=false;
                 }
-                bool clear=TraceSight(a,aBase+aHeight,b,bBase+bHeight,from,into,ref blocker);
+                // On a miss the other slot is the most recent ray. Retest its obstruction against the live geometry.
+                if (!sampled && !match) blocker=sightLines[recent^1].Blocker;
+                bool clear=TraceSight(a,start,b,end,from,into,ref blocker);
                 line=new SightLine { Revision=sightRevision, A=a, B=b, HeightA=aHeight, HeightB=bHeight,
                     From=from, Into=into, Blocker=blocker, Sampled=sampled, BaseA=aBase, BaseB=bBase, Clear=clear };
             }
             if (!firstHit) recentSight[bucket]^=1;
             blocker=line.Blocker;
-            return line.Clear && (!smoke || ClearSmoke(a.World(line.BaseA+aHeight),b.World(line.BaseB+bHeight)));
+            return line.Clear && (!smoke || ClearSmoke(a.World(line.BaseA+aHeight),b.World(line.BaseB+bHeight),reach:reach));
         }
 
         // Live sight follows the grid. Route and post planning keep their sparse samples.
-        public bool ClearView(Vector2 a, float aHeight, Vector2 b, float bHeight, float density, Structure from = null, Structure into = null) =>
-            ClearViewAt(a,SightBase(a,from)+aHeight,b,SightBase(b,into)+bHeight,density,from,into);
+        internal bool ClearView(Vector2 a,float aHeight,Vector2 b,float bHeight,float density,Structure from=null,Structure into=null,
+            SurveyMask survey=null) =>
+            ClearViewAt(a,SightBase(a,from,survey)+aHeight,b,SightBase(b,into,survey)+bHeight,density,from,into,survey:survey);
 
         // Absolute endpoint heights can be reused across the motion snapshot.
         internal bool ClearViewAt(Vector2 a,float start,Vector2 b,float end,float density=SightDensity,Structure from=null,Structure into=null,
-            int slot=-1)
+            int slot=-1,SurveyMask survey=null)
         {
             bool edge=!Size.Inside(a) || !Size.Inside(b);
             if (density==SightDensity && !edge)
-                return a.Equals(b) && start==end || ClearCells(a,start,b,end,from,into,slot:slot);
+                return a.Equals(b) && start==end || ClearCells(a,start,b,end,from,into,slot:slot,survey:survey);
             int steps=Mathf.CeilToInt((b-a).magnitude*density);
             if (steps<=1) return true;
-            // Cover near the subject often blocks a long view. Start there
-            // and probe every fourth sample first, then fill in the gaps.
-            // A clear line still visits every original sample exactly once.
+            // Probe every fourth sample from the subject first. A clear ray still visits each sample once.
             int stride=steps>=48 ? 4 : 1;
+            var holes=survey?.Holes ?? Craters;
             (Structure room,int prop) tested=default;
             for (int pass=1;pass<=stride;++pass)
             for (int i=steps-pass;i>0;i-=stride)
             {
-                // Weight both endpoints before rounding so reversing the line
-                // picks the same cell and height, even at a grid corner.
+                // Weight before rounding so reverse rays agree at grid corners.
                 double Sample(double first,double last) => (first*(steps-i)+last*i)/steps;
                 double x=Sample(a.x,b.x), y=Sample(a.y,b.y);
                 if (edge && !(x>=0 && x<Width && y>=0 && y<Height)) return false;
                 float h=(float)Sample(start,end);
-                // Most samples clear the entire cell. Only construct a point for
-                // the slower building and terrain tests, at the same sample.
+                // Only build a point for samples below the cell ceiling.
                 int ix=(int)x, iz=(int)y;
                 var cells=sight[Tile(ix,iz)];
                 if (cells==null)
                 {
-                    if (ceilings[iz*Width+ix]>h && PhysicalHeight(new Vector2((float)x,(float)y))>h) return false;
+                    if (Ceiling(ix,iz)>h && BedHeight(new Vector2((float)x,(float)y),holes)>h) return false;
                     continue;
                 }
-                ref readonly var cell=ref cells[LocalCell(ix,iz)];
+                ref readonly var cell=ref cells[LocalCell(cells,ix,iz)];
                 if (cell.Top<=h) continue;
                 var p=new Vector2((float)x,(float)y);
-                if (cell.Walls!=null && cell.Blocks(this,h,a.World(start),b.World(end),from,into,ref tested)) return false;
+                if (cell.Walls!=null && cell.Blocks(this,h,a.World(start),b.World(end),from,into,ref tested,survey)) return false;
                 if (cell.Obstacle>h && !AtWindow(from,p) && !AtWindow(into,p)) return false;
-                if (cell.Ceiling > h && PhysicalHeight(p) > h) return false;
+                if (cell.Ceiling>h && BedHeight(p,holes)>h) return false;
             }
             return true;
         }
 
-        enum SightLayer { All, Terrain, Walls }
+        enum SightLayer { All, Terrain, Walls, Pressure, Crest }
+
+        internal float GroundRise(Vector3 from,Vector3 foot)
+        {
+            if (!Size.Inside(from.Ground()) || !Size.Inside(foot.Ground())) return float.PositiveInfinity;
+            ClearCells(from.Ground(),from.y,foot.Ground(),foot.y,null,null,SightLayer.Crest,out double rise);
+            return (float)rise;
+        }
 
         internal bool AboveGround(Vector3 a,Vector3 b,bool viewed=false) =>
             ClearCells(a.Ground(),a.y,b.Ground(),b.y,null,null,SightLayer.Terrain,viewed:viewed);
 
+        internal bool PressureReaches(Vector3 a,Vector3 b) =>
+            Size.Inside(a.Ground()) && Size.Inside(b.Ground()) &&
+            ClearCells(a.Ground(),a.y,b.Ground(),b.y,null,null,SightLayer.Pressure);
+
+        // Nothing stands beyond the edge of the map.
         internal bool ClearWalls(Vector3 a,Vector3 b) =>
+            !Size.Inside(a.Ground()) || !Size.Inside(b.Ground()) ||
             ClearCells(a.Ground(),a.y,b.Ground(),b.y,null,null,SightLayer.Walls);
 
         // A ceiling for vertical traces. Only the narrow phase decides contact.
@@ -1738,9 +2645,16 @@ namespace Siltline
         }
 
         bool ClearCells(Vector2 a,float start,Vector2 b,float end,Structure from,Structure into,SightLayer layer=SightLayer.All,
-            int slot=-1, SurveyMask survey=null,bool viewed=false)
+            int slot=-1, SurveyMask survey=null,bool viewed=false) =>
+            ClearCells(a,start,b,end,from,into,layer,out _,slot,survey,viewed);
+
+        bool ClearCells(Vector2 a,float start,Vector2 b,float end,Structure from,Structure into,SightLayer layer,
+            out double groundRise,int slot=-1, SurveyMask survey=null,bool viewed=false)
         {
-            if (ReverseSight(a,start,b,end))
+            bool crest=layer==SightLayer.Crest,reverse=ReverseSight(a,start,b,end);
+            double lift=0;
+            groundRise=0;
+            if (reverse)
             {
                 (a,b)=(b,a);
                 (start,end)=(end,start);
@@ -1754,18 +2668,26 @@ namespace Siltline
             int width=Width;
             int cellX=(int)a.x, cellZ=(int)a.y;
             double nextX=0, nextZ=0;
+            double lastEnd=double.NaN, lastGap=0;
             (Structure room,int prop) tested=default;
             if (slot>=0)
             {
                 int hint=sightLines[slot].Blocker.Cell;
-                if (hint>0 && hint<=ceilings.Length && StillBlocked(hint-1)) return false;
+                if (hint>0 && hint<=width*Height && StillBlocked(hint-1)) return false;
                 sightLines[slot].Blocker=default;
             }
+            else if (survey!=null)
+            {
+                int hint=survey.Blocker;
+                if (hint>0 && BlockedBeside(hint-1)) return false;
+                survey.Blocker=0;
+            }
             int stride=Math.Abs(dx)<GrowthCell && Math.Abs(dz)<GrowthCell ? TileSize : GrowthCell;
-            return Walk(cellX&~(stride-1),cellZ&~(stride-1),stride,0,1);
+            bool clear=Walk(cellX&~(stride-1),cellZ&~(stride-1),stride,0,1);
+            groundRise=lift;
+            return clear;
 
-            // A previous obstruction is only a place to look. Clip the new ray
-            // with the same double crossings and half-open cells as Walk.
+            // Retest old blockers with the same double crossings and half-open cells as Walk.
             bool StillBlocked(int index)
             {
                 int z=index/width, x=index-z*width;
@@ -1775,11 +2697,31 @@ namespace Siltline
                 var entries=sight[tile];
                 if (entries==null)
                 {
-                    float ceiling=ceilings[index];
+                    float ceiling=Ceiling(x,z);
                     return ceiling>low && !ClearCell(new SightCell(ceiling),x,z,low,enter,leave,dugTiles[tile]!=0);
                 }
-                ref readonly var cell=ref entries[LocalCell(x,z)];
+                ref readonly var cell=ref entries[LocalCell(entries,x,z)];
                 return cell.Top>low && !ClearCell(in cell,x,z,low,enter,leave,dugTiles[tile]!=0);
+            }
+
+            // The same wall or crest mostly hides the ground beside it too. Walk the few metres of this
+            // ray that pass it, from one true cell crossing to another, so the answer is Walk's own.
+            bool BlockedBeside(int index)
+            {
+                const double beside=2;
+                int z=index/width, x=index-z*width;
+                double square=dx*dx+dz*dz;
+                if (square==0) return false;
+                double nearest=((x+.5-a.x)*dx+(z+.5-a.y)*dz)/square, span=beside/Math.Sqrt(square);
+                if (nearest<=0 || nearest>=1) return false;
+                Vector2 first=Point(Math.Max(0,nearest-span)), last=Point(Math.Min(1,nearest+span));
+                if (!ClipCell(a,dx,dz,(int)first.x,(int)first.y,out double enter,out _) ||
+                    !ClipCell(a,dx,dz,(int)last.x,(int)last.y,out _,out double stop)) return false;
+                (int homeX,int homeZ)=(cellX,cellZ);
+                (cellX,cellZ)=((int)first.x,(int)first.y);
+                bool blocked=!Walk(cellX&~(TileSize-1),cellZ&~(TileSize-1),TileSize,enter,stop);
+                (cellX,cellZ,nextX,nextZ)=(homeX,homeZ,0,0);
+                return blocked;
             }
 
             bool Walk(int x,int z,int size,double enter,double stop,SightCell[] entries=null,bool dug=false)
@@ -1801,23 +2743,24 @@ namespace Siltline
                             bool clear;
                             if (entries==null)
                             {
-                                float ceiling=ceilings[z*width+x];
+                                float ceiling=Ceiling(x,z);
                                 clear=ceiling<=low || (dug
                                     ? ClearCell(new SightCell(ceiling),x,z,low,enter,leave,true)
                                     : ClearGround(enter,leave,false));
                             }
                             else
                             {
-                                ref readonly var cell=ref entries[LocalCell(x,z)];
+                                ref readonly var cell=ref entries[LocalCell(entries,x,z)];
                                 // An unobstructed shell was checked against the whole ray.
                                 clear=cell.Top<=low || cell.Ceiling<=low &&
-                                    (layer==SightLayer.Terrain || tested.room!=null &&
-                                     cell.Walls is { Length:1 } && cell.Walls[0].building==tested.room && cell.Obstacle<=low) ||
+                                    (layer==SightLayer.Terrain || crest || tested.room!=null &&
+                                     cell.Walls is { Length:1 } && cell.Walls[0].building==tested.room.Id && cell.Obstacle<=low) ||
                                     ClearCell(in cell,x,z,low,enter,leave,dug);
                             }
                             if (!clear)
                             {
                                 if (slot>=0) sightLines[slot].Blocker.Cell=z*width+x+1;
+                                else if (survey!=null) survey.Blocker=z*width+x+1;
                                 return false;
                             }
                         }
@@ -1835,8 +2778,7 @@ namespace Siltline
                             int tile=Tile(x,z);
                             float top=tileTops[tile];
                             if (survey==null && top==float.PositiveInfinity) top=RefreshTop(x,z,tile);
-                            // Resume from the last cell, clamped past any skipped tiles.
-                            // Rounding the entry point could miss a sliver at a corner.
+                            // Resume from the last cell. Rounding the entry point may skip a corner sliver.
                             if (top>low && (layer!=SightLayer.Walls || sight[tile]!=null) &&
                                 !Walk(Mathf.Clamp(cellX,x,x+size-1),Mathf.Clamp(cellZ,z,z+size-1),
                                     1,enter,leave,sight[tile],dugTiles[tile]!=0)) return false;
@@ -1844,8 +2786,7 @@ namespace Siltline
                         enter=leave;
                     }
                     if (enter>=stop) break;
-                    // Only the crossed axis needs a new parameter. Recompute from
-                    // the original endpoint so exact corners still advance both.
+                    // Recompute crossed axes from the original endpoint to preserve corner ties.
                     if (tx==leave) { x+=stepX; tx=(x+edgeX-(double)a.x)/dx; }
                     if (tz==leave) { z+=stepZ; tz=(z+edgeZ-(double)a.y)/dz; }
                 }
@@ -1860,9 +2801,9 @@ namespace Siltline
             bool ClearCell(in SightCell cell,int x,int z,double low,double enter,double stop,bool dug)
             {
                 float top=layer==SightLayer.All ? cell.Obstacle : float.NegativeInfinity;
-                if (top>low && from==null && into==null) return false;
-                if (layer!=SightLayer.Terrain && cell.Walls!=null &&
-                    cell.Blocks(this,low,a.World(start),b.World(end),from,into,ref tested,survey,slot)) return false;
+                if (top>low && from==null && into==null) return survey?.Reject(Look.Obstruction.Cover) ?? false;
+                if (layer!=SightLayer.Terrain && !crest && cell.Walls!=null &&
+                    cell.Blocks(this,low,a.World(start),b.World(end),from,into,ref tested,survey,slot,layer==SightLayer.Pressure)) return false;
                 if (layer==SightLayer.Walls) return true;
                 if (top<=low)
                 {
@@ -1881,13 +2822,12 @@ namespace Siltline
                         var q=Below(top);
                         // The padded footprint is convex, so its two ends suffice.
                         bool Opening(Structure s) => AtWindow(s,p) && AtWindow(s,q);
-                        if (!Opening(from) && !Opening(into)) return false;
+                        if (!Opening(from) && !Opening(into)) return survey?.Reject(Look.Obstruction.Cover) ?? false;
                     }
                     double leave=stop;
                     if (cell.Ceiling>low)
                     {
-                        // The bed is bilinear within a metre, the trench brush within
-                        // half a metre.
+                        // The bed is bilinear per metre and the trench brush per half metre.
                         void Split(double t) { if (t>enter && t<leave) leave=t; }
                         if (cut)
                         {
@@ -1909,37 +2849,113 @@ namespace Siltline
                 var p=Point(lo);
                 var q=Point(mid);
                 var r=Point(hi);
-                if (Routes.Crossing(q) is { Open:true } span && span.Blocks(p,HeightAt(lo),r,HeightAt(hi))) return false;
-                // ClearCell split the ray at the half-metre grid. Over a
-                // crater the only remaining bend is the mesh diagonal.
+                if (Routes.Crossing(q) is { Open:true } span)
+                {
+                    double aGap=HeightAt(lo)-span.Height(p),bGap=HeightAt(hi)-span.Height(r);
+                    if ((aGap<0 || bGap<0) && span.DeckInterval(p,r,out double enter,out double leave))
+                    {
+                        double near=aGap+(bGap-aGap)*enter,far=aGap+(bGap-aGap)*leave;
+                        if ((span.River==null || Math.Max(near,far)>=-BridgeSpan.Slab) &&
+                            (!Raise(lo+(hi-lo)*enter,near) || !Raise(lo+(hi-lo)*leave,far))) return false;
+                    }
+                }
+                if (layer==SightLayer.Pressure)
+                    return Minimum(HeightAt(lo)-SurfaceAt(p),HeightAt(mid)-SurfaceAt(q),HeightAt(hi)-SurfaceAt(r))>=BoardLevel;
+                // After the half-metre split only the crater mesh diagonal can bend the surface.
                 if (cut && holes!=null && CraterTileAt(q) && holes.Weight(q)>0 && CutWeight(q)==0)
                 {
-                    if (HeightAt(lo)<DugHeight(p,holes) || HeightAt(hi)<DugHeight(r,holes)) return false;
+                    if (!Raise(lo,HeightAt(lo)-DugHeight(p,holes)) || !Raise(hi,HeightAt(hi)-DugHeight(r,holes))) return false;
                     if (dx+dz==0) return true;
                     double edge=(Math.Floor(q.x*2)+Math.Floor(q.y*2)+1)*.5;
                     double cross=(edge-a.x-a.y)/(dx+dz);
-                    return cross<=lo || cross>=hi || HeightAt(cross)>=DugHeight(Point(cross),holes);
+                    return cross<=lo || cross>=hi || Raise(cross,HeightAt(cross)-DugHeight(Point(cross),holes));
                 }
-                double left=HeightAt(lo)-Bed(p);
-                double middle=HeightAt(mid)-Bed(q);
-                double right=HeightAt(hi)-Bed(r);
+                // Adjacent intervals share the exact same crossing on this ray.
+                double left=lo==lastEnd ? lastGap : HeightAt(lo)-SurfaceAt(p);
+                double middle=HeightAt(mid)-SurfaceAt(q);
+                double right=HeightAt(hi)-SurfaceAt(r);
+                (lastEnd,lastGap)=(hi,right);
                 double gap=Minimum(left,middle,right);
+                if (crest && gap<(cut ? Spoil : 0))
+                {
+                    if (!cut) BedRise(lo,hi,left,middle,right);
+                    else
+                    {
+                        if (gap<BoardLevel) BedRise(lo,hi,left-BoardLevel,middle-BoardLevel,right-BoardLevel);
+                        TrenchRise(lo,hi,CutWeight(p),CutWeight(q),CutWeight(r),left,middle,right);
+                    }
+                    return true;
+                }
                 if (!cut || gap>=Spoil) return gap>=0;
                 // Even at full depth the boards bound every point on this interval.
                 if (gap<BoardLevel) return false;
 
-                // Spoil rises to one crest then falls into the cut. Bound it over
-                // the entire brush interval and split only if clearance is uncertain.
+                // Bound the spoil crest over the interval before subdividing uncertain crossings.
                 float u=CutWeight(p),v=CutWeight(q),w=CutWeight(r);
                 if (left<Deformation(u) || middle<Deformation(v) || right<Deformation(w)) return false;
                 float peak=Mathf.Clamp(SpoilCrest,(float)Minimum(u,v,w),(float)-Minimum(-u,-v,-w));
                 if (gap>=Deformation(peak) || p.Equals(q) || q.Equals(r)) return true;
                 return ClearGround(lo,mid,true) && ClearGround(mid,hi,true);
             }
+
+            double Fraction(double t) => reverse ? 1-t : t;
+
+            bool Raise(double t,double gap)
+            {
+                if (gap>=0) return true;
+                if (!crest) return false;
+                lift=Math.Max(lift,-gap/Fraction(t));
+                return true;
+            }
+
+            // Along a cell the gap is quadratic. The steepest ray touches an end
+            // or is tangent where gap(t) = t * gap'(t), with t measured from the muzzle.
+            void BedRise(double lo,double hi,double left,double middle,double right)
+            {
+                Raise(lo,left);
+                Raise(hi,right);
+                double bend=2*(left+right-2*middle);
+                if (bend<=0) return;
+                if (reverse) (left,right)=(right,left);
+                double offset=(reverse ? 1-hi : lo)/(hi-lo);
+                double slope=right-left-bend;
+                double square=offset*offset+(left-offset*slope)/bend;
+                if (square<=offset*offset || square>=(offset+1)*(offset+1)) return;
+                double u=Math.Sqrt(square)-offset;
+                Raise(reverse ? hi-u*(hi-lo) : lo+u*(hi-lo),left+u*(slope+bend*u));
+            }
+
+            // Both bed and brush weight are quadratic inside a half-cell. Subdivide
+            // those polynomials, without walking the map again or rounding new world points.
+            void TrenchRise(double lo,double hi,double u,double v,double w,double left,double middle,double right)
+            {
+                double least=Minimum(u,v,w),most=-Minimum(-u,-v,-w);
+                float top=Deformation(Mathf.Clamp(SpoilCrest,(float)least,(float)most));
+                if (Minimum(left+lift*Fraction(lo),middle+lift*Fraction((lo+hi)*.5),right+lift*Fraction(hi))>=top) return;
+                if ((float)least==(float)most || most<=DeformationStart || least>=TrenchFloor)
+                {
+                    BedRise(lo,hi,left-top,middle-top,right-top);
+                    return;
+                }
+                double mid=(lo+hi)*.5;
+                double a=left-Deformation((float)u),b=middle-Deformation((float)v),c=right-Deformation((float)w);
+                Raise(lo,a);
+                Raise(mid,b);
+                Raise(hi,c);
+                // Smoothstep's first and second derivatives are bounded by 1.5 and 6.
+                // Bound the bow above the chord, including the brush's own curvature.
+                double du=w-u,bow=v-(u+w)*.5;
+                double error=MaxGrade*Math.Abs(bow)+MaxCurvature*du*du/8;
+                double limit=lift+.00001;
+                if (double.IsInfinity(lift) || mid==lo || mid==hi || Minimum(a+limit*Fraction(lo),
+                    (a+c)*.5+middle-(left+right)*.5-error+limit*Fraction(mid),c+limit*Fraction(hi))>=0) return;
+                double bend=(middle-(left+right)*.5)*.25;
+                TrenchRise(lo,mid,u,(u+v)*.5+bow*.25,v,left,(left+middle)*.5+bend,middle);
+                TrenchRise(mid,hi,v,(v+w)*.5+bow*.25,w,middle,(middle+right)*.5+bend,right);
+            }
         }
 
-        // Along a straight segment a bilinear field is quadratic. Its minimum
-        // is at an edge unless the derivative changes from negative to positive.
+        // The bilinear field along a ray is quadratic. Only a rising derivative can give an interior minimum.
         static double Minimum(double left,double middle,double right)
         {
             double bend=2*(left+right-2*middle), delta=left-right;
@@ -1954,23 +2970,18 @@ namespace Siltline
 
         // The arterial roads cross dry drainage cuts. Keep the ends shallow and
         // passable so even after losing both decks a convoy can go around.
-        void BridgeCuts(Battlefield source)
+        void BridgeCuts()
         {
-            bool urban=Layout.Id==District.Foundry;
-            // Span the two Salt Market side roads clear of the opening marches to the bazaar.
-            var center=urban ? new Vector2(615,281) : new Vector2(454,531);
-            var axis=(urban ? new Vector2(5,1) : new Vector2(11,5)).normalized;
+            var (center,axis,side,start,end,ramp,lip)=Layout.Land.Cut;
             if (!OnRoad(center) || !OnRoad(Size.Mirror(center)) || Bed(center)<=0) return;
-            Cut(center,axis);
-            Cut(Size.Mirror(center),-axis);
+            Cut(center,axis.normalized);
+            Cut(Size.Mirror(center),-axis.normalized);
 
             void Cut(Vector2 at,Vector2 along)
             {
-                var across=Vector2.Perpendicular(along)*(urban ? -1 : 1);
+                var across=Vector2.Perpendicular(along)*side;
                 var road=Add(at,true);
                 var bypass=Add(at+across*16,false);
-                // The Foundry drain runs up to the retaining wall below the tower.
-                float start=urban ? -9 : -34, end=urban ? 37 : 44;
                 int reach=Mathf.CeilToInt(14+end*Mathf.Abs(across.x));
                 for (int z=(int)at.y-48;z<=(int)at.y+48;z++)
                 for (int x=(int)at.x-reach;x<=(int)at.x+reach;x++)
@@ -1979,30 +2990,40 @@ namespace Siltline
                     float u=Mathf.Abs(road.Along(p)), v=Vector2.Dot(p-at,across);
                     var span=v<8 ? road : bypass;
                     float lateral=Mathf.Abs(span.Across(p));
-                    if (source==null && u<14 && v>start && v<end)
+                    if (u<14 && v>start && v<end)
                     {
                         ref float h=ref surface[z*Stride+x];
                         float shoulder=(1-Smooth(3,6,lateral))*(1-Smooth(10,14,u));
                         h=Mathf.Lerp(h,span.Height(p)-.06f,shoulder);
-                        float taper=Smooth(start,start+(urban ? 4 : 11),v)*(1-Smooth(end-12,end,v));
+                        float taper=Smooth(start,start+ramp,v)*(1-Smooth(end-12,end,v));
                         float depth=2.85f*taper*(1-Smooth(3,7.5f,u));
                         h-=Mathf.Min(depth,Mathf.Max(0,h-.18f));
                     }
                     p+=Vector2.one*.5f;
                     u=Mathf.Abs(road.Along(p));
                     v=Vector2.Dot(p-at,across);
-                    if (u>11 || v<start+(urban ? 1 : 5) || v>end-6) continue;
+                    if (u>11 || v<start+lip || v>end-6) continue;
                     span=v<8 ? road : bypass;
                     lateral=Mathf.Abs(span.Across(p));
                     Routes.BridgeCell(x,z,span,lateral,u<=8);
                     // The sight broad phase must include either deck, even before it is built.
-                    if (source==null && lateral<=4) ceilings[z*Width+x]=span.Height(p)+Spoil;
+                    if (lateral<=4) (deckTops[z]??=new float[Width])[x]=span.Height(p)+Spoil;
                 }
+                // To a hull the drain beside a deck is as solid as a wall.
+                float edge=road.Deck.Half.y;
+                Bank(start+lip,-edge);
+                Bank(edge,16-edge);
+                Bank(16+edge,end-6);
+                foreach (var span in new[]{road,bypass})
+                    if (!span.Open) Routes.Stand(span.Deck);
+
+                void Bank(float from,float to) =>
+                    Routes.Stand(new(at+across*((from+to)*.5f),along,new Vector2(BridgeSpan.CutReach,(to-from)*.5f)));
 
                 BridgeSpan Add(Vector2 point,bool main)
                 {
                     int id=Bridges.Count;
-                    var span=new BridgeSpan(id,point,along,this,source?.Bridges[id],main);
+                    var span=new BridgeSpan(id,point,along,this,null,main);
                     Bridges.Add(span);
                     return span;
                 }
@@ -2011,20 +3032,23 @@ namespace Siltline
 
         internal void ChangeBridge(BridgeSpan span)
         {
-            foreach (var (point,mode) in span.Lanes) Routes.Scenery(point,0,mode,span.Open);
+            if (!span.Open && !span.Temporary && span.Rails!=null) RemoveCover(span.Rails,span.Center);
+            foreach (var point in span.Lanes) Routes.Scenery(point,0,Travel.Foot,span.Open);
+            Routes.Stand(span.Deck,span.Open);
             ++BridgeRevision;
             ShellChanged();
         }
 
-        public float Shore(Vector2 p) => float.PositiveInfinity;
-        internal BridgeSpan DeckAt(Vector2 p,float width=BridgeSpan.Width*.5f) =>
-            Routes.Crossing(p) is { Open:true } span && span.Contains(p,width) ? span : null;
-        public bool Bridge(Vector2 p,float width=BridgeSpan.Width*.5f) => DeckAt(p,width)!=null;
+        internal BridgeSpan DeckAt(Vector2 p) =>
+            Routes.Crossing(p) is { Open:true } span && span.Contains(p,span.HalfWidth) ? span : null;
+        public bool Bridge(Vector2 p) => DeckAt(p)!=null;
         public bool PassableGoal(Vector2 p, Travel mode) => Size.Inside(p) &&
-            (Routes.Crossing(p)==null || Routes.FreeInside(p,mode));
+            ((Layout.river==null && Routes.Crossing(p)==null) || Routes.FreeInside(p,mode));
 
-        // Scenery sits on one of the two survey triangles, even when a nearby
-        // cut subdivides it. The bilinear bed can leave roots hanging on ridges.
+        // Use survey triangles for roots on ridges. Unit Y lets banks add their profile before normalization.
+        internal Vector3 BedNormal(Vector2 p) =>
+            new Vector3(Bed(p-Vector2.right)-Bed(p+Vector2.right),2,Bed(p-Vector2.up)-Bed(p+Vector2.up))*.5f;
+
         internal float RootHeight(Vector2 p,float offset=0) =>
             SurveyHeight(p)+ProfileOffset(p,offset);
 
@@ -2052,8 +3076,7 @@ namespace Siltline
             return w.x*Bed(a)+w.y*Bed(b)+w.z*Bed(c);
         }
 
-        // The ground mesh interpolates displaced heights. Applying the nonlinear
-        // brush to an interpolated weight can bury a whole tread on the slope.
+        // Interpolate displaced heights. Applying the nonlinear brush afterwards can bury a tread.
         internal float DugHeight(Vector2 p,bool viewed=false) => DugHeight(p,viewed ? ViewedCraters : null);
 
         float DugHeight(Vector2 p,CraterBed holes)
@@ -2062,19 +3085,13 @@ namespace Siltline
             return w.x*DugVertex(a,holes)+w.y*DugVertex(b,holes)+w.z*DugVertex(c,holes);
         }
 
-        // Shell fragments, wheels and spreading dust repeatedly cross the same
-        // half-metre triangles. Cache vertices, never interpolated ray heights.
-        readonly (CraterBed bed,int revision,int key,float y)[] dugVertices=new (CraterBed,int,int,float)[64*64];
-
         float DugVertex(Vector2 at,CraterBed holes)
         {
             if (holes==null || holes.Holes.Count==0) return SurveyHeight(at)+ProfileOffset(at,Deformation(CutWeight(at)));
             int x=(int)(at.x*2), z=(int)(at.y*2);
-            int key=(z<<16)|(x&65535), revision=SurfaceRevision+holes.Holes.Count;
-            ref var vertex=ref dugVertices[((z&63)<<6)|(x&63)];
-            if (vertex.key!=key || vertex.bed!=holes || vertex.revision!=revision)
-                vertex=(holes,revision,key,SurveyHeight(at)+ProfileOffset(at,Deformation(GroundWeight(at,holes))));
-            return vertex.y;
+            if (!holes.Corner(x,z,SurfaceRevision+holes.Holes.Count,out float height))
+                holes.Learn(x,z,height=SurveyHeight(at)+ProfileOffset(at,Deformation(GroundWeight(at,holes))));
+            return height;
         }
 
         internal Vector3 GroundNormal(Vector2 p,bool viewed)
@@ -2101,8 +3118,7 @@ namespace Siltline
             return cut>0 || holes==null ? cut : holes.Weight(p);
         }
 
-        // Ballistics and movement do not depend on a connected player's survey.
-        // Use the same displaced triangles as the ground mesh inside a shell hole.
+        // Movement and shots use physical crater triangles regardless of the player’s survey.
         internal bool CraterTileAt(Vector2 p) => Craters.Holes.Count!=0 && Size.Inside(p) &&
             (dugTiles[Tile((int)p.x,(int)p.y)]&CraterTile)!=0;
 
@@ -2113,6 +3129,7 @@ namespace Siltline
 
         float BedHeight(Vector2 p,CraterBed holes,bool boards=false)
         {
+            if (Layout.river!=null && !boards && InRiver(p) && !Bridge(p)) return Bed(p);
             if ((!hasExcavation && (holes==null || holes.Holes.Count==0)) || !Size.Inside(p)) return Natural(p);
             byte flags=dugTiles[Tile((int)p.x,(int)p.y)];
             if (flags==0) return Natural(p);
@@ -2121,23 +3138,21 @@ namespace Siltline
             return boards ? ImpactFloor(p,cut) : Natural(p)+Deformation(cut);
         }
 
-        // Keep a way through a bombed road. Tracks bridge the lip more
-        // easily than tyres, and braking remains with the normal driver.
+        // Tracks cross the lip more easily than tyres. The driver still controls braking.
         internal float CrossingSpeed(Vector2 at,Vector2 forward,float limit,bool tracked)
         {
             if (Craters.Holes.Count==0) return limit;
             var ahead=at+forward*1.6f;
             if (!CraterTileAt(at) && !CraterTileAt(ahead)) return limit;
             float depth=Mathf.Max(Craters.Weight(at),Craters.Weight(ahead));
-            if (depth<=.13f || Bridge(at) || CutWeight(at)>0) return limit;
-            return limit*Mathf.Lerp(1,tracked ? .7f : .42f,Mathf.InverseLerp(.13f,1.22f,depth));
+            if (depth<=DeformationStart || Bridge(at) || CutWeight(at)>0) return limit;
+            return limit*Mathf.Lerp(1,tracked ? .7f : .42f,Mathf.InverseLerp(DeformationStart,1.22f,depth));
         }
 
         internal bool StampCrater(CraterBed.Hole hole)
         {
             if (!Craters.Stamp(hole)) return false;
-            // Only rays touching the brush need a fresh trace. A rim sample
-            // on a tile edge also moves the adjacent half-metre triangle.
+            // Invalidate adjacent triangles too when a rim sample falls on a tile edge.
             int revision=NextSightRevision();
             var extent=Vector2.one*(hole.Radius+.5f);
             var low=hole.At-extent;
@@ -2157,14 +3172,13 @@ namespace Siltline
 
         internal float ProfileOffset(Vector2 p,float depth)
         {
-            // Start on the survey face and meet the boards at full depth.
-            // The survey and the bilinear bed already agree on metre edges.
+            // Blend from survey to boards. Survey and bed already match on metre edges.
             if (depth<0 && p.x!=(int)p.x && p.y!=(int)p.y)
                 depth+=(Bed(p)-SurveyHeight(p))*Mathf.Min(1,depth/FloorDrop);
             return depth;
         }
 
-        public float Natural(Vector2 p) => DeckAt(p) is {} span ? span.Height(p) : Bed(p);
+        public float Natural(Vector2 p) => DeckAt(p) is {} span ? span.Height(p) : SurfaceAt(p);
 
         public float Bed(Vector2 p)
         {
@@ -2187,10 +3201,10 @@ namespace Siltline
             if (ViewedCraters!=null && ViewedCraters.Near(p,radius)) return true;
             if (!hasExcavation) return false;
             int x=Mathf.FloorToInt(p.x), z=Mathf.FloorToInt(p.y);
-            int right=Mathf.Min(Width-1,x+radius)>>2, top=Mathf.Min(Height-1,z+radius)>>2;
-            for (int j=Mathf.Max(0,z-radius)>>2;j<=top;j++)
-            for (int i=Mathf.Max(0,x-radius)>>2;i<=right;i++)
-                if ((dugTiles[j*(Width/4)+i]&TrenchTile)!=0) return true;
+            int right=Mathf.Min(Width-1,x+radius)>>TileShift, top=Mathf.Min(Height-1,z+radius)>>TileShift;
+            for (int j=Mathf.Max(0,z-radius)>>TileShift;j<=top;j++)
+            for (int i=Mathf.Max(0,x-radius)>>TileShift;i<=right;i++)
+                if ((dugTiles[j*tileColumns+i]&TrenchTile)!=0) return true;
             return false;
         }
 
@@ -2201,12 +3215,13 @@ namespace Siltline
 
         float BrushWeight(Vector2 p)
         {
-            float x = p.x*2, z = p.y*2;
+            float x=p.x*BrushScale, z=p.y*BrushScale;
             int i = (int)x, j = (int)z;
             var low=brush[j];
             // Refuge rings and trench paths often land exactly on a brush sample.
-            if (x==i && z==j) return low[i];
+            if (z==j) return x==i ? low[i] : Mathf.Lerp(low[i],low[i+1],x-i);
             var high=brush[j+1];
+            if (x==i) return Mathf.Lerp(low[i],high[i],z-j);
             return Mathf.Lerp(Mathf.Lerp(low[i], low[i+1], x-i),
                 Mathf.Lerp(high[i], high[i+1], x-i), z-j);
         }
@@ -2218,15 +3233,50 @@ namespace Siltline
         internal float BoardLift(Vector2 point) => Mathf.Max(0,BoardLevel-Deformation(CutWeight(point)));
         internal float ImpactFloor(Vector2 at,float cut) => Natural(at)+Mathf.Max(BoardLevel,Deformation(cut));
         internal float ImpactFloor(Vector2 at) => ImpactFloor(at,CutWeight(at));
-        const float CutRadius=2.2f;
+        internal const float CutRadius=2.2f;
+        // Trenchworks joins two rows, behind the boards and under the crest, to hide slivers of soil.
+        internal Vector2 DrawnCorner(Vector2 p,float weight,out float depth)
+        {
+            const float step=.25f, foot=CutRadius-.75f, crown=CutRadius-1.35f, under=.1f;
+            depth=Deformation(weight);
+            if (weight<=CutRadius-1.75f || weight>=CutRadius-.4f || CutWeight(p)!=weight) return p;
+            var inward=new Vector2(CutWeight(p+Vector2.right*step)-CutWeight(p-Vector2.right*step),
+                CutWeight(p+Vector2.up*step)-CutWeight(p-Vector2.up*step)).normalized;
+            // Another cut can have taken the bank away.
+            if (inward==default || weight<TrenchFloor &&
+                CutWeight(p-inward*(TrenchBanks.LipHalf-CutRadius+weight))>CutRadius-TrenchBanks.CrestOuter) return p;
+            bool behind=weight>TrenchBank;
+            float row=behind ? foot : Mathf.Min(weight,crown);
+            if (behind) depth=FloorDrop;
+            var at=p+inward*(row-weight);
+            // In the corner of a bend the way out of one cut leads into the next.
+            if (Mathf.Abs(CutWeight(at)-row)>.06f) return p;
+            if (!behind) depth=Deformation(row)-under;
+            return at;
+        }
+        // How high thrown earth lies this far from the middle of a cut.
+        internal static float SpoilHeight(float from) => Deformation(CutRadius-from);
         internal static float CutDepth(Vector2 point,Vector2 a,Vector2 b) => CutRadius-DistanceToLine(point,a,b);
-        // The brush rounds the end of a cut. The timber cap is at the
-        // endpoint, one floor radius before that rounded surface runs out.
-        internal const float TrenchFloorRadius=CutRadius-TrenchFloor;
+        // The brush rounds the cut one floor radius past the timber cap.
+        internal const float TrenchFloorRadius=CutRadius-TrenchFloor, TrenchDepth=1.23f;
+        internal const float DeformationStart=.13f;
         const float SpoilCrest=.776f;
+        const float SpoilHeightMax=.225f,SpoilEnd=1.15f,DropStart=.945f;
+        const double SpoilSpan=SpoilEnd-SpoilCrest,DropSpan=TrenchFloor-DropStart;
+        const double MaxGrade=1.5*(SpoilHeightMax/SpoilSpan+TrenchDepth/DropSpan);
+        const double MaxCurvature=6*(SpoilHeightMax/(SpoilSpan*SpoilSpan)+TrenchDepth/(DropSpan*DropSpan));
         public static float Deformation(float w) =>
-            w <= .13f ? 0f :
-            .225f * (Smooth(.13f, SpoilCrest, w) - Smooth(SpoilCrest, 1.15f, w)) - 1.23f*Smooth(.945f, TrenchFloor, w);
+            w <= DeformationStart ? 0f :
+            SpoilHeightMax*(Smooth(DeformationStart,SpoilCrest,w)-Smooth(SpoilCrest,SpoilEnd,w)) -
+            TrenchDepth*Smooth(DropStart,TrenchFloor,w);
+        // Cubic metres dug out per metre of that profile. Each side slopes evenly, so its middle counts.
+        internal const float TrenchEarth=2*TrenchDepth*(CutRadius-(DropStart+TrenchFloor)/2);
+        // People take a metre down in layers. How far each of them reaches down that slope, and the share of the earth
+        // that is out by then.
+        internal const int Layers=8;
+        static float LayerFloor(int layer) => Mathf.Lerp(DropStart,TrenchFloor,layer/(float)Layers);
+        internal static float LayerShare(int layer) => Smooth(DropStart,TrenchFloor,LayerFloor(layer))*
+            2*TrenchDepth*(CutRadius-(DropStart+LayerFloor(layer))/2)/TrenchEarth;
         public float Elevation(Vector2 p) => Natural(p) + Deformation(CutWeight(p));
         // Strategic surveys and old field marks must not disclose unseen shell holes.
         public bool Sheltered(Vector2 p) => Size.Inside(p) && ShelteredInside(p,out _,out _,null);
@@ -2241,9 +3291,12 @@ namespace Siltline
         {
             cut=hasExcavation ? CutInside(p) : 0;
             onFloor=cut>=TrenchFloor;
-            return cut>TrenchBank || cover[(int)(p.y*2)]?[(int)(p.x*2)]==true ||
-                cut==0 && holes?.Shelters(p)==true;
+            return cut>TrenchBank || BagsInside(p) || cut==0 && holes?.Shelters(p)==true;
         }
+
+        // At a sandbag wall, which is too high to fire over from a crouch.
+        internal bool AtBags(Vector2 p) => Size.Inside(p) && BagsInside(p);
+        bool BagsInside(Vector2 p) => cover[(int)(p.y*2)]?[(int)(p.x*2)]==true;
 
         public static Vector2 NearestOnLine(Vector2 p, Vector2 a, Vector2 b)
         {
@@ -2252,111 +3305,11 @@ namespace Siltline
             return a + d*t;
         }
 
-        internal static float SegmentLength(Works type) => type == Works.Sandbags ? 2 : 4;
-        internal static int SegmentCount(Works type,float length) => Mathf.Max(1,Mathf.RoundToInt(length/SegmentLength(type)));
-
-        // Fit each model between the same two ground contacts in the ghost,
-        // the growing wall and its permanent replacement.
-        internal (Vector3 at,Quaternion turn,float stretch) SegmentPose(Vector2 center,Vector2 along,float length,float unit)
-        {
-            var half=along*(length*.5f);
-            var a=center-half;
-            var b=center+half;
-            var start=a.World(RootHeight(a));
-            var end=b.World(RootHeight(b));
-            return ((start+end)*.5f,Quaternion.LookRotation(end-start),(end-start).magnitude/unit);
-        }
-
-        // Both sides of a wall offer cover.
-        public void Fence(Works type, Vector2 a, Vector2 b, int side = 1)
-        {
-            Defences.Add((type, a, b, side));
-            BlockLine(type,a,b);
-        }
-
-        // Views can be several ticks behind, or be created after the breach.
-        internal readonly List<int> RemovedDefences=new();
-
-        internal void ClearDefence(int index,Vector2 point)
-        {
-            var (type,a,b,side)=Defences[index];
-            BlockLine(type,a,b,remove:true);
-            RemovedDefences.Add(index);
-            Defences.RemoveAt(index);
-            // Cut at model joints so the surviving steel keeps its exact spacing.
-            float length=(b-a).magnitude;
-            if (length<.001f) return;
-            int count=SegmentCount(type,length);
-            float along=(point-a).magnitude, margin=type==Works.Wire ? 1.5f : 2.5f;
-            int first=Mathf.FloorToInt((along-margin)*count/length);
-            int last=Mathf.CeilToInt((along+margin)*count/length);
-            if (first>0) Fence(type,a,Vector2.Lerp(a,b,(float)first/count),side);
-            if (last<count) Fence(type,Vector2.Lerp(a,b,(float)last/count),b,side);
-        }
-
-        void BlockStrip(Vector2 a,Vector2 b,float clearance,Travel mode,bool remove=false)
-        {
-            int steps = Mathf.Max(1, Mathf.CeilToInt((b-a).magnitude*4));
-            for (int i = 0; i <= steps; ++i)
-            {
-                var p = Vector2.Lerp(a, b, i/(float)steps);
-                if (!Size.Inside(p, .5f)) continue;
-                Routes.Block(p,clearance,mode,remove);
-            }
-        }
-
-        internal void BlockLine(Works type,Vector2 a,Vector2 b,bool remove=false)
-        {
-            if (type==Works.Wire) BlockStrip(a,b,.8f,Travel.Foot,remove);
-            else BlockStrip(a,b,type==Works.TankTraps ? 1.5f : 1.9f,Travel.Wheel,remove);
-            if (type is not (Works.Sandbags or Works.TankTraps)) return;
-            var span=b-a;
-            float unit=SegmentLength(type);
-            int count=SegmentCount(type,span.magnitude);
-            float half=span.magnitude/(2*count);
-            var axis=span.normalized;
-            if (type==Works.TankTraps)
-            {
-                if (span.magnitude<.001f) return;
-                var steel=Architecture.Cover(Blueprint.Of(type).Model);
-                for (int i=0;i<count;i++)
-                {
-                    var center=a+axis*((i+.5f)*2*half);
-                    if (!Size.Inside(center)) continue;
-                    var pose=SegmentPose(center,axis,2*half,unit);
-                    if (remove) RemoveCover(steel,pose.at.Ground());
-                    else AddCover(new Scenery(steel,pose.at,pose.turn,new Vector3(1,1,pose.stretch),CoverMaterial.Metal));
-                }
-                return;
-            }
-            // Include the full barrel clearance radius, rounded out for distant endpoints.
-            var pad=Vector2.one*(half+BagMargin+.01f);
-            for (int i=0;i<count && a!=b;i++)
-            {
-                var at=a+span*((i+.5f)/count);
-                int index=Sandbags.Count;
-                Sandbags.Add((at,axis,half,Natural(at)));
-                BagSilhouette(index);
-                // LayWall may finish a connected run in many small increments.
-                if (index==0 || i==0 && a!=lastBagEnd || index-BagRuns[^1].first>=16)
-                    BagRuns.Add((index,index+1,at-pad,at+pad));
-                else
-                {
-                    var run=BagRuns[^1];
-                    BagRuns[^1]=(run.first,index+1,Vector2.Min(run.low,at-pad),Vector2.Max(run.high,at+pad));
-                }
-                lastBagEnd=b;
-            }
-            Routes.Wall(a,b);
-            int x0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.x, b.x)*2)-4), x1 = Mathf.Min(Width*2-1, Mathf.CeilToInt(Mathf.Max(a.x, b.x)*2)+4);
-            int z0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.y, b.y)*2)-4), z1 = Mathf.Min(Height*2-1, Mathf.CeilToInt(Mathf.Max(a.y, b.y)*2)+4);
-            for (int z = z0; z <= z1; ++z)
-            for (int x = x0; x <= x1; ++x)
-                if (DistanceToLine(new Vector2(x*.5f+.25f, z*.5f+.25f), a, b) < 1.35f)
-                    (cover[z]??=new bool[Width*2])[x]=true;
-        }
-
         public static float DistanceToLine(Vector2 p,Vector2 a,Vector2 b) => (p-NearestOnLine(p,a,b)).magnitude;
+
+        // Whether two boxes along the map's axes touch, each from its low corner to its high one.
+        internal static bool Overlap(Vector2 lowA,Vector2 highA,Vector2 lowB,Vector2 highB) =>
+            lowA.x<=highB.x && lowA.y<=highB.y && highA.x>=lowB.x && highA.y>=lowB.y;
 
         public bool ClearPlot(Vector2 p, float radius)
         {
@@ -2372,8 +3325,7 @@ namespace Siltline
             return true;
         }
 
-        // A floor point needs a brush corner within the cut radius for walking.
-        // Include the whole half-metre cell. Overlapping boxes still need an exact walk.
+        // Bound the entire brush cell. Overlapping regions still need an exact walk.
         readonly List<Bounds> floorRegions=new();
 
         void ExtendFloor(Vector2 a,Vector2 b)
@@ -2391,23 +3343,43 @@ namespace Siltline
             floorRegions.Add(region);
         }
 
-        internal bool MayShareFloor(Vector2 from,Vector2 to)
+        internal bool NearFloor(Vector2 from,Vector2 to)
         {
+            var low=Vector2.Min(from,to);
+            var high=Vector2.Max(from,to);
             foreach (var region in floorRegions)
-                if (region.Contains(from) && region.Contains(to)) return true;
+                if (Overlap(low,high,region.min,region.max)) return true;
             return false;
         }
 
-        public void Excavate(Vector2 a, Vector2 b,int side=0)
+        internal bool MayShareFloor(Vector2 from,Vector2 to)
         {
-            Dig(a,b,side:side);
+            foreach (var region in floorRegions)
+                if (BattleMath.Contains(region,from) && BattleMath.Contains(region,to)) return true;
+            return false;
+        }
+
+        public void Excavate(Vector2 a, Vector2 b,int side=0) => Excavate(a,b,side,null);
+        internal void Excavate(Vector2 a,Vector2 b,int side,TrenchBanks.Dug dug)
+        {
+            Dig(a,b,side:side,dug:dug);
             foreach (var hub in TrenchHubs) hub.JoinPost(this,a,b);
         }
 
-        internal void Dig(Vector2 a,Vector2 b,bool deferBanks=false,int side=0)
+        // Stairs rise from b toward a. Linear half-metre samples avoid artificial ledges.
+        internal const float StairFoot=.6f, StairTop=2.35f;
+        static float StairWeight(float along) => along<=StairFoot ? CutRadius :
+            Mathf.Lerp(TrenchFloor,1,(along-StairFoot)/(StairTop-StairFoot));
+
+        internal void Scrape(Vector2 a,Vector2 b,int layer)
         {
-            NextSightRevision();
-            hasExcavation = true;
+            Scrapes.Add((a,b,layer));
+            Carve(a,b,LayerFloor(layer),false);
+        }
+
+        // On which side of a cut its builders look out: 1 to the left of the way from a to b, -1 to the right.
+        internal int Front(Vector2 a,Vector2 b,int side)
+        {
             var mid=(a+b)*.5f;
             // Unowned survey cuts have no builder. Player works keep their own front across midfield.
             var away=side!=0 ? mid-Apron(side) :
@@ -2415,39 +3387,84 @@ namespace Siltline
             var left=Vector2.Perpendicular(b-a);
             float facing=Vector2.Dot(left,away);
             if (side!=0 && Mathf.Abs(facing)<.001f) facing=Vector2.Dot(left,Outward(side,mid));
-            int front=facing>=0 ? 1 : -1;
-            Cuts.Add((a,b,front));
+            return facing>=0 ? 1 : -1;
+        }
+
+        internal void Dig(Vector2 a,Vector2 b,bool deferBanks=false,int side=0,bool stairs=false,TrenchBanks.Dug dug=null)
+        {
+            int front=Front(a,b,side);
+            Cuts.Add(new Excavation(a,b,front,side));
             ExtendFloor(a,b);
             Routes.Trench(a,b);
-            int x0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.x, b.x)*2)-5);
-            int z0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.y, b.y)*2)-5);
-            int x1 = Mathf.Min(Width*2, Mathf.CeilToInt(Mathf.Max(a.x, b.x)*2)+5);
-            int z1 = Mathf.Min(Height*2, Mathf.CeilToInt(Mathf.Max(a.y, b.y)*2)+5);
-            // A lattice point on a tile boundary affects the preceding
-            // half-metre cell too. Keep both sides eligible for interpolation.
-            for (int z=Mathf.Max(0,z0-1)>>3;z<=Mathf.Min(Height/4-1,z1>>3);z++)
-            for (int x=Mathf.Max(0,x0-1)>>3;x<=Mathf.Min(Width/4-1,x1>>3);x++)
-            {
-                dugTiles[z*(Width/4)+x]|=TrenchTile;
-                sightEdits[SightBlock(x*TileSize,z*TileSize)]=sightRevision;
-            }
+            Carve(a,b,CutRadius,stairs);
+            Banks??=new TrenchBanks(this);
+            Banks.Add(a,b,front,deferBanks,dug);
+        }
+
+        void Carve(Vector2 a,Vector2 b,float deepest,bool stairs)
+        {
+            NextSightRevision();
+            hasExcavation = true;
+            int reach=Mathf.CeilToInt(CutRadius*BrushScale);
+            int x0=Mathf.Max(0,Mathf.FloorToInt(Mathf.Min(a.x,b.x)*BrushScale)-reach);
+            int z0=Mathf.Max(0,Mathf.FloorToInt(Mathf.Min(a.y,b.y)*BrushScale)-reach);
+            int x1=Mathf.Min(Width*BrushScale,Mathf.CeilToInt(Mathf.Max(a.x,b.x)*BrushScale)+reach);
+            int z1=Mathf.Min(Height*BrushScale,Mathf.CeilToInt(Mathf.Max(a.y,b.y)*BrushScale)+reach);
+            // A tile boundary sample also changes the preceding half-metre cell.
+            const int shift=TileShift+BrushShift;
+            int minX=Mathf.Max(0,x0-1)>>shift, maxX=Mathf.Min(tileColumns-1,x1>>shift);
+            int minZ=Mathf.Max(0,z0-1)>>shift, maxZ=Mathf.Min(Height/TileSize-1,z1>>shift);
+            for (int z=minZ;z<=maxZ;z++)
+            for (int x=minX;x<=maxX;x++)
+                dugTiles[z*tileColumns+x]|=TrenchTile;
+            const int tilesPerBlock=GrowthCell/TileSize;
+            if (minX<=maxX && minZ<=maxZ)
+                for (int z=minZ/tilesPerBlock;z<=maxZ/tilesPerBlock;z++)
+                for (int x=minX/tilesPerBlock;x<=maxX/tilesPerBlock;x++)
+                    sightEdits[z*GrowthColumns+x]=sightRevision;
             for (int z = z0; z <= z1; ++z)
             {
                 var row=brush[z];
-                if (row==uncut) row=brush[z]=new float[uncut.Length];
                 for (int x = x0; x <= x1; ++x)
                 {
-                    float weight = CutDepth(new Vector2(x*.5f, z*.5f),a,b);
-                    row[x]=Mathf.Max(row[x],weight);
+                    var point=new Vector2(x/(float)BrushScale,z/(float)BrushScale);
+                    float weight=Mathf.Min(deepest,CutDepth(point,a,b));
+                    if (stairs) weight=Mathf.Min(weight,StairWeight(Vector2.Dot(point-b,(a-b).normalized)));
+                    if (weight<=row[x]) continue;
+                    if (row==uncut) row=brush[z]=new float[uncut.Length];
+                    row[x]=weight;
                 }
             }
-            (Banks??=new TrenchBanks(this)).Add(a,b,front,deferBanks);
         }
+    }
+
+    internal sealed partial class Section
+    {
+        // Entering a building or a vehicle stops him using the charge, but he still wears it.
+        internal Person ChargeBearer => ChargeSpent ? null : System.Array.Find(People,p=>Stats.BearsCharge(p.Slot));
+        internal Person ChargeCarrier => ChargeBearer is { Mobile:true, Inside:false, Recovered:false } carrier &&
+            !Wiped && !Isolated && Riding==null && Pickup==null ? carrier : null;
+
+        internal Person ReadyCharge(int tick) => ChargeCarrier is Person p && p.CanWire(tick) ? p : null;
+
+        internal void SpendCharge(int tick)
+        {
+            ChargeSpent=true;
+            NextReport=Mathf.Min(NextReport,tick+1);
+        }
+    }
+
+    internal sealed partial class Person
+    {
+        // Fine work: he stands at it, unhurt, with nobody waiting for his help and no throw under way.
+        internal bool CanWire(int tick) => HandsEmpty && !InCare && !Inside && Health==Condition.Fit &&
+            !TravelPending && tick>=DiveUntil && tick>=ThrowUntil;
     }
 
     public sealed partial class Skirmish
     {
-        internal const int DemolitionCost=60;
+        internal const int DemolitionCost=60, DemolitionSeconds=5, DemolitionReach=6;
+        readonly List<(int target,Person by,Vector3 at,int due,Site depot)> raids=new();
         internal IReadOnlyList<BridgeSpan> Bridges => Map.Bridges;
 
         internal bool OpenBridge(BridgeSpan span)
@@ -2461,48 +3478,135 @@ namespace Siltline
 
         internal string DemolishOrder(Group unit,Vector2 at,bool apply)
         {
+            if (unit?.Role==Role.Specialist) return RaidOrder(unit,at,apply);
             if (!Orderable(unit) || unit.Role is not (Role.Line or Role.Engineer) || unit.Pending || unit.Busy ||
                 unit.Boarding!=null || Team(unit).Work!=null || Team(unit).Bridging) return "Select available infantry or engineers";
             var span=Map.Routes.Crossing(at);
             if (span==null || !span.Open || !span.Contains(at,span.HalfWidth+1)) return "Choose a standing bridge";
             foreach (var p in Team(unit).People)
             {
-                if (!p.Mobile || p.Inside || p.Pinned || p.InCare || p.Health!=Condition.Fit ||
-                    p.TravelPending || Ticks<p.DiveUntil) continue;
+                if (!p.CanWire(Ticks)) continue;
                 var point=Battlefield.NearestOnLine(p.Position,span.A,span.B);
-                if (DistanceSquared(p.Position,point)>36 || !Map.Routes.OpenSegment(p.Position,point,Travel.Foot) ||
+                if (!CanReachCharge(p,point) ||
                     !new Look(p,Ticks,true).Sees(Map,point,.6f)) continue;
-                if (span.Fuse!=0) return "Bridge already wired";
+                if (span.Fuse!=0) return "There is a charge on this bridge already";
                 var force=Of(unit.Side);
                 if (OrderCheck.Cost(force,DemolitionCost).Error is string error) return error;
                 if (!apply) return null;
                 force.Supplies-=DemolitionCost;
                 span.ArmedBy=unit.Side;
+                span.Demolitionist=p;
                 span.Charge=point.World(span.Height(point)+.1f);
-                span.Fuse=Ticks+5*Production.TicksPerSecond;
-                Desk(unit.Side).LogAt(Ticks,"Bridge wired / Move clear in 5 seconds",true,span.Center);
+                span.Fuse=ArmCharge(unit.Side,span.Center,bridge:true);
                 return null;
             }
-            return "Stop a fit soldier within 6 m of the bridge";
+            return $"Stop a healthy soldier within {DemolitionReach} m of the bridge";
+        }
+
+        bool CanReachCharge(Person p,Vector2 at) => DistanceSquared(p.Position,at)<=DemolitionReach*DemolitionReach &&
+            Map.Routes.OpenSegment(p.Position,at,Travel.Foot);
+
+        // Field tickets identify the actual target. A delayed click cannot hit a replacement parked on the same spot.
+        (int ticket,Person hull,Site depot) RaidTarget(Group unit,Vector2 at)
+        {
+            if (Team(unit).ChargeCarrier is not Person p) return default;
+            var look=new Look(p,Ticks,true);
+            foreach (var hull in vehicles)
+            {
+                var team=hull.Team;
+                if (!team.Hostile(unit.Side) || !hull.Mobile || hull.Airborne || team.Wiped || team.Isolated ||
+                    DistanceSquared(at,WreckEdge(hull,at))>1.5f*1.5f || !look.Sees(Map,hull,retainWitness:false)) continue;
+                return (hull.Key+1,hull,null);
+            }
+            foreach (var force in sides)
+            {
+                if (!Hostile(force.Side,unit.Side)) continue;
+                for (int i=0;i<force.Sites.Count;i++)
+                {
+                    var site=force.Sites[i];
+                    if (site.Type!=Works.Depot || site.Lost || !site.SeenBy(unit.Side) || site.Host?.Collapsed==true) continue;
+                    if (site.Host?.Contains(at) ?? InRect(at,site.Position,site.Yaw,site.Plan.Width,site.Plan.Depth,0))
+                        return (int.MaxValue-SiteKey(force.Side,i),null,site);
+                }
+            }
+            return default;
+        }
+
+        internal const string ChargeUsed="Charge used. Get a new one at a truck or depot";
+        string RaidOrder(Group unit,Vector2 at,bool apply)
+        {
+            var team=FieldCrew(unit);
+            if (team==null) return "Select an available team on foot";
+            if (team.ChargeSpent) return ChargeUsed;
+            if (team.ReadyCharge(Ticks) is not Person p)
+                return "The soldier with the charge has to stand still, on foot and unhurt";
+            var (target,hull,depot)=RaidTarget(unit,at);
+            Vector2 point;
+            if (hull!=null)
+            {
+                if (!DoorStationary(hull.Team)) return "Wait for the vehicle to stop";
+                point=hull.Position;
+            }
+            else if (depot!=null)
+            {
+                // A converted house has a door. A purpose-built depot blocks foot traffic across its whole pad.
+                var local=Footprint.ToLocal(p.Position,depot.Position,depot.Yaw);
+                var half=new Vector2(depot.Plan.Width,depot.Plan.Depth)*.5f;
+                var edge=depot.Host?.Door ?? Footprint.ToWorld(Vector2.Max(-half,Vector2.Min(half,local)),depot.Position,depot.Yaw);
+                if (!Map.Routes.Nearest(edge,Travel.Foot,out point,2) || !new Look(p,Ticks,true).Sees(Map,edge,.6f))
+                    return "Nobody can see the depot from here";
+            }
+            else return "Choose a visible enemy vehicle or supply depot";
+            if (!CanReachCharge(p,point)) return $"The soldier with the charge has to get within {DemolitionReach} m";
+            if (depot?.Ammo==0) return "Depot already empty";
+            foreach (var raid in raids)
+                if (raid.target==target && raid.depot==depot) return "There is a charge on it already";
+            if (!apply) return null;
+            // The charge stays where it was set. A vehicle can drive clear during the warning.
+            team.SpendCharge(Ticks);
+            var placed=point.World(Map.CollisionFloor(point)+.1f);
+            raids.Add((target,p,placed,ArmCharge(unit.Side,point),depot));
+            int defender=depot?.Side ?? hull.Team.Side;
+            if (SeenBlast(placed+Vector3.up,defender))
+                Desk(defender).LogAt(Ticks,DeskUpdate.Mine,"Charge spotted / Move clear",true,point);
+            return null;
+        }
+
+        int ArmCharge(int side,Vector2 at,bool bridge=false)
+        {
+            Desk(side).LogAt(Ticks,bridge ? DeskUpdate.Wired : DeskUpdate.Mine,
+                $"{(bridge ? "Bridge wired" : "Charge set")} / Move clear in {DemolitionSeconds} seconds",true,at);
+            return Ticks+DemolitionSeconds*Production.TicksPerSecond;
+        }
+
+        bool StepCharge(Person by,Vector3 at,int due)
+        {
+            int left=due-Ticks;
+            if (left>0 && left!=Person.DiveTicks) return false;
+            // A planted charge has no thrower or flight to disclose.
+            var charge=new Grenade(at,at,0,due-Grenade.Life);
+            if (left>0) { Scatter(charge,null); return false; }
+            AllGrenades.Add(charge);
+            foreach (var (side,picture) in pictures)
+                if (!Hostile(side,by.Team.Side) || SeenBlast(at+Vector3.up,side)) picture.Grenades.Add(charge);
+                else ++picture.UnseenBursts;
+            Blast(charge,null,new HitSource(by,BattleCause.Demolition));
+            return true;
         }
 
         internal void StepBridge()
         {
             foreach (var span in Map.Bridges)
+                if (span.Fuse!=0 && StepCharge(span.Demolitionist,span.Charge,span.Fuse) && span.Open) DropBridge(span);
+            for (int i=raids.Count-1;i>=0;i--)
             {
-                if (span.Fuse==0) continue;
-                int left=span.Fuse-Ticks;
-                if (left>0 && left!=Grenade.Fuse-Grenade.Flight) continue;
-                var at=span.Charge;
-                // A planted charge has no thrower or flight to disclose.
-                var charge=new Grenade(at,at,0,span.Fuse-Grenade.Fuse);
-                if (left>0) { Scatter(charge,null); continue; }
-                AllGrenades.Add(charge);
-                foreach (var (side,picture) in pictures)
-                    if (side==span.ArmedBy || SeenBlast(at+Vector3.up,side)) picture.Grenades.Add(charge);
-                    else ++picture.UnseenBursts;
-                Blast(charge,null);
-                if (span.Open) DropBridge(span);
+                var raid=raids[i];
+                if (!StepCharge(raid.by,raid.at,raid.due)) continue;
+                raids.RemoveAt(i);
+                if (raid.depot is not { Lost:false, Ammo:>0 } depot || depot.Host?.Collapsed==true) continue;
+                depot.Ammo=0;
+                ReportStock(Of(depot.Side),depot);
+                Desk(depot.Side).LogAt(Ticks,DeskUpdate.Damaged,depot.Name+" / Ammunition destroyed",true,depot.Position);
             }
         }
 
@@ -2512,7 +3616,7 @@ namespace Siltline
             {
                 if (!span.Open) continue;
                 var p=impact.Ground();
-                float end=Mathf.Max(0,Mathf.Abs(span.Along(p))-BridgeSpan.HalfLength);
+                float end=Mathf.Max(0,Mathf.Abs(span.Along(p))-span.Reach);
                 float side=Mathf.Max(0,Mathf.Abs(span.Across(p))-span.HalfWidth);
                 float rise=impact.y-span.Height(p);
                 float distance=Mathf.Sqrt(end*end+side*side+rise*rise);
@@ -2526,8 +3630,20 @@ namespace Siltline
         {
             span.Strength=span.Fuse=span.ArmedBy=0;
             span.Charge=default;
+            span.Demolitionist=null;
             span.FellAt=Ticks;
             Map.ChangeBridge(span);
+            if (span.River==null) return;
+            foreach (var p in people)
+            {
+                var rider=p.Aboard ? p.Carrier.Leader : p;
+                if (!rider.Grounded || rider.Team.Safe || Map.Routes.Crossing(rider.Position)!=span ||
+                    !span.Contains(rider.Position,span.HalfWidth) || !Map.InRiver(rider.Position)) continue;
+                if (p.Aboard) p.ClearSeat();
+                if (!p.Team.Stats.Human) p.Wound(true,Ticks,p.Team.Durability);
+                else if (p.Health!=Condition.Dead) p.Die(Map,Ticks);
+                p.Scrapped=true;
+            }
         }
 
         internal void HashBridge(ref LanHash h)
@@ -2537,6 +3653,12 @@ namespace Siltline
             {
                 h.Add(span.Strength); h.Add(span.Temporary); h.Add(span.Fuse); h.Add(span.ArmedBy); h.Add(span.FellAt);
                 if (span.Fuse!=0) h.Add(span.Charge);
+            }
+            if (raids.Count==0) return;
+            h.Add(raids.Count);
+            foreach (var raid in raids)
+            {
+                h.Add(raid.target); h.Add(raid.by.Key); h.Add(raid.at); h.Add(raid.due);
             }
         }
     }

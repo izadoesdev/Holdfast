@@ -82,7 +82,7 @@ def compile_probe(edit=False, undo=False):
     if edit:
         # Exercise a real internal call from the editor with all project
         # scripts present, without writing to Assets or staging a change.
-        game, tools = siltline.assembly_sources()
+        parts = siltline.assembly_sources()
         source = siltline.LOGS/"Edit.cs"
         prior = siltline.LOGS/"Previous.cs"
         consumer = siltline.LOGS/"Consumer.cs"
@@ -91,7 +91,9 @@ def compile_probe(edit=False, undo=False):
             prior.write_bytes(source.read_bytes())
         source.write_text(body)
         consumer.write_text("class EditorProbe { long Run() => EditProbe.Read(); }")
-        siltline.assembly_sources = lambda: (game+[source], tools+[consumer])
+        parts[siltline.GAME].append(source)
+        parts[siltline.TOOLS].append(consumer)
+        siltline.assembly_sources = lambda: parts
     launches = 0
 
     def observe(event, args):
@@ -103,7 +105,7 @@ def compile_probe(edit=False, undo=False):
     if siltline.main(["compile"]):
         raise SystemExit(1)
     print(f"Roslyn launches {launches}")
-    if cold and launches != 3:
+    if cold and launches != 2*len(siltline.assembly_sources())-1:
         raise RuntimeError("Expected a fresh compiler invocation for each assembly")
     if undo and launches:
         raise RuntimeError("Undo unexpectedly launched a compiler")

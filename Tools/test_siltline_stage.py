@@ -16,7 +16,6 @@ from unittest.mock import patch
 
 import flow
 import siltline as tool
-import stage as legacy_stage
 
 
 def finished(command, body, code=0):
@@ -165,20 +164,21 @@ class StageTests(unittest.TestCase):
                                     LOGS=self.root, GUARD_DIR=self.root, playing=lambda: None,
                                     CHECK_APP=self.root/"Check.app", RELEASE_APP=self.root/"Release.app"),
                      patch.object(tool, "say"), patch.object(tool, "start_guard"), patch.object(tool, "processes", return_value={}),
-                     patch.object(tool, "wait_until_not_playing"),
                      patch("subprocess.Popen", side_effect=AssertionError("unexpected process"))):
             mock.start()
             self.addCleanup(mock.stop)
 
-    def test_legacy_flags_cannot_accidentally_stage(self):
+    def test_bad_flags_cannot_accidentally_stage(self):
         with redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
-            for flags in (["--bad"], ["--guard", "extra"], ["--guard", "--import-meta"], ["--help"]):
+            for flags in (["--bad"], ["--guard", "extra"], ["--guard", "--import-meta"], ["--", "--bad"], ["--help"]):
                 with self.subTest(flags=flags), self.assertRaises(SystemExit) as result:
-                    legacy_stage.command(flags)
+                    tool.main(["stage", *flags])
                 self.assertEqual(result.exception.code, 0 if flags == ["--help"] else 2)
-        self.assertEqual(legacy_stage.command([]), "stage")
-        self.assertEqual(legacy_stage.command(["--import-meta"]), "import-meta")
-        self.assertEqual(legacy_stage.command(["--guard"]), "guard")
+        tool.start_guard.assert_not_called()
+        for name, handler in (("import-meta", "import_meta"), ("guard", "guard")):
+            with patch.object(tool, handler) as run:
+                self.assertEqual(tool.main([name]), 0)
+                run.assert_called_once_with()
 
     def test_dispatch_and_shared_lock(self):
         for command, stage in (("build --release --platform windows", "WindowsBuild"),
@@ -197,11 +197,19 @@ class StageTests(unittest.TestCase):
                 self.assertEqual(tool.main(command.split()), 1 if stage == "WebBuild" else 0)
                 self.assertEqual(tool.STAGE, self.default)
 
-    def test_incremental_inputs_preserve_imports(self):
+    def test_stage_waits_for_game_starts_guard_and_preserves_imports(self):
         src = self.root/"Assets"/"input.cs"
         src.parent.mkdir()
         src.write_text("one")
-        tool.prepare()
+        def wake():
+            self.assertFalse((self.default/"Assets"/src.name).exists())
+            tool.start_guard.assert_not_called()
+
+        with patch.dict(os.environ, SILTLINE_IGNORE_PLAY="0"), \
+             patch.object(tool, "playing", side_effect=["game", "game", None]), \
+             patch.object(tool, "wait_for_focus_change", side_effect=wake) as wait:
+            self.assertEqual(tool.main(["stage"]), 0)
+        self.assertEqual(wait.call_count, 2)
         tool.start_guard.assert_called_once()
         cache = self.default/"Library"/"ArtifactDB"
         cache.parent.mkdir()
@@ -517,6 +525,12 @@ class StageTests(unittest.TestCase):
         self.assertFalse(tool.scenario_support(self.root, names)[1])
         mono.write_bytes((tool.SILENT_PLAYER+" "+tool.BATCH_FLAG).encode("utf-16-le"))
         self.assertTrue(tool.scenario_support(self.root, names)[1])
+        # The scenarios may stand in any assembly the project defines.
+        definition = self.root/"Assets"/"Scenarios"/"Scenarios.asmdef"
+        definition.parent.mkdir(parents=True)
+        definition.write_text('{"name": "Scenarios"}')
+        mono.with_name("Scenarios.dll").write_bytes("-siltline-smoke -check-zoom".encode("utf-16-le"))
+        self.assertNotIn("zoom", tool.missing_scenarios(self.root, names))
 
     def test_only_consecutive_compatible_checks_share_a_process(self):
         names = "dispatch drone load smoke flow towns zoom camera".split()

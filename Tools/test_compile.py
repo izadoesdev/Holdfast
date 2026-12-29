@@ -38,6 +38,8 @@ from pathlib import Path
 import sys
 rsp = Path(sys.argv[-1][1:])
 name = "tools" if rsp.stem.endswith("-Editor") else rsp.parent.name
+if rsp.stem == "Rules":
+    name += " rules"
 with open("calls", "a") as calls:
     print(name, file=calls)
 if name == "editor" and Path("fail").exists():
@@ -119,6 +121,35 @@ if not Path("no-output").exists():
         self.compile("player")
         (cli.LOGS/"compile/editor/Assembly-CSharp-Editor.dll").unlink()
         self.compile("tools")
+
+    def test_rules_of_their_own_compile_first_and_both_targets_see_them(self):
+        rules = self.game.parent/"Rules/Deep/Law.cs"
+        rules.parent.mkdir(parents=True)
+        rules.write_text("class Law {}")
+        self.compile("player", "editor", "tools")
+        (rules.parent.parent/"Rules.asmdef").write_text('{"name": "Rules"}')
+        self.assertEqual(cli.assembly_sources(), {"Rules": [rules], cli.GAME: [self.game], cli.TOOLS: [self.tools]})
+        # An earlier import may already name them. Only this compile's own copy counts.
+        self.rsp.write_text(self.rsp.read_text()+'-r:"old/Rules.ref.dll"\n')
+        everything = ("player rules", "editor rules", "player", "editor", "tools")
+        self.compile(*everything)
+        for target in ("player", "editor"):
+            options = (cli.LOGS/f"compile/{target}/Assembly-CSharp.rsp").read_text()
+            self.assertIn(f'-r:"{cli.LOGS}/compile/{target}/Rules.dll"', options)
+            self.assertNotIn("old/Rules", options)
+            self.assertNotIn("Law.cs", options)
+        self.compile()
+        self.game.write_text("class B {}")
+        self.compile("player", "editor", "tools")
+        rules.write_text("class Law { int x; }")
+        self.compile(*everything)
+        (rules.parent.parent/"csc.rsp").write_text("-nowarn:8524\n-warnaserror+:8509\n")
+        self.compile(*everything)
+        self.assertIn("\n-nowarn:8524\n-warnaserror+:8509\n", (cli.LOGS/"compile/player/Rules.rsp").read_text())
+        self.assertNotIn("8509", (cli.LOGS/"compile/player/Assembly-CSharp.rsp").read_text())
+        (rules.parent/"Rules.asmdef").write_text('{"name": "Loop", "references": ["Rules"]}')
+        (rules.parent.parent/"Rules.asmdef").write_text('{"name": "Rules", "references": ["Loop"]}')
+        self.compile(fails=True)
 
     def test_no_tools_after_failed_or_missing_editor(self):
         self.compile("player", "editor", "tools")
@@ -249,7 +280,7 @@ class ReferenceAssemblyTests(unittest.TestCase):
                                 f'internal class Game {{ internal static int {method}() => {value}; }}')
 
             edit(1)
-            with patch.object(cli, "assembly_sources", return_value=([game], [tools])):
+            with patch.object(cli, "assembly_sources", return_value={cli.GAME: [game], cli.TOOLS: [tools]}):
                 self.assertIn("0 reused", cli.compile_scripts(root))
                 initial = reference.read_bytes()
                 assembly = root/"editor"/"Assembly-CSharp.dll"

@@ -3,8 +3,9 @@ using UnityEngine;
 
 namespace Siltline
 {
-    // A run keeps its seed and side as more cuts arrive. The simulation and
-    // the deferred mesh builder use the same survey, independent of camera order.
+    // Where the banks, bags, junctions and steps of every dug metre are. A run keeps its
+    // seed and side as more cuts arrive. The view draws from this survey and only waits
+    // for its turn, so what you see is what stops a round.
     internal sealed class TrenchBanks
     {
         internal const float TopHalf=1.17f, LipHalf=1.46f, LipRise=.2f;
@@ -12,34 +13,31 @@ namespace Siltline
         internal const float CutReach=3.25f;
         internal const int ChunkCuts=10;
 
-        internal static float BankReach(float length,Vector2 start,Vector2 end) =>
+        static float BankReach(float length,Vector2 start,Vector2 end) =>
             length*.5f+(LipHalf+Spill)*Mathf.Max(start.magnitude,end.magnitude)+CrestOuter;
-        internal static float RingReach(float length) => CutReach+LipHalf+length;
+        static float RingReach(float length) => CutReach+LipHalf+length;
 
-        internal class Line
+        internal sealed class Line
         {
             readonly List<(Vector2 at,(Vector2 floor,Vector2 bank) joint)> points=new();
-            internal readonly List<Vector2> Openings=new();
-            internal Vector2 Mid;
-            internal float Reach;
-            internal uint Seed;
+            internal readonly HashSet<Vector2> Openings=new();
+            internal readonly uint Seed;
             internal int Front;
             internal bool Ring;
+            internal Batch Tip;
             internal int Count => points.Count;
             internal Vector2 this[int i] => points[i].at;
             internal (Vector2 floor,Vector2 bank) Joint(int i) => points[i].joint;
             internal bool Closed { get; private set; }
+            // Dug by several people at once: whose work, and whether a neighbour will still meet it before or behind.
+            [LanLocal("Which stretches of one work touch, derived from its ordered cuts")]
+            internal Assignment Job;
+            [LanLocal("Which stretches of one work touch, derived from its ordered cuts")]
+            internal bool Behind,Ahead;
 
-            internal static T Continuation<T>(List<T> lines,Vector2 a) where T:Line
+            internal Line(Vector2 a,uint seed,int front)
             {
-                foreach (var line in lines)
-                    if (!line.Closed && (line[^1]-a).sqrMagnitude<1e-4f) return line;
-                return null;
-            }
-
-            internal void Begin(Vector2 a,int front)
-            {
-                Seed=Hash(a);
+                Seed=seed;
                 points.Add((a,default));
                 Front=front;
             }
@@ -51,17 +49,32 @@ namespace Siltline
                 int tip=Count-1;
                 points.Add((b,default));
                 if (tip>0) points[tip]=(this[tip],Mitre(this,tip));
-                Closed=this[0]==b;
-                if (!Closed) return;
-                points[0]=(this[0],Mitre(this,0));
-                points[tip+1]=(b,Mitre(this,tip+1));
+                Close();
             }
 
-            // Record the area tested by this cut, even before its first
-            // junction. An opening there can change what the mesh contains.
+            void Close()
+            {
+                Closed=this[0]==this[^1];
+                if (!Closed) return;
+                points[0]=(this[0],Mitre(this,0));
+                points[^1]=(this[^1],Mitre(this,Count-1));
+            }
+
+            // The next stretch begins where this one ends. Its banks go on in this run.
+            internal void Weld(Line next)
+            {
+                int tip=Count-1;
+                points.AddRange(next.points.GetRange(1,next.Count-1));
+                points[tip]=(this[tip],Mitre(this,tip));
+                Openings.UnionWith(next.Openings);
+                Tip=next.Tip;
+                Ahead=next.Ahead;
+                Close();
+            }
+
+            // Whether a junction or a landing keeps this place free.
             internal bool Open(Vector2 p, float reach)
             {
-                Reach = Mathf.Max(Reach,(p-Mid).magnitude+reach);
                 foreach (var at in Openings)
                     if ((at-p).sqrMagnitude < reach*reach) return true;
                 return false;
@@ -75,16 +88,42 @@ namespace Siltline
             internal readonly float Half,Tilt,Rise,Width;
             internal readonly int Piece;
 
-            internal Sack(Vector3 at,Vector2 along,float half,float tilt,float rise,float width,int piece)
+            internal Sack(Vector3 at,Vector2 along,float half,float tilt,float rise,float width,int piece) =>
+                (At,Along,Half,Tilt,Rise,Width,Piece)=(at,along,half,tilt,rise,width,piece);
+        }
+
+        // The two ends can gain a mitre as digging advances. Survey and draw from the current joints.
+        internal readonly struct BankSection
+        {
+            internal readonly Vector2 Direction,Left,Start,End;
+            internal readonly float Length,Turn;
+
+            internal BankSection(Cut cut)
             {
-                At=at;
-                Along=along;
-                Half=half;
-                Tilt=tilt;
-                Rise=rise;
-                Width=width;
-                Piece=piece;
+                var delta=cut.B-cut.A;
+                Length=delta.magnitude;
+                Direction=delta/Length;
+                Left=Vector2.Perpendicular(Direction);
+                var start=cut.Entry.bank;
+                var end=cut.Exit.bank;
+                Start=start==default ? Left : start;
+                End=end==default ? Left : end;
+                Turn=Vector2.Dot(End-Start,Direction);
             }
+
+            internal float Span(int side) => Length+Turn*side*LipHalf;
+        }
+
+        // How a metre looks: the lot of its run, its own place in it, and how far its bay goes back.
+        // Everybody who digs along one line gets it from there, so the stretches match where they meet.
+        internal readonly struct Look
+        {
+            internal readonly uint Seed;
+            internal readonly int Key,Bay;
+            internal readonly float Along;
+            internal readonly bool Turn;
+
+            internal Look(uint seed,int key,int bay,float along,bool turn) => (Seed,Key,Bay,Along,Turn)=(seed,key,bay,along,turn);
         }
 
         internal sealed class Cut
@@ -93,13 +132,26 @@ namespace Siltline
             internal int Index;
             internal Vector2 A => Run[Index];
             internal Vector2 B => Run[Index+1];
+            internal (Vector2 floor,Vector2 bank) Entry => Run.Joint(Index);
+            internal (Vector2 floor,Vector2 bank) Exit => Run.Joint(Index+1);
             // Appending changes the mitre, never the two surveyed endpoints.
             internal Vector2 Mid;
             internal float Reach;
             internal readonly List<Sack> Bags=new();
             internal bool Pending;
+            [LanLocal("Its place in the pattern, derived from the ordered cuts")]
+            internal int Key;
+            // When hands opened it. Boards and bags go up from then on. A machine's crew brings them along.
+            [LanLocal("Only for the picture")]
+            internal int Since=int.MinValue/2;
+            // The boards change at each turn of the trench.
+            internal int Bay;
+            internal bool BayStart;
+            internal float Along; // metres from the start of its bay
+            // Rises whenever the banks or a junction around this cut may have changed.
+            internal int Revision;
             internal readonly List<int> Cells=new();
-            internal (Structure building,float top,int bag,Cut bank)[] Wall;
+            internal (int building,float top,int bag,Cut bank)[] Wall;
 
             internal bool Unchanged(List<Sack> next)
             {
@@ -115,12 +167,30 @@ namespace Siltline
             }
         }
 
+        // A metre of a work that several people may be digging from several places.
+        internal sealed class Dug
+        {
+            internal Assignment Job;
+            internal Look Look;
+            internal bool ByHand,Behind,Ahead;
+            internal int Tick;
+        }
+
+        // Steps out of a trench, laid with the batch that they lead out of.
+        internal sealed class Step
+        {
+            internal Vector2 Foot,Sill;
+            internal Batch Batch;
+            internal Structure Gun; // The nest or bunker they lead down into.
+        }
+
+        // Neighbouring cuts of one run, drawn as one mesh.
         internal sealed class Batch
         {
             internal readonly List<Cut> Cuts=new(ChunkCuts);
+            internal int Surveyed,Revision;
             internal Vector2 Low,High;
-            internal bool Near(Vector2 a,Vector2 b) =>
-                Low.x<=b.x && Low.y<=b.y && High.x>=a.x && High.y>=a.y;
+            internal bool Near(Vector2 a,Vector2 b) => Battlefield.Overlap(Low,High,a,b);
 
             internal void Include(Cut cut)
             {
@@ -134,7 +204,8 @@ namespace Siltline
         readonly List<Line> lines=new();
         internal readonly List<Batch> Batches=new();
         readonly HashSet<(Vector2 foot,Vector2 sill)> landings=new();
-        readonly List<(Vector2 a,Vector2 b,float width)> steps=new(),nearby=new();
+        internal readonly List<Step> Steps=new();
+        readonly List<(Vector2 a,Vector2 b,float width)> nearby=new();
         readonly List<(Vector2 at,Vector2 edge)> ribs=new();
         readonly List<(int first,int last)> exposed=new();
         readonly List<Vector3> crest=new(12);
@@ -143,116 +214,256 @@ namespace Siltline
 
         internal TrenchBanks(Battlefield map) => this.map=map;
 
+        // Use the original cuts for feet, before the bank mitres snap to the preceding tips.
+        [LanLocal("Nearest centre-line samples derived from the ordered cuts")]
+        internal readonly Dictionary<Vector2Int,(Vector2 point,int run)> Posts=new();
+        [LanLocal("Connected watch sections derived from neighbouring samples")]
+        readonly List<int> runs=new();
+
+        internal int Run(int node)
+        {
+            while (runs[node]!=node) node=runs[node]=runs[runs[node]];
+            return node;
+        }
+
+        internal void IndexCuts()
+        {
+            const int scale=TrenchWalk.SamplesPerMetre;
+            while (runs.Count<map.Cuts.Count)
+            {
+                var (a,b,_)=map.Cuts[runs.Count];
+                int run=runs.Count;
+                runs.Add(run);
+                // Two samples per cell avoid holes at half-cell rounding ties.
+                int count=Mathf.Max(1,Mathf.CeilToInt((b-a).magnitude*scale*2));
+                var last=new Vector2Int(int.MinValue,0);
+                for (int i=0;i<=count;i++)
+                {
+                    var p=Vector2.Lerp(a,b,i/(float)count);
+                    var key=Vector2Int.RoundToInt(p*scale);
+                    // Keep the nearest survey point, but join the previous run before replacing its number.
+                    var center=(Vector2)key/scale;
+                    if (Posts.TryGetValue(key,out var prior) &&
+                        (p-center).sqrMagnitude>=(prior.point-center).sqrMagnitude) p=prior.point;
+                    if (key!=last)
+                    {
+                        last=key;
+                        for (int y=-1;y<=1;y++)
+                        for (int x=-1;x<=1;x++)
+                            if (Posts.TryGetValue(key+new Vector2Int(x,y),out var other) && other.run!=run)
+                                runs[Run(other.run)]=run;
+                    }
+                    Posts[key]=(p,run);
+                }
+            }
+        }
+
         static void Join(Line branch,Vector2 point,Line trunk,Vector2 a,Vector2 b)
         {
             if ((point-Battlefield.NearestOnLine(point,a,b)).sqrMagnitude>JoinRadius*JoinRadius) return;
-            if (!branch.Openings.Contains(point)) branch.Openings.Add(point);
-            if (!trunk.Openings.Contains(point)) trunk.Openings.Add(point);
+            branch.Openings.Add(point);
+            trunk.Openings.Add(point);
         }
 
         // A sill can be built after the adjoining trench. Only completed
         // connections remove a bank, irrespective of which side finishes first.
-        void Connect(TrenchHub hub,Cut cut)
+        void Connect(TrenchHub hub,Batch batch,Cut cut)
         {
-            if (hub.Plan.Type==Works.Outpost || !hub.HasLanding) return;
+            if (hub.Plan.Ring || !hub.HasLanding) return;
             float reach=hub.LandingReach;
-            var a=cut.A;
-            if ((hub.Center-a).sqrMagnitude>reach*reach) return;
-            var b=cut.B;
-            for (int i=0;i<hub.Faces;i++)
+            if ((hub.Center-cut.A).sqrMagnitude>reach*reach) return;
+            for (int i=0;i<hub.Landings;i++)
             {
-                if (!hub.ClaimLanding(i,a,b,landings,out var p,out var sill)) continue;
-                if (!cut.Run.Openings.Contains(p)) cut.Run.Openings.Add(p);
-                steps.Add((p,sill,StepWidth));
+                var (port,foot,sill,gun)=hub.Landing(i);
+                if (Battlefield.DistanceToLine(port,cut.A,cut.B)<=JoinRadius && landings.Add((foot,sill)))
+                    AddStep(batch,foot,sill,gun);
             }
         }
 
-        internal int LandingRevision { get; private set; }
+        void AddStep(Batch batch,Vector2 foot,Vector2 sill,Structure gun=null)
+        {
+            batch.Cuts[0].Run.Openings.Add(foot);
+            Steps.Add(new Step { Foot=foot,Sill=sill,Batch=batch,Gun=gun });
+            batch.Revision++;
+        }
 
         // Hardening keeps the doorway but moves the sill out into the stairway.
         internal void Refit(TrenchHub nest,TrenchHub bunker)
         {
-            var foot=nest.Port(0);
-            var sill=nest.Sill(0);
-            if (landings.Remove((foot,sill)))
+            Disconnect(nest);
+            Connect(bunker);
+        }
+
+        internal void Disconnect(TrenchHub hub)
+        {
+            if (hub.Plan.Ring) return;
+            for (int face=0;face<hub.Landings;face++)
             {
-                steps.Remove((foot,sill,StepWidth));
+                var (_,foot,sill,_)=hub.Landing(face);
+                if (!landings.Remove((foot,sill))) continue;
+                int i=Steps.FindIndex(s=>s.Foot==foot && s.Sill==sill);
+                Steps[i].Batch.Revision++;
+                Steps.RemoveAt(i);
                 Refresh(foot,sill);
             }
-            Connect(bunker);
-            LandingRevision++;
+            if (hub.Gun) Refresh(hub.Floor.a,hub.Floor.b);
+            Flush();
         }
 
         internal void Connect(TrenchHub hub)
         {
-            if (hub.Plan.Type==Works.Outpost) return;
+            if (hub.Plan.Ring) return;
+            if (hub.Gun)
+            {
+                // On the line of a trench its bags stand on what was the lip.
+                var (a,b,_)=hub.Floor;
+                Refresh(a,b);
+            }
             if (!hub.HasLanding) { Flush(); return; }
-            int before=steps.Count;
+            int before=Steps.Count;
             var pad=Vector2.one*hub.LandingReach;
             var low=hub.Center-pad;
             var high=hub.Center+pad;
             foreach (var batch in Batches)
                 if (batch.Near(low,high))
-                    foreach (var cut in batch.Cuts) Connect(hub,cut);
+                    foreach (var cut in batch.Cuts) Connect(hub,batch,cut);
             RefreshSteps(before);
             Flush();
         }
 
-        void RefreshSteps(int before)
+        // Only the course under the rifle sets its rest, not a taller bag behind the firer.
+        internal float Rim(Vector2 at,Vector2 facing,out float lookout)
         {
-            for (int i=before;i<steps.Count;i++) Refresh(steps[i].a,steps[i].b);
+            const float reach=2.6f;
+            lookout=float.NegativeInfinity;
+            var pad=Vector2.one*reach;
+            var across=Vector2.Perpendicular(facing);
+            float top=float.NegativeInfinity;
+            foreach (var batch in Batches)
+                if (batch.Near(at-pad,at+pad))
+                    foreach (var cut in batch.Cuts)
+                    foreach (var bag in cut.Bags)
+                    {
+                        var off=bag.At.Ground()-at;
+                        if (off.sqrMagnitude>=reach*reach || Vector2.Dot(off,facing)<0) continue;
+                        float width=bag.Half*Mathf.Abs(Vector2.Dot(across,bag.Along))+
+                            bag.Width*Mathf.Abs(Vector2.Dot(facing,bag.Along));
+                        // The lookout scans across the row. Only the bags under the rifle support its barrel.
+                        float crest=bag.At.y+bag.Rise+Mathf.Abs(bag.Tilt);
+                        lookout=Mathf.Max(lookout,crest);
+                        if (Mathf.Abs(Vector2.Dot(off,across))<=width) top=Mathf.Max(top,crest);
+                    }
+            return top;
         }
 
-        internal void Add(Vector2 a,Vector2 b,int front,bool deferBanks=false)
+        void RefreshSteps(int before)
+        {
+            for (int i=before;i<Steps.Count;i++) Refresh(Steps[i].Foot,Steps[i].Sill);
+        }
+
+        Line Reaching(Vector2 a) => lines.Find(line=>!line.Closed && (line[^1]-a).sqrMagnitude<1e-4f);
+
+        // What a line that starts here goes on from.
+        internal Look Origin(Vector2 a,Vector2 ahead)
+        {
+            if (Reaching(a) is not { } run) return new Look(Hash(a),0,0,0,true);
+            var last=run.Tip.Cuts[^1];
+            var back=last.B-last.A;
+            bool turn=BattleMath.Angle(back,ahead)>BayTurn;
+            return new Look(run.Seed,last.Key+1,last.Bay+(turn ? 1 : 0),turn ? 0 : last.Along+back.magnitude,turn);
+        }
+        internal const float BayTurn=12;
+
+        // The work is over. What nobody has met gets its round end.
+        internal void Settle(Assignment job)
+        {
+            foreach (var run in lines)
+            {
+                if (run.Job!=job) continue;
+                run.Job=null;
+                if (!run.Behind && !run.Ahead) continue;
+                run.Behind=run.Ahead=false;
+                foreach (var batch in Batches)
+                {
+                    if (batch.Cuts[0].Run!=run) continue;
+                    foreach (var cut in batch.Cuts)
+                        if (cut.Index==0 || cut.Index==run.Count-2) { cut.Revision++; batch.Revision++; }
+                }
+            }
+        }
+
+        internal void Add(Vector2 a,Vector2 b,int front,bool deferBanks=false,Dug dug=null)
         {
             if ((b-a).sqrMagnitude<1e-6f) return;
-            var run=Line.Continuation(lines,a);
-            if (run==null)
-            {
-                run=new Line();
-                run.Begin(a,front);
-                lines.Add(run);
-            }
+            var run=Reaching(a);
+            var look=dug?.Look ?? Origin(a,b-a);
+            if (run==null) lines.Add(run=new Line(a,look.Seed,front) { Behind=dug?.Behind==true });
             a=run[^1];
             if ((b-a).sqrMagnitude<1e-6f) return;
             int index=run.Count-1;
             run.Append(b);
-            int before=steps.Count;
+            var low=Vector2.Min(a,b);
+            var high=Vector2.Max(a,b);
+            var added=new Cut { Run=run,Index=index,Mid=(a+b)*.5f,Reach=(b-a).magnitude*.5f+JoinRadius,Pending=true,
+                Key=look.Key,Bay=look.Bay,BayStart=look.Turn,Along=look.Along };
+            if (dug!=null)
+            {
+                run.Job=dug.Job;
+                run.Ahead=dug.Ahead;
+                if (dug.ByHand) added.Since=dug.Tick;
+            }
+            if (run.Tip==null || run.Tip.Cuts.Count==ChunkCuts)
+                Batches.Add(run.Tip=new Batch { Low=low,High=high });
+            var tip=run.Tip;
+            tip.Cuts.Add(added);
+            tip.Include(added);
+            var next=dug==null ? null : lines.Find(line=>line!=run && line.Job==dug.Job && line[0].Equals(b));
+            if (next!=null)
+            {
+                foreach (var batch in Batches)
+                {
+                    if (batch.Cuts[0].Run!=next) continue;
+                    foreach (var cut in batch.Cuts) (cut.Run,cut.Index)=(run,cut.Index+index+1);
+                }
+                run.Weld(next);
+                lines.Remove(next);
+            }
+            // The steps stand on ground that this cut lowers.
+            foreach (var step in Steps)
+                if (Battlefield.DistanceToLine(step.Foot,a,b)<=CutReach+(step.Sill-step.Foot).magnitude) step.Batch.Revision++;
+            int before=Steps.Count;
             if (run.Closed && index+1==Skirmish.PostRingSides)
                 foreach (var hub in map.TrenchHubs)
                 {
-                    if (hub.Plan.Type!=Works.Outpost || Mathf.Abs((hub.Center-b).magnitude-Skirmish.PostRadius)>.01f) continue;
+                    if (!hub.Plan.Ring || Mathf.Abs((hub.Center-b).magnitude-Skirmish.PostRadius)>.01f) continue;
+                    // The clockwise ring has an outward lip all the way
+                    // around. Open the inner wall at the deck's steps.
                     run.Ring=true;
                     run.Front=1;
-                    var foot=hub.Sill(0);
-                    run.Openings.Add(foot);
-                    steps.Add((foot,hub.Center+hub.Normal(0)*1.1f,StepWidth));
+                    AddStep(tip,hub.Sill(0),hub.Center+hub.Normal(0)*1.1f);
                     break;
                 }
-            var low=Vector2.Min(a,b);
-            var high=Vector2.Max(a,b);
-            var added=new Cut { Run=run,Index=index,Mid=(a+b)*.5f,Reach=(b-a).magnitude*.5f+JoinRadius };
-            if (Batches.Count==0 || Batches[^1].Cuts.Count==ChunkCuts || Batches[^1].Cuts[^1].Run!=run)
-                Batches.Add(new Batch { Low=low,High=high });
-            Batches[^1].Cuts.Add(added);
-            Batches[^1].Include(added);
-            bool single=pending.Count==0 && !run.Closed;
+            bool single=pending.Count==0 && !run.Closed && next==null;
             Refresh(a,b,added);
-            foreach (var hub in map.TrenchHubs) Connect(hub,added);
+            pending.Add((tip,added));
+            foreach (var hub in map.TrenchHubs) Connect(hub,tip,added);
             RefreshSteps(before);
-            if (!deferBanks) Flush(single && steps.Count==before && run.Openings.Count==0 ? added : null);
+            if (!deferBanks) Flush(single && Steps.Count==before && run.Openings.Count==0 ? added : null);
         }
 
         // Rings and entrances are dug synchronously. Survey each affected bank once after the last cut.
-        internal void Flush() => Flush(null);
-
-        void Flush(Cut extension)
+        internal void Flush(Cut extension=null)
         {
             foreach (var (batch,cut) in pending)
             {
                 cut.Pending=false;
-                Survey(cut,extension);
+                if (Survey(cut,extension))
+                {
+                    cut.Revision++;
+                    batch.Revision++;
+                }
                 batch.Include(cut);
+                batch.Surveyed=batch.Cuts.Count;
             }
             pending.Clear();
         }
@@ -265,12 +476,16 @@ namespace Siltline
             var ring=run!=null && run.Ring ? run : null;
             foreach (var batch in Batches)
             {
-                if (batch.Cuts[0].Run!=ring && !batch.Near(low,high)) continue;
-                foreach (var cut in batch.Cuts)
+                // New cuts already await their first survey. Only a different run can add a join.
+                var other=batch.Cuts[0].Run;
+                // Two stretches of one work are welded once they meet. They never open each other's banks.
+                bool joining=added!=null && other!=run && (run.Job==null || other.Job!=run.Job);
+                int count=joining ? batch.Cuts.Count : batch.Surveyed;
+                if (count==0 || other!=ring && !batch.Near(low,high)) continue;
+                for (int i=0;i<count;i++)
                 {
-                    // A deferred cut can gain another opening before its survey.
-                    var other=cut.Run;
-                    if (added!=null && other!=run)
+                    var cut=batch.Cuts[i];
+                    if (joining)
                     {
                         var start=cut.A;
                         var end=cut.B;
@@ -286,65 +501,77 @@ namespace Siltline
             }
         }
 
-        void Survey(Cut cut,Cut extension)
+        // Everything dug close enough to take a piece of this cut's banks.
+        internal void Around(Cut cut,List<(Vector2 a,Vector2 b,float width)> nearby)
+        {
+            nearby.Clear();
+            var pad=Vector2.one*cut.Reach;
+            var low=cut.Mid-pad;
+            var high=cut.Mid+pad;
+            foreach (var batch in Batches)
+                if (batch.Near(low,high))
+                    foreach (var other in batch.Cuts)
+                        if (other!=cut && Battlefield.DistanceToLine(cut.Mid,other.A,other.B)<=cut.Reach)
+                            nearby.Add((other.A,other.B,CrestOuter));
+            foreach (var hub in map.TrenchHubs)
+                if (hub.Gun && hub.Floor is var floor && Battlefield.DistanceToLine(cut.Mid,floor.a,floor.b)<=cut.Reach) nearby.Add(floor);
+            foreach (var step in Steps)
+                if (Battlefield.DistanceToLine(cut.Mid,step.Foot,step.Sill)<=cut.Reach) nearby.Add((step.Foot,step.Sill,StepWidth));
+        }
+
+        // False when this cut is certain to be as it was.
+        bool Survey(Cut cut,Cut extension)
         {
             var run=cut.Run;
             int i=cut.Index;
             var a=cut.A;
             var b=cut.B;
             Debug.Assert(cut.Mid.Equals((a+b)*.5f));
-            float length=(b-a).magnitude;
-            var dir=(b-a)/length;
-            var left=Vector2.Perpendicular(dir);
-            var start=run.Joint(i).bank;
-            var end=run.Joint(i+1).bank;
-            if (start==default) start=left;
-            if (end==default) end=left;
-            float ReadBank(int side)
-            {
-                float span=length+Vector2.Dot(end-start,dir)*side*LipHalf;
-                if (span>0) FindRibs(a,b,start*side,end*side,span,nearby,null,ribs,exposed);
-                return span;
-            }
+            var bank=new BankSection(cut);
 
             // Only the old tip gained a mitre. Farther back on an open run, a single
-            // extension can change the bags only by cutting one of the sampled ribs.
+            // extension can change it only by cutting one of the sampled ribs, or the round
+            // of earth at its start.
             if (extension!=null && run==extension.Run && i+1<extension.Index)
             {
-                nearby.Clear();
-                nearby.Add((extension.A,extension.B,CrestOuter));
-                bool Intact(int side) => ReadBank(side)<=0 || exposed.Count==1 && exposed[0]==(0,ribs.Count-1);
-                if (Intact(-1) && Intact(1)) return;
-            }
-            run.Mid=cut.Mid;
-            run.Reach=BankReach(length,start,end);
-            var pad=Vector2.one*run.Reach;
-            var low=run.Mid-pad;
-            var high=run.Mid+pad;
-            nearby.Clear();
-            foreach (var batch in Batches)
-                if (batch.Near(low,high))
-                    foreach (var other in batch.Cuts)
+                var from=extension.A;
+                var to=extension.B;
+                bool Intact(int side)
+                {
+                    float span=bank.Span(side);
+                    if (span<=0) return true;
+                    int count=RibCount(span);
+                    var first=bank.Start*side;
+                    var last=bank.End*side;
+                    for (int j=0;j<=count;j++)
                     {
-                        if (other==cut) continue;
-                        var from=other.A;
-                        var to=other.B;
-                        if (Battlefield.DistanceToLine(run.Mid,from,to)<=run.Reach) nearby.Add((from,to,CrestOuter));
+                        var (at,edge)=Rib(a,b,first,last,j,count);
+                        // From the crest out to the loose toe.
+                        if (Undercut(at+edge*(LipHalf+Spill*.5f),from,to,CrestOuter+Spill*.5f*edge.magnitude)) return false;
                     }
-            foreach (var step in steps)
-                if (Battlefield.DistanceToLine(run.Mid,step.a,step.b)<=run.Reach) nearby.Add(step);
+                    return true;
+                }
+                bool rounded=i==0 || cut.Entry.bank==default;
+                if (!(rounded && Undercut(a,from,to,LipHalf+Spill+CrestOuter)) && Intact(-1) && Intact(1)) return false;
+            }
+            float reach=BankReach(bank.Length,bank.Start,bank.End);
+            cut.Reach=run.Ring ? Mathf.Max(reach,RingReach(bank.Length)) : reach;
+            Around(cut,nearby);
 
             next.Clear();
             for (int side=-1;side<=1;side+=2)
             {
-                float span=ReadBank(side);
+                bool front=side==run.Front;
+                if (front && run.Ring && RingGap(i)) continue;
+                float span=bank.Span(side);
                 if (span<=0) continue;
+                FindRibs(a,b,bank.Start*side,bank.End*side,span,nearby,ribs,exposed);
                 foreach (var (first,last) in exposed)
                 {
                     float from=(float)first/(ribs.Count-1), to=(float)last/(ribs.Count-1);
-                    if (run.Ring && side==run.Front)
+                    if (run.Ring && front)
                     {
-                        RingRim(next,map,run,a,b,left*side,i,from,to);
+                        RingRim(cut,bank.Left*side,from,to);
                         continue;
                     }
                     crest.Clear();
@@ -355,11 +582,11 @@ namespace Siltline
                         var p=at+edge*lip.width;
                         crest.Add(p.World(map.RootHeight(p,lip.height)));
                     }
-                    Parapet(next,crest,run,dir,left*side,span*(to-from),side==run.Front,i,side);
+                    Parapet(cut,bank,from,to,side);
                 }
             }
-            cut.Reach=run.Ring ? Mathf.Max(run.Reach,RingReach(length)) : run.Reach;
             map.SetBank(cut,next);
+            return true;
         }
 
         internal static uint Hash(Vector2 p) =>
@@ -377,7 +604,7 @@ namespace Siltline
 
         internal static Vector2 Rotate(Vector2 v, float radians)
         {
-            float c = Mathf.Cos(radians), s = Mathf.Sin(radians);
+            float c = BattleMath.Cos(radians), s = BattleMath.Sin(radians);
             return new Vector2(v.x*c-v.y*s,v.x*s+v.y*c);
         }
 
@@ -405,33 +632,38 @@ namespace Siltline
         internal static bool Undercut(Vector2 rim,Vector2 a,Vector2 b,float width) =>
             (rim-Battlefield.NearestOnLine(rim,a,b)).sqrMagnitude < width*width;
 
-        // Keep only points that a later cut could still take away.
-        internal static bool Uncut(Vector2 point,List<(Vector2 a,Vector2 b,float width)> nearby,List<Vector2> rims)
+        internal static bool Uncut(Vector2 point,List<(Vector2 a,Vector2 b,float width)> nearby)
         {
             foreach (var (a,b,width) in nearby)
                 if (Undercut(point,a,b,width)) return false;
-            rims?.Add(point);
             return true;
+        }
+
+        static int RibCount(float span) => Mathf.Max(1,Mathf.RoundToInt(span/.32f));
+
+        static (Vector2 at,Vector2 edge) Rib(Vector2 a,Vector2 b,Vector2 start,Vector2 end,int i,int count)
+        {
+            if (i==count) return (b,end);
+            float t=(float)i/count;
+            return (Vector2.Lerp(a,b,t),Vector2.Lerp(start,end,t));
         }
 
         // Check the same ribs the bank will use. A junction can expose
         // either end of a bank, including only part of a rounded corner.
         internal static void FindRibs(Vector2 a,Vector2 b,Vector2 start,Vector2 end,float span,
-            List<(Vector2 a,Vector2 b,float width)> nearby,List<Vector2> rims,
+            List<(Vector2 a,Vector2 b,float width)> nearby,
             List<(Vector2 at,Vector2 edge)> ribs,List<(int first,int last)> exposed)
         {
             exposed.Clear();
             ribs.Clear();
             bool rounded=a==b;
-            int count=Mathf.Max(1,Mathf.RoundToInt(span/.32f)), first=-1;
+            int count=RibCount(span), first=-1;
             for (int i=0;i<=count;i++)
             {
-                float t=(float)i/count;
-                var at=i==count ? b : Vector2.Lerp(a,b,t);
-                var edge=i==count ? end : Vector2.Lerp(start,end,t);
+                var (at,edge)=Rib(a,b,start,end,i,count);
                 if (rounded && i!=0 && i!=count) edge.Normalize();
                 ribs.Add((at,edge));
-                bool clear=Uncut(at+edge*LipHalf,nearby,rims);
+                bool clear=Uncut(at+edge*LipHalf,nearby);
                 if (clear)
                 {
                     if (first<0) first=i;
@@ -446,13 +678,20 @@ namespace Siltline
         internal static (float width,float height) Crest(uint seed,int key) =>
             (CrestOuter-Roll(seed,key,764)*.09f,LipRise+(Roll(seed,key,765)-.5f)*.12f);
 
-        // Three staggered courses on the same four arcs as the preview.
-        // Follow the crest, keeping the landing axes free even before a spur arrives.
-        internal static void RingRim(List<Sack> result,Battlefield field,Line run,Vector2 a,Vector2 b,Vector2 outward,int i,float from,float to)
+        static bool RingGap(int i)
         {
             const int quarter=Skirmish.PostRingSides/4;
-            if (i%quarter>=quarter-2) return;
-            var dir=(b-a).normalized;
+            return i%quarter>=quarter-2;
+        }
+
+        // Three staggered courses on the same four arcs as the preview.
+        // Follow the crest, keeping the landing axes free even before a spur arrives.
+        void RingRim(Cut cut,Vector2 outward,float from,float to)
+        {
+            var run=cut.Run;
+            int i=cut.Index;
+            var chord=cut.B-cut.A;
+            var dir=chord.normalized;
             for (int row=0;row<3;row++)
             for (int k=0;k<2;k++)
             {
@@ -464,57 +703,58 @@ namespace Siltline
                 float t=k*.5f+(row==1 ? 0 : .25f);
                 if (t<from || t>to) continue;
                 float lip=LipHalf-.035f*row;
-                var spot=(a+b)*.5f+(b-a)*((t-.5f)*(1+lip/Skirmish.PostRadius))+outward*lip;
+                var spot=cut.Mid+chord*((t-.5f)*(1+lip/Skirmish.PostRadius))+outward*lip;
                 if (run.Open(spot,1.15f)) continue;
                 int piece = (int)Hash(spot);
-                float y=field.DugHeight(spot)+.064f+row*.146f;
+                float y=map.DugHeight(spot)+.064f+row*.146f;
                 var along=Rotate(dir,(Roll(run.Seed,i,220+row*2+k)-.5f)*.12f);
-                result.Add(new Sack(spot.World(y),along,.34f,0,.081f,.205f,piece));
+                next.Add(new Sack(spot.World(y),along,.34f,0,.081f,.205f,piece));
             }
         }
 
-        // Space bags along the actual crest. Inside a bend there is less room,
-        // and outside it the bank runs farther than the centreline.
-        internal static void Parapet(List<Sack> result,List<Vector3> crest,Line run, Vector2 dir, Vector2 outward, float length, bool front, int i, int side)
+        // Bags lie closed along the crest that faces the enemy: a course across it, and on that a second one along it
+        // that comes and goes. A few loose ones lie on the rear. They count from the start of the bay, so a line dug in
+        // short pieces gets the same row as one dug by the metre.
+        void Parapet(Cut cut,in BankSection bank,float from,float to,int side)
         {
-            const float half = .27f;
-            if (length < half) return;
+            const float half=.27f, headers=.24f, pitch=.46f, stretch=1.4f, LevelTop=.44f;
+            var run=cut.Run;
+            bool front=side==run.Front;
+            float along=cut.Along, length=bank.Length, span=bank.Span(side);
+            var outward=bank.Left*side;
+            float runs=along+length+(cut.Index==run.Count-2 && !run.Closed ? 0 : half);
             Vector3 OnBank(float t)
             {
-                float p = Mathf.Clamp01(t)*(crest.Count-1);
-                int j = Mathf.Min((int)p,crest.Count-2);
-                return Vector3.Lerp(crest[j],crest[j+1],p-j);
+                float p=Mathf.Clamp01((t-from)/(to-from))*(crest.Count-1);
+                int j=Mathf.Min((int)p,crest.Count-2);
+                return Vector3.LerpUnclamped(crest[j],crest[j+1],p-j);
             }
-
-            int count = front ? Mathf.RoundToInt(length/.52f) : 1;
-            float offset=half/length;
-            var across=outward.World(0);
-            // Break the line into low and built-up stretches. Keep the upper
-            // course supported by both bags below it, including at open ends.
-            bool stacked = front && Roll(run.Seed,i,740) > .38f;
-            Vector3? previous = null;
-            for (int k = 0; k < count; ++k)
+            for (int course=0;course<(front ? 2 : 1);course++)
             {
-                float gap = Roll(run.Seed,i*5+side,700+k);
-                if (gap < (front ? .07f : .55f)) { previous=null; continue; }
-                float t = front ? (k+.5f)/count : Roll(run.Seed,i,710+side);
-                var spot = OnBank(t)+across*((Roll(run.Seed,i,720+k)-.5f)*.1f);
-                if (run.Open(spot.Ground(),1.4f))
+                float start=course==0 ? pitch*.5f : pitch, wide=course==0 && front ? headers : half;
+                for (int n=Mathf.CeilToInt((along-start)/pitch);n*pitch+start<along+length;n++)
                 {
-                    previous = null;
-                    continue;
+                    if (n<0) continue;
+                    float place=n*pitch+start, t=(place-along)/length;
+                    int lot=cut.Bay*4099+n;
+                    // Keep off the edge of a junction, and never lay the upper one over an end.
+                    float room=course==0 ? half : half+pitch*.5f;
+                    if (from>0 && (t-from)*span<room || to<1 && (to-t)*span<room || t<from || t>to ||
+                        course==1 && place+pitch*.5f>runs) continue;
+                    // Low and built-up stretches take turns.
+                    int patch=cut.Bay*4099+Mathf.FloorToInt(place/stretch);
+                    if (course==1 && (Roll(run.Seed,patch,740)<.35f || Roll(run.Seed,lot,741)<.08f) ||
+                        !front && (Roll(run.Seed,patch,742)<.45f || Roll(run.Seed,lot,743)<.25f)) continue;
+                    var spot=OnBank(t);
+                    if (run.Open(spot.Ground(),1.4f+(course==0 ? 0 : pitch*.5f))) continue;
+                    float reach=half/length, tilt=(OnBank(t+reach).y-OnBank(t-reach).y)*.5f;
+                    spot+=(outward*((Roll(run.Seed,lot,720+course)-.5f)*.1f)).World(course==0 ? .05f : .165f);
+                    // They level the upper course, so that everybody can see over it.
+                    if (course==1) spot.y=Mathf.Min(spot.y,map.RootHeight(spot.Ground(),LevelTop)-.062f-Mathf.Abs(tilt));
+                    var way=Rotate(bank.Direction,(Roll(run.Seed,lot,730+course)-.5f)*.3f);
+                    next.Add(new Sack(spot,way,wide,tilt*wide/half,course==0 ? .065f : .062f,
+                        course==0 && front ? headers : .15f,(int)Hash(spot.Ground())+course));
                 }
-                int piece = (int)Hash(spot.Ground());
-                float yaw = (Roll(run.Seed,i,730+k)-.5f)*.35f;
-                float tilt = (OnBank(t+offset).y-OnBank(t-offset).y)*.5f;
-                result.Add(new Sack(spot+Vector3.up*.06f,Rotate(dir,yaw),half,tilt,.065f,.15f,piece));
-                if (stacked && previous is Vector3 before)
-                {
-                    var upper = (before+spot)*.5f+(outward*.04f).World(.18f);
-                    if (!run.Open(upper.Ground(),1.4f))
-                        result.Add(new Sack(upper,Rotate(dir,(Roll(run.Seed,i,750+k)-.5f)*.3f),.26f,(spot.y-before.y)*.5f,.062f,.145f,piece+1));
-                }
-                previous = spot;
             }
         }
     }

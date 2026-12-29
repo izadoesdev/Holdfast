@@ -29,50 +29,46 @@ namespace Siltline
                     if (!InSight.Contains(key) || !sightings.TryGetValue(key,out f) || !CurrentPose(f)) continue;
                 }
                 if (!f.Shown || f.Vehicle==null || f.Renderers[0] is not MeshRenderer paint) continue;
-                if (!ewMast) (ewMast,ewHead)=kit.EwArray();
+                if (!ewMast) (ewMast,ewHead)=EwArray(kit);
                 paint.GetPropertyBlock(fade);
-                var draw=new RenderParams(paint.sharedMaterial) {
+                // The mast uses the construction atlas even when the carrier fades.
+                var draw=new RenderParams(SeeThrough(paint.sharedMaterial) ? Thin(WorksPaint) : WorksPaint) {
                     matProps=fade, rendererShaderUserValue=paint.GetShaderUserValue(),
                     receiveShadows=true, shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.On
                 };
 
-                // Rear roof at local +1.9 m on the three chassis. Extend the sleeve before the head.
-                float roof=f.Vehicle.Spec.Model switch { "AFV"=>2.57f, "RivalAFV"=>2.4f, _=>2.37f };
+                var foot=f.Vehicle.Model.Jammer;
                 float travel=Mathf.Clamp01(1+(Mathf.Min(now,jam.End)-jam.Online)/Skirmish.JamDeploy)-
                     Mathf.Max(0,(now-jam.End)/Skirmish.JamDeploy);
-                float sleeve=Mathf.SmoothStep(-.7f,.84f,travel*1.6f);
-                float head=sleeve+Mathf.SmoothStep(0,.74f,(travel-.4f)/.6f);
-                var mount=f.Body.localToWorldMatrix*Matrix4x4.Translate(new Vector3(0,roof,1.9f));
-                Graphics.RenderMesh(draw,ewMast,0,mount*Matrix4x4.Translate(Vector3.up*sleeve));
-                Graphics.RenderMesh(draw,ewHead,0,mount*Matrix4x4.Translate(Vector3.up*head));
+                var mount=f.Body.localToWorldMatrix*Matrix4x4.TRS(foot.position-Vector3.up*ewMast.bounds.min.y,foot.rotation,Vector3.one);
+                Graphics.RenderMesh(draw,ewMast,0,mount);
+                Graphics.RenderMesh(draw,ewHead,0,mount*Matrix4x4.Translate(Vector3.up*Mathf.SmoothStep(0,.74f,travel)));
                 fade.Clear();
             }
         }
 
-        internal sealed partial class ConstructionKit
+        internal static (Mesh,Mesh) EwArray(Blockwork kit)
         {
-            internal (Mesh,Mesh) EwArray()
+            const Tile Enamel=(Tile)53, Armor=(Tile)54, Panel=(Tile)58, Black=(Tile)10;
+            kit.Start();
+            kit.Block(0,Armor,0,-.79f,0,.65f,.21f,.44f);
+            kit.Block(0,Tile.Steel,0,-.36f,0,.132f,.72f,.132f);
+            kit.Block(0,Black,0,-.06f,0,.168f,.09f,.168f);
+            for (int s=-1;s<=1;s+=2)
+                kit.Beam(0,Tile.Alloy,new(s*.27f,-.72f,0),new(0,-.36f,0),.052f,.072f);
+            var mast=Bake(kit,"Radio mast");
+            kit.Start();
+            kit.Block(0,Tile.Alloy,0,-.38f,0,.08f,.8f,.08f);
+            kit.Block(0,Enamel,0,0,0,1.32f,.085f,.115f);
+            kit.Block(0,Armor,0,.04f,0,.34f,.21f,.24f);
+            for (int s=-1;s<=1;s+=2)
             {
-                ResetParts();
-                Block(0,Armor,0,-.79f,0,.65f,.21f,.44f);
-                Block(0,Tile.Steel,0,-.36f,0,.132f,.72f,.132f);
-                Block(0,Black,0,-.06f,0,.168f,.09f,.168f);
-                for (int s=-1;s<=1;s+=2)
-                    Beam(0,Tile.Alloy,new(s*.27f,-.72f,0),new(0,-.36f,0),.052f,.072f);
-                var mast=EndDistrict("Radio mast");
-                ResetParts();
-                Block(0,Tile.Alloy,0,-.38f,0,.08f,.8f,.08f);
-                Block(0,Enamel,0,0,0,1.32f,.085f,.115f);
-                Block(0,Armor,0,.04f,0,.34f,.21f,.24f);
-                for (int s=-1;s<=1;s+=2)
-                {
-                    Block(0,Black,s*.6f,.055f,0,.125f,.17f,.14f);
-                    Block(0,Panel,s*.6f,.344f,0,.085f,.42f,.092f);
-                    Block(0,Tile.Cream,s*.6f,.524f,0,.09f,.034f,.096f);
-                    Block(0,Black,s*.34f,.17f,0,.041f,.34f,.041f);
-                }
-                return (mast,EndDistrict("Antenna array"));
+                kit.Block(0,Black,s*.6f,.055f,0,.125f,.17f,.14f);
+                kit.Block(0,Panel,s*.6f,.344f,0,.085f,.42f,.092f);
+                kit.Block(0,Tile.Cream,s*.6f,.524f,0,.09f,.034f,.096f);
+                kit.Block(0,Black,s*.34f,.17f,0,.041f,.34f,.041f);
             }
+            return (mast,Bake(kit,"Antenna array"));
         }
     }
 
@@ -88,19 +84,19 @@ namespace Siltline
             var origin=SupportScreen(g.Position,ExpandedMap);
             if (g.Role==Role.Drone && g.FlightState!=DroneState.Refitting &&
                 team.CanScout(Game.Ticks,out var pad) && Game.DroneJammed(team,pad))
-                SupportCaption(bounds,origin,"Drone link jammed",accent);
+                SupportCaption(bounds,origin,"Drone link jammed",enemyMark);
             var jam=Game.JammerOf(team);
             if (jam==null || !team.Leader.Mobile) return;
             if (Game.Ticks>=jam.End)
             {
-                SupportCaption(bounds,origin,Phrase("Jammer ready in {0}s",SecondsUntil(jam.Ready)),quiet);
+                SupportCaption(bounds,origin,Join("Jammer ready in ",TimeLabel.Seconds(SecondsUntil(jam.Ready))),muted);
                 return;
             }
             bool setting=Game.Ticks<jam.Online;
-            var tint=setting ? amber : calm;
+            var tint=setting ? white : friendlyMark;
             var arc=SupportRing(bounds,ExpandedMap,jam.Center,Skirmish.JamRadius,tint,setting);
-            string time=Phrase(setting ? "Deploying  /  {0}s" : "Jamming  /  {0}s",SecondsUntil(setting ? jam.Online : jam.End));
-            RangeCaption(bounds,ExpandedMap,arc,"",time,time,tint);
+            string time=Join(setting ? "Deploying · " : "Jamming · ",TimeLabel.Seconds(SecondsUntil(setting ? jam.Online : jam.End)));
+            RangeCaption(bounds,ExpandedMap,arc,"",time,tint);
         }
     }
 }

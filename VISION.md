@@ -116,8 +116,9 @@ recovery and construction options, with limited capacity to take all of them.
 ## Art, sound and interface
 
 - Work at human scale. Use believable proportions, weighted poses, fabric folds,
-  irregular silhouettes, quiet identifying patches, dust and material wear. Remove
-  oversized logos, turquoise paint, exaggerated helmets and toy-like faction colours.
+  irregular silhouettes, dust and material wear. Tell armies apart by the real
+  equipment each country fields, never by team markings. Remove oversized logos,
+  turquoise paint, exaggerated helmets and toy-like faction colours.
 - Ground every scene in a lived-in place. Follow the drainage of the land, vehicle
   tracks, market awnings, courtyards, salt flats, changing soil and scattered
   possessions. Use restrained daylight and atmospheric depth.
@@ -131,7 +132,7 @@ recovery and construction options, with limited capacity to take all of them.
 
 ## What to preserve as the game grows
 
-- **Current battles.** Keep all three factions playable in solo and LAN.
+- **Current battles.** Keep all four armies playable in solo and LAN.
   Two to four players can share an army or compete. Every commander must
   work from public objectives and reports available to that army.
 - **Future work.** Explore named leaders, group-local conversations,

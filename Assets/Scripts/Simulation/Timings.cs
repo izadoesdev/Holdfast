@@ -26,13 +26,15 @@ namespace Siltline
             // (Display, Marks and Hud); Earthworks (terrain rebuilt after
             // digging) and Trenches (trench meshes) are inside Ground; Raising
             // (a new building's model) and Fracturing (a damaged building's
-            // meshes bent) inside Buildings; Counters inside Hud.
+            // meshes bent, its pieces falling) inside Buildings; Front (who holds the ground, for the
+            // haze and both maps) inside Marks; Counters inside Hud. Inside Effects: Lasting (marks, craters, soot, chimneys),
+            // Fires (burning houses and hulls), Pieces (new bursts, and all that flies) and Smoke (its sorting and its points).
             Frame, View, Simulation, Display, SelectionCamera, Ambience, PreGround, Ground, GroundSight, Earthworks, Trenches,
-            Buildings, Raising, Fracturing, Figures, Contacts, Speech, VoiceClips, VoiceEffects, VoiceFilter, VoiceUpload,
-            Preview, FitFeet, Effects, Shake, FieldAudio, AudioFollow, ContactsFoley, Marks, Hud, Counters,
+            Buildings, Raising, Fracturing, Figures, Contacts, Speech,
+            Preview, FinishPoses, Effects, Lasting, Fires, Pieces, Smoke, Shake, FieldAudio, AudioFollow, ContactsFoley, Front, Marks, Hud, Counters,
         }
         public const Part FirstView = Part.Frame;
-        const int Parts = (int)Part.Counters+1;
+        static readonly int Parts = System.Enum.GetValues(typeof(Part)).Length;
 
         public static bool On = System.Array.IndexOf(System.Environment.GetCommandLineArgs(),"-siltline-timings") >= 0;
 
@@ -92,7 +94,6 @@ namespace Siltline
         static long tickWall;
         static int stalls, worstStallAt;
         static double worstStallWall, worstStallCpu;
-        public static int Stalls => stalls;
         // "N ticks waited ..." or null when none did.
         public static string StallReport() => stalls == 0 ? null :
             $"{stalls} ticks waited over {StallMs:F0} ms beyond their CPU time; worst {worstStallWall:F1} ms wall for " +
@@ -217,13 +218,17 @@ namespace Siltline
         internal static long LastNanoseconds(Part part) => latest[(int)part];
         public static double Last(Part part) => LastNanoseconds(part)*ToMs;
         internal static double AtPeakTick(Part part) => peakTick[(int)part]*ToMs;
-        public static int Samples(Part part) => parts[(int)part].Count;
         public static double Max(Part part) => parts[(int)part].Max;
         public static int MaxAt(Part part) => parts[(int)part].MaxAt;
-        public static double Mean(Part part) => parts[(int)part].Mean;
 
-        // The upper edge of the bucket holding the given fraction of samples.
-        public static double Percentile(Part part,double fraction) => parts[(int)part].Percentile(fraction);
+        // The parts of the last tick or frame that took a millisecond or more.
+        internal static string Heavy(Part first,Part last)
+        {
+            var text=new System.Text.StringBuilder();
+            for (var p=first;p<=last;++p)
+                if (LastNanoseconds(p)*ToMs>=1) text.Append(text.Length>0 ? ", " : "").Append(p).Append(' ').Append(Last(p).ToString("F1"));
+            return text.Length>0 ? text.ToString() : "none";
+        }
 
         // "part mean/p99/max(at)" for every part in the range that did any work.
         public static string Report(Part first,Part last)

@@ -7,347 +7,67 @@ namespace Siltline
 {
     // Dug trenches drawn as whole works instead of one repeated piece per metre:
     // duckboards on the floor; walls revetted bay by bay with planks, corrugated
-    // sheet or woven stakes, or left as bare earth; posts at the corners; loose
-    // sandbags along the parapet that faces the enemy and a few on the parados.
+    // sheet or woven stakes, or left as bare earth; posts at the corners; a closed
+    // row of sandbags on the parapet that faces the enemy and a few loose ones on the parados.
     // Each run of joined cuts gets its own seeded look, junctions stay open, and
     // only the stretch where digging goes on is rebuilt.
     public sealed class Trenchworks
     {
-        // The trough Battlefield.Deformation cuts: 1.23 m deep, floor out to
-        // 0.68 m from the line, ground level again at about 1.16 m, and a spoil
-        // lip about 0.2 m high around 1.42 m out.
-        const float Depth = 1.23f, FloorHalf = .66f;
+        // The lining stands just inside the floor cut by the brush.
+        const float Depth=Battlefield.TrenchDepth, FloorHalf=.66f;
+        // The boards stand all but upright, one in nine, and the earth is packed in behind them up to the lip.
+        const float HeadHalf=.80f;
+        internal const float WallFoot=FloorHalf-WallInset, WallHead=HeadHalf-WallInset;
+        const float Foot=Battlefield.CutRadius-Battlefield.DeformationStart, DrawnSpill=Foot-LipHalf;
         internal const float LandingHalfWidth = StepWidth;
 
         enum Revetment { Planks, Sheet, Wattle, Earth }
 
-        sealed class Chunk
+        // One mesh for each batch of the survey. It may be a few frames behind the digging.
+        sealed class Stretch
         {
-            public readonly Mesh Mesh;
-            public readonly List<Vector2> BagPositions = new(32);
-            public readonly List<Vector2> Rims = new(ChunkCuts*16);
-            public bool Dirty;
-            public readonly int First;
-            public int End;
-            Vector2 low, high;
-            public float Reach = JoinRadius;
-
-            public Chunk(Mesh mesh,int first,Vector2 start)
-            {
-                Mesh=mesh;
-                First=End=first;
-                low=high=start;
-            }
-
-            // The mesh can lag behind the cut, including at a new chunk's seam.
-            public void Append(Vector2 point)
-            {
-                ++End;
-                low=Vector2.Min(low,point);
-                high=Vector2.Max(high,point);
-            }
-
-            public bool Overlaps(Vector2 min,Vector2 max,float reach)
-            {
-                // Keep touching edges despite rounding in the line projection.
-                reach+=.001f;
-                return low.x<=max.x+reach && high.x>=min.x-reach &&
-                    low.y<=max.y+reach && high.y>=min.y-reach;
-            }
-
-            public bool Covers(Run run)
-            {
-                for (int i=First;i<End;i++)
-                {
-                    var a=run[i];
-                    var b=run[i+1];
-                    var cut=run.Cuts[i];
-                    if (!Overlaps(a,a,0) || !Overlaps(b,b,0) || Reach<cut.reach ||
-                        cut.first>cut.end || cut.end>Rims.Count ||
-                        (run.Ring && Reach<RingReach((b-a).magnitude))) return false;
-                }
-                return true;
-            }
+            public Batch Batch;
+            public Mesh Mesh;
+            public int Drawn; // The revision of the batch in the mesh.
+            public bool Growing; // Somebody is still lining a metre of it.
+            // Where each cut begins, and last where the steps do. Whatever lies before the
+            // first changed cut stays as it is.
+            public readonly List<(int revision,int laid,int vertices,int indices,int bags,int sacks)> Starts = new(ChunkCuts+1);
+            public readonly List<Vector2> Bags = new(32);
+            public readonly List<(WallLayout.Part part,Matrix4x4 pose)> Sacks = new(48);
+            public readonly List<Step> Steps = new();
         }
 
-        sealed class Run : Line
-        {
-            public readonly List<(int bay,float reach,int first,int end)> Cuts = new();
-            public readonly List<Chunk> Chunks = new();
-            // Where the last cut begins in its mesh, before the end cap and steps.
-            public (int cut,int vertices,int indices,int bags) Tail;
-            public readonly List<(int chunk,Vector2 foot,Vector2 sill,int gunHub)> Steps = new();
-            public int Order;
-        }
-
+        int surveyed;
         readonly Battlefield field;
         readonly Transform parent;
         readonly Material material;
-        readonly List<Run> runs = new List<Run>();
-        readonly HashSet<(Vector2 foot,Vector2 sill)> landings = new();
-        int knownHubs,landingRevision;
-        readonly List<Vector3> positions = new List<Vector3>(8192);
-        readonly List<Vector3> normals = new List<Vector3>(8192);
-        readonly List<Color32> colors = new List<Color32>(8192);
-        readonly List<Vector2> grains = new List<Vector2>(8192);
-        readonly List<int> triangles = new List<int>(16384);
-        readonly List<Vector3> crest = new(12);
-        readonly List<Sack> course=new(8);
+        internal Material Earth => material;
+        readonly List<Stretch> stretches = new();
+        readonly EarthMesh shape = new(8192);
         readonly List<(Vector2 a,Vector2 b,float width)> nearby = new();
         readonly List<(Vector2 at,Vector2 edge)> ribs = new();
         readonly List<(int first,int last)> exposed = new();
-        List<Vector2> rims;
         readonly Dictionary<Vector2Int,List<FieldView.ContactShape>> parapets = new();
-        List<Vector2> laying;
+        readonly Color soil;
 
         public Trenchworks(Battlefield map, Transform root)
         {
             field = map;
             parent = root;
+            soil = Landscape.FreshEarth(map);
             material = new Material(Resources.Load<Shader>("Field/Earthworks")) { name = "Earthworks" };
+            material.SetTexture("_BaseMap",Resources.Load<Texture2D>(Vale.SurveyPath(map.Layout.Id)+"Ground"));
+            material.SetTexture("_Crust",Resources.Load<Texture2D>("Field/Crust"));
+            material.SetFloat("_Urban",map.Layout.Land.Desert ? 0 : 1);
         }
 
         public void Dispose()
         {
-            foreach (var run in runs)
-                foreach (var chunk in run.Chunks) Object.Destroy(chunk.Mesh);
+            foreach (var stretch in stretches) Object.Destroy(stretch.Mesh);
             Object.Destroy(material);
         }
 
-        // One more dug metre. It extends the run it continues, or starts a run,
-        // opening a gap in any trench it starts on or reaches.
-        public void Add(Vector2 a, Vector2 b,int front)
-        {
-            if ((b-a).sqrMagnitude < 1e-6f) return;
-            RefitLandings();
-            var run=Line.Continuation(runs,a);
-            if (run == null)
-            {
-                run=new Run { Order=runs.Count };
-                run.Begin(a,front);
-                runs.Add(run);
-            }
-            // Use the same seam for the clearance checks and the built mesh.
-            a=run[^1];
-            if ((b-a).sqrMagnitude < 1e-6f) return;
-            int cut = run.Count-1;
-            var heading = b-a;
-            int bay = 0;
-            if (cut > 0)
-            {
-                var before = run[cut]-run[cut-1];
-                bay = run.Cuts[cut-1].bay+(Vector2.Angle(before,heading) > 12 ? 1 : 0);
-            }
-            run.Append(b);
-            run.Cuts.Add((bay,0,0,0));
-            int chunk = cut/ChunkCuts;
-            if (run.Chunks.Count <= chunk)
-            {
-                var mesh = new Mesh { name = "Trench works" };
-                mesh.MarkDynamic();
-                var renderer=FieldView.AttachMesh(parent,mesh,material,"Trench works");
-                renderer.shadowCastingMode = ShadowCastingMode.On;
-                run.Chunks.Add(new Chunk(mesh,cut,a));
-            }
-            var tip=run.Chunks[chunk];
-            tip.Append(b);
-            Debug.Assert(tip.End==run.Cuts.Count && tip.Covers(run));
-            Mark(run,chunk);
-            // The cap at the old end comes off.
-            if (chunk > 0 && cut%ChunkCuts == 0) Mark(run,chunk-1);
-            if (run.Closed)
-            {
-                Mark(run,0);
-                if (cut+1==Skirmish.PostRingSides)
-                    foreach (var hub in field.TrenchHubs)
-                    {
-                        if (hub.Plan.Type!=Works.Outpost || Mathf.Abs((hub.Center-b).magnitude-Skirmish.PostRadius)>.01f) continue;
-                        // The clockwise ring has an outward lip all the way
-                        // around. Open the inner wall at the deck's steps.
-                        run.Ring=true;
-                        run.Front=1;
-                        var foot=hub.Sill(0);
-                        AddSteps(run,0,foot,hub.Center+hub.Normal(0)*1.1f);
-                        // The ring can close before any of its meshes have been built.
-                        for (int c=0;c<run.Chunks.Count;c++)
-                        {
-                            var part=run.Chunks[c];
-                            for (int i=part.First;i<part.End;i++)
-                                part.Reach=Mathf.Max(part.Reach,RingReach((run[i+1]-run[i]).magnitude));
-                            Mark(run,c);
-                        }
-                        break;
-                    }
-            }
-            // Either arm can arrive first. A returning cut can take the
-            // bank before its centre reaches the junction.
-            // Steps and ring bags also sit on the half-metre brush lattice.
-            var low=Vector2.Min(a,b);
-            var high=Vector2.Max(a,b);
-            foreach (var other in runs)
-            {
-                foreach (var step in other.Steps)
-                    if (Battlefield.DistanceToLine(step.foot,a,b)<=Landscape.CutReach+(step.sill-step.foot).magnitude)
-                        Mark(other,step.chunk);
-                bool overlaps=false;
-                foreach (var part in other.Chunks)
-                {
-                    if (!part.Overlaps(low,high,part.Reach)) continue;
-                    overlaps=true;
-                    for (int i=part.First;i<part.End;i++)
-                    {
-                        if (other==run && i>=cut-1) break;
-                        var p=other[i];
-                        var q=other[i+1];
-                        if (other!=run)
-                        {
-                            if (cut==0) Join(run,a,other,p,q);
-                            Join(run,b,other,p,q);
-                        }
-                        if (other.Ring && Battlefield.DistanceToLine((p+q)*.5f,a,b)<=RingReach((q-p).magnitude))
-                            Mark(other,i/ChunkCuts);
-                        else RefreshBank(other,i,a,b,CrestOuter);
-                    }
-                }
-                if (other==run || !overlaps) continue;
-                Join(other,other[0],run,a,b);
-                Join(other,other[^1],run,a,b);
-            }
-            for (int i=0;i<knownHubs;i++) Connect(i,run,cut);
-        }
-
-        void RefreshBank(Run run,int i,Vector2 a,Vector2 b,float width)
-        {
-            var part=run.Chunks[i/ChunkCuts];
-            // A queued rebuild already replaces everything after the retained prefix.
-            if (part.Dirty && i>=run.Tail.cut) return;
-            var (_,reach,first,end)=run.Cuts[i];
-            if (first==end || Battlefield.DistanceToLine((run[i]+run[i+1])*.5f,a,b)>reach) return;
-            var edges=part.Rims;
-            for (int j=first;j<end;j++)
-            {
-                if (!Undercut(edges[j],a,b,width)) continue;
-                if (i<run.Tail.cut) run.Tail=default;
-                Mark(run,i/ChunkCuts);
-                return;
-            }
-        }
-
-        // Keep caps and loose details off a join. The actual dug arms
-        // determine which side of each bank is open.
-        void Join(Run branch, Vector2 p, Run trunk, Vector2 a, Vector2 b)
-        {
-            var q = Battlefield.NearestOnLine(p,a,b);
-            if ((p-q).sqrMagnitude > JoinRadius*JoinRadius) return;
-            Opening(trunk,p);
-            Opening(branch,p);
-        }
-
-        void Opening(Run run, Vector2 at)
-        {
-            if (run.Openings.Contains(at)) return;
-            // A new opening can also remove bags and props away from the tested rim.
-            run.Tail=default;
-            run.Openings.Add(at);
-            foreach (var part in run.Chunks)
-            {
-                if (part.Dirty || !part.Overlaps(at,at,part.Reach)) continue;
-                for (int i=part.First;i<part.End;i++)
-                {
-                    float reach = run.Cuts[i].reach;
-                    var mid = (run[i]+run[i+1])*.5f;
-                    if ((at-mid).sqrMagnitude>=reach*reach) continue;
-                    Mark(run,i/ChunkCuts);
-                    break;
-                }
-            }
-        }
-
-        // Only a real cut touching a finished foundation gets steps. Either job
-        // may finish first; a cancelled plan never opens a hole in a wall.
-        void Connect(int index,Run run,int cut=-1)
-        {
-            var hub=field.TrenchHubs[index];
-            // Outposts connect at floor level with a real continuation of the cut.
-            if (hub.Plan.Type==Works.Outpost || !hub.HasLanding) return;
-            float reach=hub.LandingReach;
-            if (cut>=0) { TryCut(cut); return; }
-            foreach (var part in run.Chunks)
-            {
-                if (!part.Overlaps(hub.Center,hub.Center,reach)) continue;
-                for (int i=part.First;i<part.End;i++) TryCut(i);
-            }
-
-            void TryCut(int i)
-            {
-                var a=run[i];
-                if ((hub.Center-a).sqrMagnitude>reach*reach) return;
-                var b=run[i+1];
-                for (int face=0;face<hub.Faces;face++)
-                {
-                    if (hub.ClaimLanding(face,a,b,landings,out var port,out var sill))
-                        AddSteps(run,i/ChunkCuts,port,sill,hub.Entrance==null ? -1 : index);
-                }
-            }
-        }
-
-        void AddSteps(Run run,int chunk,Vector2 foot,Vector2 sill,int gunHub=-1)
-        {
-            Opening(run,foot);
-            run.Steps.Add((chunk,foot,sill,gunHub));
-            Mark(run,chunk);
-            var low=Vector2.Min(foot,sill);
-            var high=Vector2.Max(foot,sill);
-            foreach (var other in runs)
-            foreach (var part in other.Chunks)
-            {
-                if (!part.Overlaps(low,high,part.Reach)) continue;
-                for (int i=part.First;i<part.End;i++) RefreshBank(other,i,foot,sill,LandingHalfWidth);
-            }
-        }
-
-        void RefitLandings()
-        {
-            int revision=field.Banks?.LandingRevision ?? 0;
-            if (landingRevision==revision) return;
-            landingRevision=revision;
-            foreach (var run in runs)
-            for (int i=0;i<run.Steps.Count;i++)
-            {
-                var step=run.Steps[i];
-                if (step.gunHub<0) continue;
-                var sill=field.TrenchHubs[step.gunHub].Sill(0);
-                if (step.sill.Equals(sill)) continue;
-                landings.Remove((step.foot,step.sill));
-                treads.Remove((step.foot,step.sill));
-                landings.Add((step.foot,sill));
-                run.Steps[i]=(step.chunk,step.foot,sill,step.gunHub);
-                // A shorter stair can expose a previously hidden bag, even on a neighbouring run.
-                var low=Vector2.Min(step.foot,step.sill);
-                var high=Vector2.Max(step.foot,step.sill);
-                foreach (var other in runs)
-                foreach (var part in other.Chunks)
-                    if (part.Overlaps(low,high,part.Reach))
-                    {
-                        other.Tail=default;
-                        Mark(other,part.First/ChunkCuts);
-                    }
-            }
-        }
-
-        void Mark(Run run, int chunk)
-        {
-            var part=run.Chunks[chunk];
-            if (part.Dirty) return;
-            part.Dirty = true;
-            // Preserve run/chunk order for ties regardless of which bank changed first.
-            int i=dirty.Count;
-            while (i>0 && (dirty[i-1].run.Order>run.Order ||
-                dirty[i-1].run==run && dirty[i-1].chunk>chunk)) --i;
-            dirty.Insert(i,(run,chunk));
-        }
-
-        readonly List<(Run run,int chunk)> dirty=new();
         readonly System.Diagnostics.Stopwatch clock = new System.Diagnostics.Stopwatch();
         // What one frame may spend rebuilding trench meshes. At least one goes each frame.
         const double FrameMs = .6;
@@ -355,41 +75,71 @@ namespace Siltline
         // Rebuild what changed, nearest the camera first, within a frame's
         // share of time. The ground is already cut, so a stretch whose boards
         // and bags follow a frame or two later shows nothing missing.
-        public void Update(Camera camera = null)
+        public void Update(Camera camera = null,int tick=int.MaxValue)
         {
-            RefitLandings();
-            while (knownHubs<field.TrenchHubs.Count)
+            if (field.Banks is not { } banks) return;
+            now=tick;
+            foreach (var stretch in stretches)
             {
-                foreach (var run in runs) Connect(knownHubs,run);
-                knownHubs++;
+                if (!stretch.Growing) continue;
+                for (int i=0;i<stretch.Starts.Count-1;i++)
+                    if (stretch.Starts[i].laid!=Laid(stretch.Batch.Cuts[i])) stretch.Drawn=-1;
             }
-            if (dirty.Count==0) return;
-            if (dirty.Count==1 || !camera)
+            // A nearby cut can lift the ground under loose earth without touching the boards or posts.
+            // Check one more brush radius beyond the survey, including the flat triangle under the foot.
+            for (;surveyed<field.Cuts.Count;surveyed++)
             {
-                foreach (var (run,chunk) in dirty) Build(run,chunk);
-                dirty.Clear();
-                return;
+                var (a,b,_)=field.Cuts[surveyed];
+                var margin=Vector2.one*Battlefield.CutRadius;
+                var low=Vector2.Min(a,b)-margin;
+                var high=Vector2.Max(a,b)+margin;
+                foreach (var stretch in stretches)
+                {
+                    if (!stretch.Batch.Near(low,high)) continue;
+                    for (int i=0;i<stretch.Starts.Count-1;i++)
+                    {
+                        var cut=stretch.Batch.Cuts[i];
+                        if (Battlefield.DistanceToLine(cut.Mid,a,b)>cut.Reach+Battlefield.CutRadius) continue;
+                        EarthMesh.Cut(stretch.Starts,i+1);
+                        stretch.Drawn=-1;
+                        break;
+                    }
+                }
             }
+            while (stretches.Count<banks.Batches.Count)
+            {
+                var mesh=new Mesh { name="Trench works" };
+                mesh.MarkDynamic();
+                FieldView.AttachMesh(parent,mesh,material,"Trench works").shadowCastingMode=ShadowCastingMode.On;
+                stretches.Add(new Stretch { Batch=banks.Batches[stretches.Count],Mesh=mesh });
+            }
+            var eye=camera ? camera.transform.position.Ground() : default;
             clock.Restart();
-            var eye=camera.transform.position.Ground();
             do
             {
-                int nearest=0;
-                float best = float.MaxValue;
-                for (int i=0;i<dirty.Count;i++)
+                Stretch next=null;
+                float best=float.MaxValue;
+                foreach (var stretch in stretches)
                 {
-                    var (run,chunk)=dirty[i];
-                    float d=(run[run.Chunks[chunk].First]-eye).sqrMagnitude;
+                    if (stretch.Drawn==stretch.Batch.Revision) continue;
+                    float d=(stretch.Batch.Cuts[0].A-eye).sqrMagnitude;
                     if (d>=best) continue;
                     best=d;
-                    nearest=i;
+                    next=stretch;
                 }
-                var next=dirty[nearest];
-                dirty.RemoveAt(nearest);
-                Build(next.run,next.chunk);
+                if (next==null) return;
+                Build(next,banks);
             }
-            while (dirty.Count>0 && clock.Elapsed.TotalMilliseconds<FrameMs);
+            while (!camera || clock.Elapsed.TotalMilliseconds<FrameMs);
         }
+
+        // How many pieces of a hand-dug metre are in place. Whoever opened it lines it from the floor up:
+        // the boards underfoot, the walls, the posts, and the bags course by course.
+        const int Pieces=30;
+        const float Floored=.3f, Walled=.65f;
+        int now=int.MaxValue;
+        int Laid(Cut cut) => (int)(Pieces*Mathf.Clamp01((float)(((long)now-cut.Since)*Skirmish.Step/Laws.LiningSeconds)));
+        static float Share(float laid,float from,float to) => Mathf.Clamp01((laid-from)/(to-from));
 
         static Revetment Style(uint seed, int bay)
         {
@@ -398,195 +148,124 @@ namespace Siltline
         }
 
         // Palette, in sRGB, converted for the linear-space shader.
-        static readonly Color[] timber = { Rgb(122,96,68), Rgb(108,88,64), Rgb(134,110,80), Rgb(98,84,70), Rgb(116,100,84), Rgb(140,116,86) };
-        static readonly Color[] boards = { Rgb(84,70,55), Rgb(76,64,52), Rgb(96,79,60), Rgb(70,61,52) };
+        // Pine after nine months outdoors reflects 29 % of the light (docs/FORMULAS.md). Walls, floor, steps and posts are cut from it.
+        static readonly Color[] wood = { Rgb(175,143,103), Rgb(167,138,103), Rgb(180,147,103), Rgb(162,135,104), Rgb(175,146,110), Rgb(179,144,99) };
         static readonly Color[] sheets = { Rgb(116,112,104), Rgb(104,102,98), Rgb(132,90,60), Rgb(118,80,58), Rgb(96,92,86) };
         static readonly Color[] withies = { Rgb(104,88,64), Rgb(92,76,54), Rgb(114,98,72) };
-        static readonly Color[] bags = { Rgb(146,128,92), Rgb(128,118,84), Rgb(138,122,90), Rgb(116,106,78), Rgb(154,138,102), Rgb(124,110,86) };
-        static readonly Color post = Rgb(86,70,54), soil = Rgb(92,72,54);
 
         static Color Rgb(int r, int g, int b) => new Color(r/255f,g/255f,b/255f).linear;
 
         uint seed;
         int piece;
 
-        Color32 Tone(Color[] palette, float y = Depth, float floor = 0, float vary = .1f)
-        {
-            var c = palette[(int)(Roll(seed,piece+1,7)*palette.Length)%palette.Length];
-            return Tone(c,y,floor,vary);
-        }
+        // What a piece reflects, never how much light reaches it: sun, sky and shadow in the cut are the shader's.
+        Color32 Tone(Color[] palette,float vary=.1f) => Tone(palette[(int)(Roll(seed,piece+1,7)*palette.Length)%palette.Length],vary);
 
-        Color32 Tone(Color c, float y = Depth, float floor = 0, float vary = .1f)
-        {
-            ++piece;
-            float shade = (1-vary+2*vary*Roll(seed,piece,13))*Mathf.Lerp(.5f,1,Mathf.Clamp01((y-floor)/Depth));
-            return (Color32)(c*shade);
-        }
+        Color32 Tone(Color c,float vary=.1f) => c*(1-vary+2*vary*Roll(seed,++piece,13));
 
         Mesh buffered;
 
-        void Build(Run run, int chunk)
+        void Build(Stretch stretch,TrenchBanks banks)
         {
-            int cuts = run.Count-1;
-            var part=run.Chunks[chunk];
-            part.Dirty=false;
-            int from = part.First, to = part.End;
-            Debug.Assert(from==chunk*ChunkCuts && to==Mathf.Min(cuts,from+ChunkCuts));
-            var mesh = part.Mesh;
-            // Opening and RefreshBank discard the prefix when a junction changes it.
-            bool open = !run.Closed;
-            var tail = run.Tail;
-            int kept = 0;
-            if (open && tail.cut > from && tail.cut < to)
-            {
-                // Consecutive metres usually extend the mesh still in these lists.
-                if (buffered!=mesh)
-                {
-                    mesh.GetVertices(positions);
-                    mesh.GetNormals(normals);
-                    mesh.GetColors(colors);
-                    mesh.GetUVs(0,grains);
-                    mesh.GetTriangles(triangles,0);
-                }
-                int trim = positions.Count-tail.vertices;
-                positions.RemoveRange(tail.vertices,trim);
-                normals.RemoveRange(tail.vertices,trim);
-                colors.RemoveRange(tail.vertices,trim);
-                grains.RemoveRange(tail.vertices,trim);
-                triangles.RemoveRange(tail.indices,triangles.Count-tail.indices);
-                from = tail.cut;
-                kept = tail.bags;
-            }
-            else
-            {
-                positions.Clear(); normals.Clear(); colors.Clear(); grains.Clear(); triangles.Clear();
-            }
-            rims=part.Rims;
-            int firstRim=from==part.First ? 0 : run.Cuts[from].first;
-            rims.RemoveRange(firstRim,rims.Count-firstRim);
+            var mesh=stretch.Mesh;
+            var cuts=stretch.Batch.Cuts;
+            var starts=stretch.Starts;
+            int from=0;
+            while (from<starts.Count-1 && starts[from].revision==cuts[from].Revision && starts[from].laid==Laid(cuts[from])) from++;
+            var (_,_,vertices,indices,laid,stacked)=starts.Count>0 ? starts[from] : default;
+            // Consecutive metres usually extend the mesh still in these lists.
+            if (vertices>0 && buffered!=mesh) shape.Read(mesh);
+            shape.Keep(vertices,indices);
             // A new junction can remove part of a parapet. Retire the old
             // contacts together with the mesh, including its upper course.
-            laying=part.BagPositions;
-            for (int j=kept;j<laying.Count;j++)
+            var laying=stretch.Bags;
+            for (int j=laid;j<laying.Count;j++)
             {
                 var point=laying[j];
                 var cell=parapets[Vector2Int.FloorToInt(point)];
                 for (int i=cell.Count-1;i>=0;i--)
                     if (cell[i].At.Equals(point)) { cell.RemoveAt(i); break; }
             }
-            laying.RemoveRange(kept,laying.Count-kept);
-            seed = run.Seed;
-            var start = run.Joint(from);
-            for (int i = from; i < to; ++i)
+            EarthMesh.Cut(laying,laid);
+            EarthMesh.Cut(stretch.Sacks,stacked);
+            if (starts.Count>0) EarthMesh.Cut(starts,from);
+            var run=cuts[0].Run;
+            seed=run.Seed;
+            stretch.Growing=false;
+            foreach (var cut in cuts) stretch.Growing|=Laid(cut)<Pieces;
+            for (int i=from;i<=cuts.Count;i++)
             {
-                if (i == cuts-1) run.Tail = open ? (i,positions.Count,triangles.Count,laying.Count) : default;
-                var end = run.Joint(i+1);
-                Segment(run,i,cuts,start,end);
-                // Prefix cuts can survive a tail rebuild, so never shrink their reach.
-                part.Reach=Mathf.Max(part.Reach,run.Reach);
-                start = end;
+                starts.Add((i<cuts.Count ? cuts[i].Revision : 0,i<cuts.Count ? Laid(cuts[i]) : 0,shape.Points.Count,shape.Triangles.Count,laying.Count,stretch.Sacks.Count));
+                if (i==cuts.Count) break;
+                banks.Around(cuts[i],nearby);
+                Segment(cuts[i],stretch);
             }
-            Debug.Assert(part.Covers(run));
-            foreach (var step in run.Steps)
-                if (step.chunk==chunk) Landing(step.foot,step.sill,run.Ring,step.gunHub<0 ? null : field.TrenchHubs[step.gunHub].Entrance);
-            Upload(mesh);
-            buffered=mesh;
-        }
-
-        void Upload(Mesh mesh)
-        {
-            mesh.Clear();
-            mesh.SetVertices(positions);
-            mesh.SetNormals(normals);
-            mesh.SetColors(colors);
-            mesh.SetUVs(0,grains);
-            mesh.SetTriangles(triangles,0);
-        }
-
-        Vector3 Surface(Vector2 p, float offset) => p.World(Landscape.RootHeight(field,p,offset));
-
-        void Surroundings(Run run,int cut,float reach)
-        {
-            nearby.Clear();
-            run.Reach=reach;
-            foreach (var other in runs)
-            {
-                foreach (var part in other.Chunks)
+            foreach (var step in stretch.Steps)
+                if (!banks.Steps.Contains(step) && treads.Remove(step)) TreadRevision++;
+            stretch.Steps.Clear();
+            foreach (var step in banks.Steps)
+                if (step.Batch==stretch.Batch)
                 {
-                    if (!part.Overlaps(run.Mid,run.Mid,run.Reach)) continue;
-                    for (int i=part.First;i<part.End;i++)
-                    {
-                        if (other==run && i==cut) continue;
-                        var a=other[i];
-                        var b=other[i+1];
-                        if (Battlefield.DistanceToLine(run.Mid,a,b)<=run.Reach) nearby.Add((a,b,CrestOuter));
-                    }
+                    stretch.Steps.Add(step);
+                    Landing(step,run.Ring);
                 }
-                // The landing can extend past its chunk. Its width fits inside the crest allowance.
-                foreach (var step in other.Steps)
-                    if (Battlefield.DistanceToLine(run.Mid,step.foot,step.sill)<=run.Reach)
-                        nearby.Add((step.foot,step.sill,LandingHalfWidth));
-            }
+            shape.Write(mesh);
+            buffered=mesh;
+            stretch.Drawn=stretch.Batch.Revision;
         }
 
-        bool ClearRim(Vector2 point) => Uncut(point,nearby,rims);
-
-        void Exposed(Vector2 a,Vector2 b,Vector2 start,Vector2 end,float span) =>
-            FindRibs(a,b,start,end,span,nearby,rims,ribs,exposed);
+        Vector3 Surface(Vector2 p, float offset) => p.World(field.RootHeight(p,offset));
 
         // The long edges of the slats follow the local grade.
         void Board(Vector2 a, Vector2 b, float offset)
         {
-            var start = Surface(a,offset);
-            var end = Surface(b,offset);
+            var (start,end)=(Surface(a,offset),Surface(b,offset));
             var span = (end-start)*.5f;
             var side = Vector3.Cross(span,Vector3.up).normalized;
-            Block((start+end)*.5f,span,Vector3.Cross(side,span).normalized*.016f,side*.055f,Tone(boards,0),0);
+            Block((start+end)*.5f,span,Vector3.Cross(side,span).normalized*.016f,side*.055f,Tone(wood),Grain.Wood);
         }
 
         // One dug metre: floor, walls and banks, including the rounded end of the cut.
-        void Segment(Run run, int i, int cuts, (Vector2 floor,Vector2 bank) entry, (Vector2 floor,Vector2 bank) exit)
+        void Segment(Cut cut,Stretch stretch)
         {
-            int firstRim=rims.Count;
-            var a = run[i];
-            var b = run[i+1];
-            float length = (b-a).magnitude;
-            var dir = (b-a)/length;
-            var left = Vector2.Perpendicular(dir);
-            var start=entry.bank==default ? left : entry.bank;
-            var end=exit.bank==default ? left : exit.bank;
-            run.Mid = (a+b)*.5f;
-            Surroundings(run,i,BankReach(length,start,end));
-            if (entry.bank==default && (i>0 || run.Closed))
+            var run=cut.Run;
+            int i=cut.Key, last=run.Count-2;
+            float laid=Laid(cut)/(float)Pieces, floor=Share(laid,0,Floored), wall=Share(laid,Floored,Walled), top=Share(laid,Walled,1);
+            var (a,b)=(cut.A,cut.B);
+            var bank=new BankSection(cut);
+            var (dir,left)=(bank.Direction,bank.Left);
+            if (cut.Entry.bank==default && (cut.Index>0 || run.Closed))
             {
-                var incoming = (a-run[i == 0 ? cuts-1 : i-1]).normalized;
+                var incoming = (a-run[cut.Index == 0 ? last : cut.Index-1]).normalized;
                 float outside = Mathf.Sign(Vector2.Dot(incoming,left));
                 RoundBank(a,Vector2.Perpendicular(incoming)*outside,(incoming-dir).normalized,left*outside);
             }
             piece = i*977;
-            int bay = run.Cuts[i].bay;
-            bool bayStart = i == 0 || run.Cuts[i-1].bay != bay;
+            int bay = cut.Bay;
             var style = run.Ring ? Revetment.Planks : Style(run.Seed,bay);
 
             // Duckboards on two runners, a few slats missing or knocked askew.
-            var floorStart=entry.floor==default ? left : entry.floor;
-            var floorEnd=exit.floor==default ? left : exit.floor;
-            for (int side = -1; side <= 1; side += 2)
+            var (floorStart,floorEnd)=(cut.Entry.floor,cut.Exit.floor);
+            if (floorStart==default) floorStart=left;
+            if (floorEnd==default) floorEnd=left;
+            for (int side = -1; side <= 1 && floor>0; side += 2)
             {
                 var p = Surface(a+floorStart*(side*.3f),.035f-Depth);
                 var q = Surface(b+floorEnd*(side*.3f),.035f-Depth);
-                var runner = Tone(boards,0);
-                Course(p,q,Vector3.up*.03f,Vector3.up*.03f,floorStart.World(0)*.04f,floorEnd.World(0)*.04f,runner,runner,0);
+                var runner = Tone(wood);
+                Course(p,q,Vector3.up*.03f,Vector3.up*.03f,floorStart.World(0)*.04f,floorEnd.World(0)*.04f,runner,Grain.Wood);
             }
-            int slats = Mathf.Max(1,Mathf.RoundToInt(length/.25f));
-            for (int s = 0; s < slats; ++s)
+            // They count from the start of the bay, however short the pieces are in which it was dug.
+            const float slat = .25f;
+            for (int s = Mathf.CeilToInt(cut.Along/slat-.5f); (s+.5f)*slat < cut.Along+bank.Length*floor; ++s)
             {
-                if (Roll(seed,i,200+s) < .05f) continue;
-                float t = (s+.5f)/slats;
+                int lot = bay*4099+s;
+                if (Roll(seed,lot,200) < .05f) continue;
+                float t = ((s+.5f)*slat-cut.Along)/bank.Length;
                 var at = Vector2.Lerp(a,b,t);
-                float skew = (Roll(seed,i,300+s)-.5f)*.1f;
+                float skew = (Roll(seed,lot,300)-.5f)*.1f;
                 var across = (Vector2.Lerp(floorStart,floorEnd,t)+dir*skew)*(FloorHalf-.08f);
-                Board(at-across,at+across,.075f-Depth+Roll(seed,i,400+s)*.012f);
+                Board(at-across,at+across,.075f-Depth+Roll(seed,lot,400)*.012f);
             }
 
             bool frontBank=false, backBank=false;
@@ -596,72 +275,62 @@ namespace Siltline
                 bool front = side == run.Front;
                 // Two turns can consume the inside crest of a short chord.
                 // Leave that bank bare instead of folding the wall back.
-                float turn = Vector2.Dot(end-start,dir)*side;
-                float span = length+turn*LipHalf;
+                float turn = bank.Turn*side;
+                float span = bank.Span(side);
                 if (span <= 0) continue;
-                float spill = turn < 0 ? Mathf.Min(Spill,span/-turn) : Spill;
-                Exposed(a,b,start*side,end*side,span);
-                foreach (var (first,last) in exposed)
+                float room = turn < 0 ? span/-turn : float.PositiveInfinity;
+                FindRibs(a,b,bank.Start*side,bank.End*side,span,nearby,ribs,exposed);
+                foreach (var (first,final) in exposed)
                 {
                     var (p,u)=ribs[first];
-                    var (q,v)=ribs[last];
-                    piece = (int)Hash(run.Mid+outward*FloorHalf);
-                    Wall(p,q,u,v,style,i,side,bay);
-                    if (first==0 && (bayStart || i%2 == 0)) Post(p+u*(FloorHalf-.1f),u);
-                    Bank(first,last,spill);
-                    float from=(float)first/(ribs.Count-1), to=(float)last/(ribs.Count-1);
-                    if (first==0 && last==ribs.Count-1)
+                    var (q,v)=ribs[final];
+                    piece = (int)Hash(cut.Mid+outward*FloorHalf);
+                    Wall(p,q,u,v,style,i,side,bay,cut.Along+Vector2.Dot(p-a,dir),wall);
+                    for (int n = Mathf.CeilToInt((cut.Along-.01f)/PostGap); top>0 && n*PostGap < cut.Along+bank.Length-.01f; ++n)
                     {
-                        if (front) frontBank=true;
-                        else backBank=true;
+                        float t = Mathf.InverseLerp(first,final,(n*PostGap-cut.Along)/bank.Length*(ribs.Count-1));
+                        if (t > 0 && t < 1 || t == 0 && first == 0) Post(Vector2.Lerp(p,q,t),Vector2.Lerp(u,v,t));
                     }
-                    course.Clear();
-                    if (run.Ring && front) RingRim(course,field,run,a,b,outward,i,from,to);
-                    else Parapet(course,crest,run,dir,outward,span*(to-from),front,i,side);
-                    foreach (var bag in course)
-                    {
-                        piece=bag.Piece;
-                        LayBag(bag.At,bag.Along,bag.Half,bag.Tilt,bag.Rise,bag.Width);
-                    }
+                    Bank(first,final,room);
+                    if (first!=0 || final!=ribs.Count-1) continue;
+                    if (front) frontBank=true;
+                    else backBank=true;
                 }
             }
-            if (bayStart && (!run.Ring || i%(Skirmish.PostRingSides/4)==1) && !run.Open(a,1.6f))
-                Props(run,i,a,dir,left,frontBank,backBank);
-            if (!run.Closed)
-            {
-                if (i == 0 && !run.Open(a,.6f)) RoundBank(a,left,-dir,-left);
-                if (i == cuts-1 && !run.Open(b,.6f)) RoundBank(b,-left,dir,left);
-            }
-            run.Cuts[i]=(bay,run.Reach,firstRim,rims.Count);
+            // A bag rests on the ones before it.
+            for (int k=0;k<cut.Bags.Count*top;k++) LayBag(cut.Bags[k],stretch);
+            if (top>=1 && cut.BayStart && (!run.Ring || i%(Skirmish.PostRingSides/4)==1) && !run.Open(a,1.6f))
+                Props(cut,bank,stretch,frontBank,backBank);
+            if (run.Closed) return;
+            // Where a neighbour digs towards him, the end stays open for him.
+            if (cut.Index==0 && !run.Behind && !run.Open(a,.6f)) RoundBank(a,left,-dir,-left);
+            if (cut.Index==last && !run.Ahead && !run.Open(b,.6f)) RoundBank(b,-left,dir,left);
         }
 
-        // The narrowing cut admits much less sky at the foot. Shade the actual
-        // edges of each course so the gradient follows the bank even on a slope.
-        static Color32 Exposure(Color tint, float height) => tint*(.26f+1.08f*height*height);
+        const float PostGap=2; // The boards are four metres long and staggered by half.
 
         // The floor and crest have different runs around a bend. Interpolate
         // between their four actual heights, never a single slope for both ends.
-        void Wall(Vector2 a, Vector2 b, Vector2 start, Vector2 end, Revetment style, int i, int side, int bay)
+        void Wall(Vector2 a, Vector2 b, Vector2 start, Vector2 end, Revetment style, int i, int side, int bay, float along, float raised)
         {
-            var lowA = Surface(a+start*(FloorHalf-WallInset),-Depth);
-            var lowB = Surface(b+end*(FloorHalf-WallInset),-Depth);
-            var highA = Surface(a+start*(TopHalf-WallInset),-.03f);
-            var highB = Surface(b+end*(TopHalf-WallInset),-.03f);
+            var lowA = Surface(a+start*WallFoot,-Depth);
+            var lowB = Surface(b+end*WallFoot,-Depth);
+            var highA = Surface(a+start*WallHead,-.03f);
+            var highB = Surface(b+end*WallHead,-.03f);
             var forward = (b-a).normalized.World(0);
-            var slopeA = highA-lowA;
-            var slopeB = highB-lowB;
-            var inA = -start.World(0);
-            var inB = -end.World(0);
+            var (slopeA,slopeB)=(highA-lowA,highB-lowB);
+            var (inA,inB)=(-start.World(0),-end.World(0));
             float length = Vector3.Dot((highB-highA+lowB-lowA)*.5f,forward);
-            float floor = (lowA.y+lowB.y)*.5f;
             switch (style)
             {
                 case Revetment.Planks:
                 {
                     // A board now and then has gone, and the rest sag a little.
                     const int rows = 4;
+                    // Boards come four metres long. They meet on a post, every second row two metres on.
+                    const float board = 4;
                     int keyA=(int)Hash(a)*side, keyB=(int)Hash(b)*side;
-                    for (int r = 0; r < rows; ++r)
+                    for (int r = 0; r < rows*raised; ++r)
                     {
                         if (Roll(seed,i*7+side,520+r) < .07f) continue;
                         float t = (r+.5f)/rows;
@@ -673,64 +342,67 @@ namespace Siltline
                         }
                         var p = lowA+slopeA*t+Offset(keyA,inA);
                         var q = lowB+slopeB*t+Offset(keyB,inB);
-                        // A plank keeps its colour and grain between bends, even
-                        // across mesh boundaries or a missing neighbouring board.
-                        piece = side*(1+bay*rows+r);
-                        Color plank = Tone(timber);
-                        Course(p,q,slopeA*(.47f/rows),slopeB*(.47f/rows),inA*.022f,inB*.022f,
-                            Exposure(plank,r/(float)rows),Exposure(plank,(r+1f)/rows),0);
+                        float from = along+r%2*board*.5f, to = from+length;
+                        for (int n = Mathf.FloorToInt((from+.01f)/board); n*board < to-.01f; ++n)
+                        {
+                            // A board keeps its colour, grain and lie from end to end, even across
+                            // mesh boundaries or a missing neighbour. Its ends don't quite touch the next.
+                            piece = side*(1+(bay*61+n)*rows+r);
+                            var lie = Vector3.up*((Roll(seed,piece,19)-.5f)*.024f);
+                            var plank = Tone(wood);
+                            float first = Mathf.Max(0,(n*board+.005f-from)/length), final = Mathf.Min(1,((n+1)*board-.005f-from)/length);
+                            Course(Vector3.Lerp(p,q,first)+lie,Vector3.Lerp(p,q,final)+lie,
+                                Vector3.Lerp(slopeA,slopeB,first)*(.47f/rows),Vector3.Lerp(slopeA,slopeB,final)*(.47f/rows),
+                                Vector3.Lerp(inA,inB,first)*.022f,Vector3.Lerp(inA,inB,final)*.022f,plank,Grain.Wood);
+                        }
                     }
                     break;
                 }
                 case Revetment.Sheet:
                 {
                     // Whole waves meet in a trough at both ends of every sheet.
-                    Color tint = Tone(sheets,vary:.06f);
-                    var bottom = Exposure(tint,0);
-                    var upper = Exposure(tint,.97f);
+                    var tint = Tone(sheets,.06f);
                     int ridges = 2*Mathf.Max(1,Mathf.RoundToInt(length/.15f));
                     var p = lowA+inA*.03f;
                     var q = p+slopeA*.97f;
-                    for (int k = 1; k <= ridges; ++k)
+                    for (int k = 1; k < ridges*raised+1; ++k)
                     {
                         float t = (float)k/ridges;
                         var shift = Vector3.Lerp(inA,inB,t)*(k%2 == 0 ? .03f : .058f);
                         var next = Vector3.Lerp(lowA,lowB,t)+shift;
                         var top = next+Vector3.Lerp(slopeA,slopeB,t)*.97f;
-                        Panel(p,next,top,q,bottom,new Vector2((k-1)*length/ridges,2),new Vector2(t*length,2),upper);
-                        p = next;
-                        q = top;
+                        Panel(p,next,top,q,tint,(k-1)*length/ridges,t*length);
+                        (p,q)=(next,top);
                     }
                     break;
                 }
                 case Revetment.Wattle:
                 {
                     int stakes = Mathf.Max(1,Mathf.RoundToInt(length/.42f));
-                    for (int k = 0; k < stakes; ++k)
+                    for (int k = 0; k < stakes && raised>0; ++k)
                     {
                         float t = (k+.5f)/stakes;
                         var slope = Vector3.Lerp(slopeA,slopeB,t);
                         var inward = Vector3.Cross(slope,forward).normalized;
                         var c = Vector3.Lerp(lowA,lowB,t)+slope*.52f+Vector3.Lerp(inA,inB,t)*.05f;
-                        Block(c,slope*.56f,forward*.025f,inward*.025f,Tone(withies,c.y,floor),3);
+                        Block(c,slope*.56f,forward*.025f,inward*.025f,Tone(withies),Grain.Wood);
                     }
-                    for (int r = 0; r < 6; ++r)
+                    for (int r = 0; r < 6*raised; ++r)
                     {
                         float t = (r+.5f)/6;
                         var p = lowA+slopeA*t+inA*(.03f+.012f*Mathf.Sin(r*1.7f+i));
                         var q = lowB+slopeB*t+inB*(.03f+.012f*Mathf.Sin(r*1.7f+i+1));
-                        Color weave = Tone(withies,vary:.16f);
-                        Course(p,q,slopeA*.045f,slopeB*.045f,inA*.02f,inB*.02f,
-                            Exposure(weave,t-.045f),Exposure(weave,t+.045f),3);
+                        var weave = Tone(withies,.16f);
+                        Course(p,q,slopeA*.045f,slopeB*.045f,inA*.02f,inB*.02f,weave,Grain.Wood);
                     }
                     break;
                 }
                 default:
-                    if (Roll(seed,i,600+side) < .4f)
+                    if (raised>0 && Roll(seed,i,600+side) < .4f)
                     {
                         var slope = (slopeA+slopeB)*.5f;
                         var c = (lowA+lowB+slope)*.5f+(inA+inB)*.02f;
-                        Block(c,slope*.55f,forward*.03f,Vector3.Cross(slope,forward).normalized*.03f,Tone(withies,c.y,floor),3);
+                        Block(c,slope*.55f,forward*.03f,Vector3.Cross(slope,forward).normalized*.03f,Tone(withies),Grain.Wood);
                     }
                     break;
             }
@@ -738,26 +410,59 @@ namespace Siltline
 
         void Post(Vector2 at, Vector2 outward)
         {
-            // Posts lean with the wall and stand a hand above the lip.
-            var foot = Surface(at,-Depth);
-            var head = Surface(at+outward*(TopHalf-FloorHalf),.16f);
+            // Posts lean with the wall and stand a hand above it.
+            var foot = Surface(at+outward*(WallFoot-.04f),-Depth);
+            var head = Surface(at+outward*(WallHead-.04f),.09f);
             var axis = (head-foot)*.5f;
             var mid = (foot+head)*.5f;
             var across = Vector3.Cross(axis,Vector3.up).normalized*.05f;
             var depth = Vector3.Cross(axis,across).normalized*.05f;
-            Color timberPost = Tone(post);
-            Course(mid-across,mid+across,axis,axis,depth,depth,Exposure(timberPost,0),Exposure(timberPost,1),0);
+            Course(mid-across,mid+across,axis,axis,depth,depth,Tone(wood),Grain.Wood);
         }
 
-        void LayBag(Vector3 at,Vector2 along,float half,float tilt,float rise,float width)
+        void LayBag(in Sack bag,Stretch stretch)
         {
-            Bag(at,(along*half).World(tilt),Vector3.up*rise,Vector2.Perpendicular(along).World(0)*width,Tone(bags));
-            var p=at.Ground();
+            Stack(stretch.Sacks,seed,bag.At,(bag.Along*bag.Half).World(bag.Tilt),bag.Rise,bag.Width,bag.Piece);
+            var p=bag.At.Ground();
             var key=Vector2Int.FloorToInt(p);
             if (!parapets.TryGetValue(key,out var cell)) parapets.Add(key,cell=new());
-            cell.Add(new FieldView.ContactShape { At=p, Along=along, Half=half-width*.5f,
-                Radius=width, Top=at.y+rise, Grade=tilt/half });
-            laying.Add(p);
+            cell.Add(new FieldView.ContactShape { At=p, Along=bag.Along, Half=bag.Half-bag.Width*.5f,
+                Radius=bag.Width, Top=bag.At.y+bag.Rise, Grade=bag.Tilt/bag.Half });
+            stretch.Bags.Add(p);
+        }
+
+        // The woven sacks of the drawn walls (WallLayout). Where a course is as deep as a sack is long,
+        // they lie side by side across it.
+        internal static void Stack(List<(WallLayout.Part part,Matrix4x4 pose)> sacks,uint seed,Vector3 at,Vector3 half,float rise,float width,int key)
+        {
+            const float length=WallLayout.Stretcher, breadth=WallLayout.BagWidth;
+            float span=2*half.magnitude;
+            var along=half.normalized;
+            var across=Vector3.Cross(along,Vector3.up).normalized;
+            var up=Vector3.Cross(across,along);
+            int count=2*width>(length+breadth)*.5f ? Mathf.RoundToInt(span/breadth) : 1;
+            for (int k=0;k<count;k++)
+            {
+                float turn=Roll(seed,key,31+3*k)<.5f ? -1 : 1;
+                var x=(count>1 ? across*(2*width) : along*span)*(turn/length);
+                var z=(count>1 ? -along*(span/count) : across*(2*width))*(turn/breadth);
+                var pose=new Matrix4x4(x,up*(2*rise/WallLayout.BagThickness),z,at+half*((2*k+1f)/count-1));
+                pose.m33=1;
+                sacks.Add(((WallLayout.Part)(int)(Roll(seed,key,32+3*k)*WallLayout.Bags),pose));
+            }
+        }
+
+        // Every sack that lies along the trenches within these planes.
+        internal void Collect(Plane[] planes,System.Action<Bounds,List<(WallLayout.Part part,Matrix4x4 pose)>> draw)
+        {
+            foreach (var stretch in stretches)
+            {
+                if (stretch.Sacks.Count==0) continue;
+                // Keep casting a shadow into the frame from just outside it.
+                var box=stretch.Mesh.bounds;
+                box.Expand(4);
+                if (GeometryUtility.TestPlanesAABB(planes,box)) draw(box,stretch.Sacks);
+            }
         }
 
         // Ease the toe onto the actual filled bags. Gaps, open junctions
@@ -787,26 +492,28 @@ namespace Siltline
 
         // Bits of trench life at the start of some bays: a ladder up the back
         // wall, an ammunition crate, a shovel left in the parados, spare bags.
-        void Props(Run run, int i, Vector2 a, Vector2 dir, Vector2 left,bool frontBank,bool backBank)
+        void Props(Cut cut,in BankSection bank,Stretch stretch,bool frontBank,bool backBank)
         {
-            piece = (int)Hash(a);
-            var back = left*-run.Front;
-            var front = left*run.Front;
+            int i=cut.Key;
+            var a=cut.A;
+            var dir=bank.Direction;
+            piece=(int)Hash(a);
+            var front=bank.Left*cut.Run.Front;
+            var back=bank.Left*-cut.Run.Front;
             var forward = dir.World(0);
             if (backBank && Roll(seed,i,900) < .25f)
             {
                 var at = a+dir*.6f;
                 var foot = Surface(at+back*(FloorHalf-.16f),.05f-Depth);
-                var head = Surface(at+back*(TopHalf+.05f),.35f);
-                float floor = foot.y-.05f;
+                var head = Surface(at+back*(HeadHalf+.05f),.35f);
                 var axis = head-foot;
                 var depth = Vector3.Cross(axis.normalized,forward).normalized;
                 for (int s = -1; s <= 1; s += 2)
-                    Block((foot+head)*.5f+forward*(s*.21f),axis*.5f,forward*.025f,depth*.025f,Tone(post,foot.y+.6f,floor),0);
+                    Block((foot+head)*.5f+forward*(s*.21f),axis*.5f,forward*.025f,depth*.025f,Tone(wood),Grain.Wood);
                 for (int k = 1; k <= 5; ++k)
                 {
                     var c = Vector3.Lerp(foot,head,k/6f);
-                    Block(c,forward*.21f,Vector3.up*.018f,depth*.018f,Tone(post,c.y,floor),0);
+                    Block(c,forward*.21f,Vector3.up*.018f,depth*.018f,Tone(wood),Grain.Wood);
                 }
             }
             if (frontBank && Roll(seed,i,901) < .2f)
@@ -814,8 +521,8 @@ namespace Siltline
                 var along = Rotate(dir,(Roll(seed,i,903)-.5f)*.5f);
                 var c = Surface(a+dir*(.4f+Roll(seed,i,902)*.4f)+front*(FloorHalf-.32f),.27f-Depth);
                 var side = Vector2.Perpendicular(along).World(0);
-                Block(c,along.World(0)*.28f,Vector3.up*.17f,side*.17f,Tone(Rgb(84,90,62),.27f,0,.06f),0);
-                Block(c+Vector3.up*.17f,along.World(0)*.29f,Vector3.up*.012f,side*.18f,Tone(Rgb(70,76,52),.27f,0,.04f),0);
+                Block(c,along.World(0)*.28f,Vector3.up*.17f,side*.17f,Tone(Rgb(84,90,62),.06f),Grain.Wood);
+                Block(c+Vector3.up*.17f,along.World(0)*.29f,Vector3.up*.012f,side*.18f,Tone(Rgb(70,76,52),.04f),Grain.Wood);
             }
             if (backBank && Roll(seed,i,904) < .14f)
             {
@@ -823,8 +530,8 @@ namespace Siltline
                 var lean = (Vector3.up+back.World(0)*.35f).normalized;
                 var flat = Vector3.Cross(lean,forward).normalized;
                 var blade = Surface(spot,LipRise+.05f);
-                Block(blade+lean*.08f,lean*.14f,forward*.11f,flat*.01f,Tone(Rgb(92,94,92),vary:.05f),2);
-                Block(blade+lean*.62f,lean*.42f,forward*.018f,flat*.018f,Tone(Rgb(132,104,70),vary:.05f),0);
+                Block(blade+lean*.08f,lean*.14f,forward*.11f,flat*.01f,Tone(Rgb(92,94,92),.05f),Grain.Sheet);
+                Block(blade+lean*.62f,lean*.42f,forward*.018f,flat*.018f,Tone(Rgb(132,104,70),.05f),Grain.Wood);
             }
             if (frontBank && Roll(seed,i,905) < .16f)
             {
@@ -834,7 +541,7 @@ namespace Siltline
                     float rise = .13f+(k == 2 ? .15f : 0);
                     var c = Surface(at+dir*(k == 2 ? .26f : k*.52f),rise-Depth);
                     var along = Rotate(dir,(Roll(seed,i,906+k)-.5f)*.4f);
-                    Bag(c,along.World(0)*.25f,Vector3.up*.075f,Vector2.Perpendicular(along).World(0)*.15f,Tone(bags,rise,0,.12f));
+                    Stack(stretch.Sacks,seed,c,along.World(0)*.25f,.075f,.15f,piece+k);
                 }
             }
         }
@@ -851,17 +558,16 @@ namespace Siltline
         }
 
         // Record the boards when their mesh is built. A queued rebuild can lag behind the cut.
-        readonly Dictionary<(Vector2 foot,Vector2 sill),(Vector2 step,float[] tops)> treads=new();
+        readonly Dictionary<Step,(Vector2 step,float[] tops)> treads=new();
         internal int TreadRevision { get; private set; }
 
         internal bool TryTread(Vector2 point,out float top)
         {
             top=0;
             if (treads.Count==0) return false;
-            foreach (var pair in treads)
+            foreach (var (stair,(step,tops)) in treads)
             {
-                var (step,tops)=pair.Value;
-                var delta=point-pair.Key.foot;
+                var delta=point-stair.Foot;
                 float length2=step.sqrMagnitude;
                 float along=Vector2.Dot(delta,step);
                 if (along<0 || along>length2*tops.Length) continue;
@@ -878,12 +584,10 @@ namespace Siltline
         {
             if (treads.Count==0) return false;
             bool nearby=false;
-            foreach (var pair in treads)
+            foreach (var (stair,(step,tops)) in treads)
             {
-                var (step,tops)=pair.Value;
                 float length2=step.sqrMagnitude;
-                var from=a-pair.Key.foot;
-                var to=b-pair.Key.foot;
+                var (from,to)=(a-stair.Foot,b-stair.Foot);
                 float u=Vector2.Dot(from,step)/length2, v=Vector2.Dot(to,step)/length2;
                 if (Mathf.Max(u,v)<0 || Mathf.Min(u,v)>tops.Length) continue;
                 var side=Vector2.Perpendicular(step);
@@ -910,18 +614,19 @@ namespace Siltline
 
         // Follow the deformed ground out of the trough, over the lip and
         // down to the foundation. Close the risers on the steeper steps.
-        void Landing(Vector2 foot,Vector2 sill,bool station,Structure gun)
+        void Landing(Step stair,bool station)
         {
-            var d=sill-foot;
+            var (foot,gun)=(stair.Foot,stair.Gun);
+            piece=(int)Hash(foot);
+            var d=stair.Sill-foot;
             int count=Mathf.CeilToInt(d.magnitude/.24f);
             var across=Vector2.Perpendicular(d).normalized.World(0)*LandingHalfWidth;
             var along=(d/(2*count)).World(0);
             var step=d/count;
-            bool changed=!treads.TryGetValue((foot,sill),out var stairs) || stairs.tops.Length!=count || stairs.step!=step;
-            if (changed)
-                treads[(foot,sill)]=stairs=(step,new float[count]);
+            bool changed=!treads.TryGetValue(stair,out var stairs) || stairs.tops.Length!=count || stairs.step!=step;
+            if (changed) treads[stair]=stairs=(step,new float[count]);
             const float halfThickness=.047f;
-            float floor=Landscape.DugHeight(field,foot);
+            float floor=field.DugHeight(foot,true);
             float last=floor+.08f;
             float deck=station ? StationBase(field,foot+d.normalized*Skirmish.PostRadius,d.normalized)+.13f : 0;
             float gunFloor=gun!=null ? field.Natural(gun.Center)+gun.Floor : 0;
@@ -938,13 +643,13 @@ namespace Siltline
                 }
                 else
                 {
-                    y=Mathf.Max(Landscape.DugHeight(field,p),Landscape.DugHeight(field,p+ahead))+.05f;
+                    y=Mathf.Max(field.DugHeight(p,true),field.DugHeight(p+ahead,true))+.05f;
                     if (station) y=Mathf.Max(y,Mathf.Lerp(floor+.08f,deck,(i+1f)/count));
                 }
                 if (Mathf.Abs(y-last)>.1f)
                     Block(p.World((last+y)*.5f)-along,across,Vector3.up*(Mathf.Abs(y-last)*.5f),
-                        along*.2f,Tone(timber,y,floor),0);
-                Block(p.World(y),across,Vector3.up*halfThickness,along,Tone(boards,y,floor),0);
+                        along*.2f,Tone(wood),Grain.Wood);
+                Block(p.World(y),across,Vector3.up*halfThickness,along,Tone(wood),Grain.Wood);
                 changed|=stairs.tops[i]!=y+halfThickness;
                 stairs.tops[i]=y+halfThickness;
                 last=y;
@@ -957,240 +662,179 @@ namespace Siltline
         void RoundBank(Vector2 at, Vector2 start, Vector2 middle, Vector2 end)
         {
             float half = LipHalf*Vector2.Angle(start,middle)*Mathf.Deg2Rad;
-            Vector3? join=null;
-            Arc(start,middle,true);
-            Arc(middle,end,false);
+            Arc(start,middle);
+            Arc(middle,end);
             Debug.Assert(Vector2.Dot(start+end,middle)>=0);
 
-            void Arc(Vector2 u,Vector2 v,bool entering)
+            void Arc(Vector2 u,Vector2 v)
             {
-                Exposed(at,at,u,v,half);
-                foreach (var (first,last) in exposed)
-                {
-                    Bank(first,last,Spill);
-                    if (entering && last==ribs.Count-1) join=crest[^1];
-                    if (!entering && first==0 && join.HasValue) Debug.Assert(crest[0]==join.Value);
-                }
+                FindRibs(at,at,u,v,half,nearby,ribs,exposed);
+                foreach (var (first,last) in exposed) Bank(first,last);
             }
         }
 
         // One continuous cross section from the damp wall behind the boards
-        // through the broken lip to a toe buried in the surrounding ground.
+        // through the broken lip to scattered earth on the ground.
         // Seed each section at its crest so adjoining chunks meet exactly.
-        void Bank(int first,int last,float spill)
+        void Bank(int first,int last,float room=float.PositiveInfinity)
         {
-            crest.Clear();
+            bool begun = false;
+            // Two cuts share their edge. On the outside of a bend the earth lies as wide round the corner of the boards as
+            // along them, and each cut has half of that arc. On the inside it draws in with the boards.
+            var dir = (ribs[^1].at-ribs[0].at).normalized;
+            float into = Vector2.Dot(ribs[0].edge,dir), outOf = -Vector2.Dot(ribs[^1].edge,dir);
             for (int i = first; i <= last; ++i)
             {
                 bool joint = i == first || i == last;
                 var (at,outwards) = ribs[i];
-                var normal = outwards.World(0).normalized;
+                var next = ribs[i==first ? i+1 : i-1];
+                float t = i/(ribs.Count-1f);
+                var beyond = outwards-dir*Vector2.Dot(outwards,dir)+dir*(Mathf.Max(0,into)*(1-t)-Mathf.Max(0,outOf)*t);
+                // Inside a bend one of the two can have less room, so there the foot draws in to the lip.
+                float taper = joint && Vector2.Dot(outwards-next.edge,at-next.at) <= 0 ? Mathf.InverseLerp(1.036f,1,outwards.magnitude) : 1;
+                const int turns = 3;
+                bool starts = i == 0 && into < -.001f, ends = i == ribs.Count-1 && outOf < -.001f;
+                for (int turn = starts ? turns : 0; turn > 0; --turn) Rib(at,outwards,Turned(turn),next,taper,turn == turns);
+                Rib(at,outwards,beyond,next,taper,joint && !starts && !ends);
+                for (int turn = 1; ends && turn <= turns; ++turn) Rib(at,outwards,Turned(turn),next,taper,turn == turns);
+
+                Vector2 Turned(int turn) => Vector2.Lerp(beyond,outwards,turn/(float)turns).normalized;
+            }
+
+            void Rib(Vector2 at,Vector2 outwards,Vector2 beyond,(Vector2 at,Vector2 edge) next,float taper,bool end)
+            {
+                var normal = beyond.World(0).normalized;
                 var rim = at+outwards*LipHalf;
-                var up = Landscape.BedNormal(field,rim);
+                var up = field.BedNormal(rim);
                 int key = (int)Hash(rim);
                 float grain = Roll(seed,key,761);
                 var earth = soil*(.68f+grain*.64f);
-                int k = positions.Count;
-                Point(FloorHalf-.03f,-Depth-.04f,up*.4f-normal,.19f);
-                Point(TopHalf-.08f+Roll(seed,key,762)*.08f,Roll(seed,key,763)*.12f-.09f,up-normal,.62f);
+                int k = shape.Points.Count;
+                Point(FloorHalf-.03f,-Depth-.04f,up*.4f-normal,earth);
+                Point(HeadHalf-.04f+Roll(seed,key,762)*.04f,Roll(seed,key,763)*.06f-.09f,up-normal,earth);
                 var lip=Crest(seed,key);
-                Point(lip.width,lip.height,up,1.22f);
-                crest.Add(positions[^1]);
-                // Loose soil spreads between joints. Bury the shared edge at
-                // the same radius even where the next cut has less room.
-                float loose = joint ? 0 : spill*Roll(seed,key,766);
+                Point(lip.width,lip.height,up,earth);
+                // The world-space crest belongs to both cuts, including the round of an end.
+                float loose=Mathf.Min(room,DrawnSpill*Embankment.Spread(seed,(uint)key,rim.x,rim.y))*taper;
                 // A parallel cut can take just the outer foot of an intact bank.
-                if (loose>0 && !ClearRim(at+outwards*(LipHalf+loose))) loose=0;
-                Point(LipHalf+loose,-.08f,up+normal*.6f,.52f);
+                if (loose>0 && !Uncut(Out(LipHalf+loose),nearby)) loose=0;
+                Spoil(.35f,.5f*(lip.height-LipRise),Color.Lerp(earth,soil,.5f));
+                Spoil(.75f,0,soil);
+                Spoil(1,0,soil);
 
-                void Point(float width, float height, Vector3 facing, float light)
+                void Spoil(float share,float uneven,Color shade)
                 {
-                    positions.Add(Surface(at+outwards*width,height));
-                    normals.Add(facing.normalized);
-                    colors.Add(earth*light);
-                    grains.Add(new Vector2(grain+width,3));
+                    float width=LipHalf+share*loose;
+                    Point(width,Battlefield.SpoilHeight(width)+uneven,up+normal*.3f*share,shade,share);
+                }
+
+                Vector2 Out(float width) => at+outwards*Mathf.Min(width,TopHalf)+beyond*Mathf.Max(0,width-TopHalf);
+
+                void Point(float width, float height, Vector3 facing, Color shade, float share=0)
+                {
+                    // A tight bend shortens the run, but the earth still thins to nothing.
+                    shade.a=share==0 ? 0 : EarthMesh.Bare(Battlefield.SpoilHeight(LipHalf+share*DrawnSpill));
+                    var p=Out(width);
+                    var point=Surface(p,height);
+                    // Clear the flat ground triangles inside the bank, then meet them at the toe.
+                    if (share==1) point.y=field.DugHeight(p);
+                    else if (share>0) point.y=Mathf.Max(point.y,field.DugHeight(p))+.03f;
+                    shape.Add(point,facing.normalized,shade,new Vector2(grain+width,(float)Grain.Packed));
                 }
 
                 // The neighbouring half of an arc can itself be cut away.
-                if (joint)
+                if (end)
                 {
-                    var next=ribs[i==first ? i+1 : i-1];
-                    Quad(k,k+1,k+2,k+3,(rim-next.at-next.edge*LipHalf).World(0));
+                    var past=(rim-next.at-next.edge*LipHalf).World(0);
+                    shape.Quad(k,k+1,k+2,k+5,past);
+                    shape.Quad(k+2,k+3,k+4,k+5,past);
                 }
-                if (i == first) continue;
+                if (!begun) { begun = true; return; }
                 // The outer slope can be much wider at one end. Split it
                 // across the short diagonal to avoid a twisted sliver.
-                Slope(k-4,k,k+1,k-3);
-                Slope(k-3,k+1,k+2,k-2);
-                if ((positions[k-2]-positions[k+3]).sqrMagnitude > (positions[k+2]-positions[k-1]).sqrMagnitude)
-                    Slope(k+2,k+3,k-1,k-2);
-                else Slope(k-2,k+2,k+3,k-1);
+                var points = shape.Points;
+                for (int j = 0; j < 5; ++j)
+                {
+                    int a = k-6+j, b = k+j;
+                    if ((points[a]-points[b+1]).sqrMagnitude > (points[b]-points[a+1]).sqrMagnitude) Slope(b,b+1,a+1,a);
+                    else Slope(a,b,b+1,a+1);
+                }
             }
 
             void Slope(int a,int b,int c,int d)
             {
                 // Quad winds both triangles together. A fold hides the second one.
-                var diagonal=positions[c]-positions[a];
-                Debug.Assert(Vector3.Cross(positions[b]-positions[a],diagonal).y*
-                    Vector3.Cross(diagonal,positions[d]-positions[a]).y>=0);
-                Quad(a,b,c,d,Vector3.up);
+                var points=shape.Points;
+                var diagonal=points[c]-points[a];
+                Debug.Assert(Vector3.Cross(points[b]-points[a],diagonal).y*
+                    Vector3.Cross(diagonal,points[d]-points[a]).y>=0);
+                shape.Quad(a,b,c,d,Vector3.up);
             }
         }
 
         // A box from its centre and three half-extent vectors.
-        void Block(Vector3 c, Vector3 x, Vector3 y, Vector3 z, Color32 tint, int kind)
+        void Block(Vector3 c, Vector3 x, Vector3 y, Vector3 z, Color32 tint, Grain kind)
         {
-            Face(c+x,y,z,x,tint,kind);
-            Face(c-x,y,z,-x,tint,kind);
-            Face(c+y,x,z,y,tint,kind);
-            Face(c-y,x,z,-y,tint,kind);
-            Face(c+z,x,y,z,tint,kind);
-            Face(c-z,x,y,-z,tint,kind);
+            Side(c+x,y,z,x);
+            Side(c-x,y,z,-x);
+            Side(c+y,x,z,y);
+            Side(c-y,x,z,-y);
+            Side(c+z,x,y,z);
+            Side(c-z,x,y,-z);
+
+            void Side(Vector3 at, Vector3 u, Vector3 v, Vector3 facing) =>
+                Face(at-u-v,at-u+v,at+u+v,at+u-v,u,v,facing.normalized,tint,kind);
         }
 
         // Each end of a course has its own slope and mitre. Its six faces
         // still use the box grain, but their normals come from the cut edges.
         void Course(Vector3 a, Vector3 b, Vector3 upA, Vector3 upB, Vector3 depthA, Vector3 depthB,
-            Color32 bottom, Color32 top, int kind)
+            Color32 tint, Grain kind)
         {
             var a0 = a-upA-depthA; var a1 = a+upA-depthA;
             var a2 = a+upA+depthA; var a3 = a-upA+depthA;
             var b0 = b-upB-depthB; var b1 = b+upB-depthB;
             var b2 = b+upB+depthB; var b3 = b-upB+depthB;
-            Side(a0,a1,a2,a3,a-b,bottom,top);
-            Side(b0,b1,b2,b3,b-a,bottom,top);
-            Side(a0,a1,b1,b0,-depthA-depthB,bottom,top);
-            Side(a3,a2,b2,b3,depthA+depthB,bottom,top);
-            Side(a1,a2,b2,b1,upA+upB,top,top);
-            Side(a0,a3,b3,b0,-upA-upB,bottom,bottom);
+            Side(a0,a1,a2,a3,a-b);
+            Side(b0,b1,b2,b3,b-a);
+            Side(a0,a1,b1,b0,-depthA-depthB);
+            Side(a3,a2,b2,b3,depthA+depthB);
+            Side(a1,a2,b2,b1,upA+upB);
+            Side(a0,a3,b3,b0,-upA-upB);
 
-            void Side(Vector3 p, Vector3 q, Vector3 r, Vector3 s, Vector3 facing, Color32 low, Color32 high)
+            void Side(Vector3 p, Vector3 q, Vector3 r, Vector3 s, Vector3 facing)
             {
                 var n = Vector3.Cross(r-p,s-q).normalized;
                 if (Vector3.Dot(n,facing)<0) n = -n;
-                int k = positions.Count;
-                positions.Add(p); positions.Add(q); positions.Add(r); positions.Add(s);
-                FinishFace(k,(s-p)*.5f,(q-p)*.5f,n,low,high,kind);
+                Face(p,q,r,s,(s-p)*.5f,(q-p)*.5f,n,tint,kind);
             }
         }
 
-        void Face(Vector3 c, Vector3 u, Vector3 v, Vector3 facing, Color32 tint, int kind)
+        // Grain lines run along the longer side, so the pattern varies across the shorter one.
+        void Face(Vector3 p, Vector3 q, Vector3 r, Vector3 s, Vector3 u, Vector3 v, Vector3 n, Color32 tint, Grain kind)
         {
-            int k = positions.Count;
-            positions.Add(c-u-v); positions.Add(c-u+v); positions.Add(c+u+v); positions.Add(c+u-v);
-            FinishFace(k,u,v,facing.normalized,tint,tint,kind);
-        }
-
-        void FinishFace(int k, Vector3 u, Vector3 v, Vector3 n, Color32 low, Color32 high, int kind)
-        {
-            for (int j = 0; j < 4; ++j) normals.Add(n);
-            colors.Add(low); colors.Add(high); colors.Add(high); colors.Add(low);
-            // Grain lines run along the longer side, so the pattern varies across the shorter one.
             float g = Roll(seed,piece,17)*3;
-            if (u.sqrMagnitude >= v.sqrMagnitude)
-            {
-                float span = v.magnitude;
-                grains.Add(new Vector2(g-span,kind)); grains.Add(new Vector2(g+span,kind));
-                grains.Add(new Vector2(g+span,kind)); grains.Add(new Vector2(g-span,kind));
-            }
-            else
-            {
-                float span = u.magnitude;
-                grains.Add(new Vector2(g-span,kind)); grains.Add(new Vector2(g-span,kind));
-                grains.Add(new Vector2(g+span,kind)); grains.Add(new Vector2(g+span,kind));
-            }
-            Quad(k,k+1,k+2,k+3,n);
+            bool wide = u.sqrMagnitude >= v.sqrMagnitude;
+            var run = (wide ? u : v).normalized;
+            float span = (wide ? v : u).magnitude;
+            int k = Corner(p,false);
+            Corner(q,wide); Corner(r,true); Corner(s,!wide);
+            shape.Quad(k,k+1,k+2,k+3,n);
+
+            int Corner(Vector3 at, bool far) => shape.Add(at,n,tint,
+                new Vector2(far ? g+span : g-span,kind==Grain.Wood ? Vector3.Dot(at,run)+11*g-4096 : (float)kind));
         }
 
-        void Panel(Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3, Color32 tint, Vector2 g0, Vector2 g1, Color32? top = null)
+        // Thin sheet: both faces, each lit from its own side.
+        void Panel(Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3, Color32 tint, float from, float to)
         {
-            int k = positions.Count;
             var n = Vector3.Cross(p1-p0,p3-p0).normalized;
-            positions.Add(p0); positions.Add(p1); positions.Add(p2); positions.Add(p3);
-            colors.Add(tint); colors.Add(tint); colors.Add(top ?? tint); colors.Add(top ?? tint);
-            grains.Add(g0); grains.Add(g1); grains.Add(g1); grains.Add(g0);
-            for (int j = 0; j < 4; ++j) normals.Add(n);
-            // Thin sheet: draw both faces, each lit from its own side.
-            Quad(k,k+1,k+2,k+3,n);
-            Quad(k,k+3,k+2,k+1,-n,true);
-        }
-
-        // Two triangles wound to face `n`.
-        void Quad(int a, int b, int c, int d, Vector3 n, bool backface = false)
-        {
-            if (backface)
-            {
-                // A second, reversed copy so thin sheet reads from both sides.
-                int k = positions.Count;
-                positions.Add(positions[a]); positions.Add(positions[b]); positions.Add(positions[c]); positions.Add(positions[d]);
-                colors.Add(colors[a]); colors.Add(colors[b]); colors.Add(colors[c]); colors.Add(colors[d]);
-                for (int j = 0; j < 4; ++j) { normals.Add(n); grains.Add(grains[a]); }
-                a = k; b = k+1; c = k+2; d = k+3;
-            }
-            var normal = Vector3.Cross(positions[b]-positions[a],positions[c]-positions[a]);
-            if (Vector3.Dot(normal,n) >= 0)
-            {
-                triangles.Add(a); triangles.Add(b); triangles.Add(c);
-                triangles.Add(a); triangles.Add(c); triangles.Add(d);
-            }
-            else
-            {
-                triangles.Add(a); triangles.Add(c); triangles.Add(b);
-                triangles.Add(a); triangles.Add(d); triangles.Add(c);
-            }
-        }
-
-        // The stitching keeps the ends narrow. The middle bulges at the
-        // seam and the cloth above it settles unevenly into the fill.
-        static readonly Vector2[] seam =
-        {
-            new(1,.6f), new(.57f,1), new(-.57f,1), new(-1,.6f),
-            new(-1,-.6f), new(-.57f,-1), new(.57f,-1), new(1,-.6f)
-        };
-
-        void Bag(Vector3 c, Vector3 along, Vector3 up, Vector3 across, Color tint)
-        {
-            int k = positions.Count;
-            var ax = along.normalized; var az = across.normalized;
-            var ay = Vector3.Cross(az,ax);
-            float lx = along.magnitude, ly = up.magnitude, lz = across.magnitude;
-            float slump = (Roll(seed,piece,18)-.5f)*.34f;
-            for (int r = 0; r < 3; ++r)
-                for (int j = 0; j < 8; ++j)
-                {
-                    var p = seam[j];
-                    float fold = r == 2 ? Roll(seed,piece,20+j) : 0;
-                    float cx = p.x*(r == 1 ? 1 : .9f);
-                    float cz = p.y*(r == 1 ? 1 : .9f-.17f*fold);
-                    float cy = r == 0 ? -1 : r == 1 ? -.1f : .95f-.42f*Mathf.Abs(p.x)+slump*p.x+.16f*fold;
-                    positions.Add(c+along*cx+up*cy+across*cz);
-                    normals.Add((ax*cx/lx+ay*cy*1.4f/ly+az*cz/lz).normalized);
-                    colors.Add(tint*(r == 0 ? .33f : r == 1 ? .65f : .78f+.28f*fold));
-                    grains.Add(new Vector2(cx*lx,1));
-                }
-            int top = positions.Count;
-            positions.Add(c+up); normals.Add(ay); colors.Add(tint); grains.Add(new Vector2(0,1));
-            int bottom = positions.Count;
-            positions.Add(c-up); normals.Add(-ay); colors.Add(tint*.33f); grains.Add(new Vector2(0,1));
-            for (int r = 0; r < 2; ++r)
-                for (int j = 0; j < 8; ++j)
-                {
-                    int p = k+r*8+j, q = k+r*8+(j+1)%8, s = k+(r+1)*8+j, t = k+(r+1)*8+(j+1)%8;
-                    var n = (normals[p]+normals[q]+normals[s]+normals[t]).normalized;
-                    Quad(p,q,t,s,n);
-                }
-            for (int j = 0; j < 8; ++j)
-            {
-                Tri(top,k+16+j,k+16+(j+1)%8,ay);
-                Tri(bottom,k+(j+1)%8,k+j,-ay);
-            }
-        }
-
-        void Tri(int a, int b, int c, Vector3 n)
-        {
-            var normal = Vector3.Cross(positions[b]-positions[a],positions[c]-positions[a]);
-            if (Vector3.Dot(normal,n) >= 0) { triangles.Add(a); triangles.Add(b); triangles.Add(c); }
-            else { triangles.Add(a); triangles.Add(c); triangles.Add(b); }
+            Vector2 g0 = new(from,(float)Grain.Sheet), g1 = new(to,(float)Grain.Sheet);
+            int k = shape.Add(p0,n,tint,g0);
+            shape.Add(p1,n,tint,g1); shape.Add(p2,n,tint,g1); shape.Add(p3,n,tint,g0);
+            shape.Quad(k,k+1,k+2,k+3,n);
+            shape.Add(p0,-n,tint,g0); shape.Add(p3,-n,tint,g0); shape.Add(p2,-n,tint,g0); shape.Add(p1,-n,tint,g0);
+            shape.Quad(k+4,k+5,k+6,k+7,-n);
         }
     }
 }

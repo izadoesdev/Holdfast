@@ -8,125 +8,173 @@ namespace Siltline
         void TownDamage(Structure b)
         {
             if (!Rules.Towns) return;
-            Commander.TownDamage(b,Ticks,residentActive ? resident : null,companyAI);
-            for (int i=2;i<sides.Length;i++) extraPlanners[i]?.ReviewEntry(b.Id);
+            Commander.TownDamage(b,Ticks);
         }
     }
 
     public sealed partial class Commander
     {
+        // What this army has heard of one town and plans there.
+        internal sealed class TownView
+        {
+            internal readonly List<Structure> Buildings=new();
+            // Street reports stay fixed for a decision.
+            internal Town.Observation Report;
+            internal bool Challenged;
+            // How many quarters it takes.
+            internal int Needed;
+            // Where the enemy was last seen, and the house and window if he was in one.
+            internal (Vector2? approach,Structure house,int window) Seen;
+            // In men: theirs that we know of, theirs with those nobody has seen yet, and ours nobody has counted.
+            internal float Known, Against, Unseen;
+            // How much closer their yard is than ours, in metres. Positive on their half of the map.
+            internal float Exposed;
+            // The army in the order in which it could be here.
+            internal readonly List<TownPlan.Place> Arrivals=new();
+            internal Group Guard;
+            // Quarters somebody has his post in, and those a tired squad waits to be relieved in, a bit each.
+            internal int Taken, Relief;
+            internal int FortifyAfter;
+
+            internal int Posts
+            {
+                get
+                {
+                    int count=0;
+                    for (int b=0;b<Town.BlockCount;b++) count+=Taken>>b&1;
+                    return count;
+                }
+            }
+
+            // Not one man of theirs is likely to be there. A report fades with its age.
+            internal bool Empty => Known<1;
+
+            // The chance that we hold more of a town than they in five minutes with so many men of ours in it, or they
+            // more than we. Whoever still has to get there counts for Laws.OnTheWay.
+            internal float Chance(float men,bool theirs=false)
+            {
+                men+=Unseen;
+                return theirs ? Laws.Odds(Against,men) : Laws.Odds(men,Against);
+            }
+        }
+
         readonly IReadOnlyList<Town> towns;
-        readonly int[] townPosts, townBlocks, townSupport;
-        readonly (Town.Observation report,int needed,bool challenged)[] streets;
-        readonly float[] townPressure;
+        readonly TownView[] views;
         readonly List<Sighting> townApproaches=new();
         readonly List<(Vector2 point,float radius)> mortarWarnings=new(4);
-        int warningsAt=-1;
         const string WaitForMortars="Wait for mortar fire";
         const float FireMargin=9;
         int reportedTown;
+        readonly int rearTown=-1;
         Threat reportedVehicle;
-        readonly Group[] townGuards;
-        readonly List<Structure>[] townBuildings;
         int indexedBuildings;
-        readonly (Group unit,int shelter,Vector2 from)[] townEntries;
-        readonly int[] awaitingRelief;
-        readonly Dictionary<int,int> reliefSince=new();
         readonly Dictionary<Works,(Vector2 at,int until)> failedPlots=new();
-        readonly (Vector2? approach,Structure house,int window,bool live)[] townReports;
-        // Establish a forward base by a secure town beyond the rear, then add an outpost.
-        static readonly Step[] townProgram =
+        // A site given up waits two minutes. The next job goes to another town meanwhile.
+        internal void AvoidPlot(Assignment job,int tick)
         {
-            OpeningTrench,
-            new Step(Works.ForwardBase,0,0,5),
-            new Step(Works.Outpost,17,6,6),
-            new Step(Works.Clinic,-4,13,7,90)
-        };
-
-        internal void AvoidPlot(Assignment job,int tick) =>
-            failedPlots[job.Type]=(job.Start,tick+120*Production.TicksPerSecond);
+            int until=tick+120*Production.TicksPerSecond;
+            failedPlots[job.Type]=(job.Start,until);
+            if (job.Type==Works.Trench && job.Dug==0 && trenches.Count==0) approachDug=false;
+            if (job.Type==Works.Outpost && AtHome(job.Start)) homePost=false;
+            for (int i=0;i<towns.Count;i++)
+                if (towns[i].Contains(job.Start)) views[i].FortifyAfter=until;
+        }
 
         internal Vector2? FailedSite(Works type) =>
             failedPlots.TryGetValue(type,out var spot) && now<spot.until ? spot.at : null;
 
         int TownSite(Works type,out Vector2 point)
         {
-            point=home;
-            int choice=-1;
-            float nearest=float.PositiveInfinity;
-            for (int i=0;i<towns.Count;i++)
+            var spot=home;
+            int choice=Least<float>(towns.Count,i=>
             {
-                var town=towns[i];
-                if (!town.SecureFor(own.Side) || now<fortifyAfter[i] || townReports[i].approach.HasValue) continue;
                 // The rear town is already served by headquarters. Establish
                 // the forward queue where it shortens the walk to the front.
-                float distance=(town.Center-home).sqrMagnitude;
-                if (type==Works.ForwardBase && distance<(town.Center-own.Size.Center).sqrMagnitude) continue;
-                if (distance>=nearest || ArmourCovers(town.Center)) continue;
-                if (type==Works.Outpost)
-                {
-                    Site anchor=null;
-                    foreach (var site in own.Sites)
-                        if (site!=own.Sites[0] && site.Type==Works.ForwardBase && !site.Lost && site.Capture==0 &&
-                            (site.Position-town.Center).sqrMagnitude<=Town.SearchRadius*Town.SearchRadius)
-                        { anchor=site; break; }
-                    if (anchor==null) continue;
-                    point=anchor.Position;
-                }
-                else point=town.Center+(home-town.Center).normalized*15;
-                nearest=distance;
-                choice=i;
-            }
+                float distance=(towns[i].Center-home).sqrMagnitude;
+                return !views[i].Report.SecureFor(own.Alliance) || now<views[i].FortifyAfter || views[i].Seen.approach.HasValue ||
+                    type==Works.ForwardBase && distance<(towns[i].Center-middle).sqrMagnitude ? null : distance;
+            },fits:i=>
+            {
+                var center=towns[i].Center;
+                if (picture.ArmourCovers(center) || !CrewCanReach(center)) return false;
+                // An outpost stands by the town's base. For a base the crew digs out of sight of the road the enemy comes down.
+                var at=Blueprint.Of(type).Ring ? own.Sites.Find(site=>site!=own.Sites[0] && site.Plan.Base && !site.Lost && site.Capture==0 &&
+                    (site.Position-center).sqrMagnitude<=Town.SearchRadius*Town.SearchRadius)?.Position :
+                    Hidden(Vector2.MoveTowards(center,home,15),home,75);
+                spot=at ?? spot;
+                return at.HasValue;
+            });
+            point=spot;
             return choice;
         }
 
-        // Map each remembered contact to one public objective. Do not use
-        // current enemy positions or infer a unit type from a changing flag.
+        // Map each remembered contact to one public objective: the town it is in, or else the town next to it, for from
+        // there it shoots at whoever comes or goes. Before its own yard it is nobody's until it has a town in its sights.
+        // Do not use current enemy positions or infer a unit type from a changing flag.
         int ReportedTown()
         {
             reportedVehicle=null;
-            int index=-1, latest=-1;
-            foreach (var contact in threats)
+            int index=-1;
+            var best=(inside:false,seen:-1,near:0f);
+            foreach (var contact in picture.Threats)
             {
-                if (!contact.Armour || contact.Seen<latest) continue;
-                float nearest=Town.SearchRadius*Town.SearchRadius;
-                int found=-1;
-                for (int i=0;i<towns.Count;i++)
-                {
-                    float d=(towns[i].Center-contact.At).sqrMagnitude;
-                    if (d>=nearest || !towns[i].Contains(contact.At)) continue;
-                    nearest=d;
-                    found=i;
-                }
-                if (found<0 || contact.Seen==latest && found>=index) continue;
-                latest=contact.Seen;
+                if (!contact.Armour || TownNextTo(contact) is not (>=0 and var found)) continue;
+                float gap=(towns[found].Center-contact.At).sqrMagnitude;
+                bool inside=towns[found].Contains(contact.At);
+                // In the towns the last report counts, outside them whichever is closest.
+                var rank=(inside,seen:inside ? contact.Seen : 0,near:inside ? -found : -gap);
+                if (index>=0 && rank.CompareTo(best)<=0) continue;
+                best=rank;
                 reportedVehicle=contact;
                 index=found;
             }
             return index;
         }
 
+        int TownNextTo(Threat gun)
+        {
+            int found=Least<float>(towns.Count,i=>(towns[i].Center-gun.At).sqrMagnitude);
+            return towns[found].Contains(gun.At) || (EnemyYard(gun.At)-gun.At).sqrMagnitude>=(towns[found].Center-gun.At).sqrMagnitude ||
+                picture.Covers(gun,towns[found]) ? found : -1;
+        }
+
+        static bool FightsTanks(Profile unit) => unit.AntiTankLauncher || unit.Raid || unit.Family==Role.Tank || unit.Gunship;
+
+        // A gun vehicle reported at a town of ours that nobody answers, or else the one that has stood there longest while only
+        // launchers have it in their sights (held). Nothing while something against it is on order.
+        (Threat gun,bool held) ArmourToAnswer()
+        {
+            Threat longest=null;
+            if (towns.Count==0 || own.Queue.Exists(static job=>!job.Fleet && FightsTanks(job.Stats))) return default;
+            foreach (var gun in picture.Threats)
+            {
+                if (!gun.Armour || TownNextTo(gun) is not (>=0 and var town) || towns[town].Owner!=own.Alliance ||
+                    desk.Units.Exists(g=>GoesAfter(g,gun))) continue;
+                if (!desk.Units.Exists(g=>Aims(g,gun))) return (gun,false);
+                if (longest==null || gun.Seen-gun.Since>longest.Seen-longest.Since) longest=gun;
+            }
+            return (longest,longest!=null);
+        }
+
+        // Somebody fit to go wherever it stands: a gunship, a gun that is sent at such a vehicle, a raid team that gets there
+        // while it likely still stands.
+        bool GoesAfter(Group g,Threat gun) => g.Stats.Human ?
+            g.Stats.Raid && LauncherReady(g) && There(gun,Journey(g,g.Position,gun.At,g.Stats,null))>=.5f :
+            (g.Stats.Gunship || Outguns(g,gun)) && g.Ready && !g.Damaged && Heard(g);
+
+        // A launcher that takes it on from where its squad is or goes.
+        bool Aims(Group g,Threat gun) => LauncherReady(g) && (picture.Takes(g.Reports[0].Position,Indoors(g),gun,g.ATWeapon) ||
+            (g.EnRoute || g.Pending) && picture.Takes(g.Destination,
+                g.Order==Intent.Garrison && g.Target>=0 && g.Target<buildings.Count ? buildings[g.Target] : null,gun,g.ATWeapon));
+
+        // A tank is sent at anything, the other guns at what is no tank.
+        static bool Outguns(Group g,Threat gun) => g.Stats.DirectArmor && !g.Stats.MountedGun && (g.Role==Role.Tank || !gun.Tank);
+
         static bool MarchOrder(Group g) => g.Order==Intent.Move || g.Order==Intent.Garrison && g.Target>=0;
 
-        static bool CanHoldFlag(in PersonReport p) => p.OnField && p.Condition==Condition.Fit;
-
-        // A leader alone cannot take a block. Count only fresh, dismounted
-        // reports, including a rescuer but never the passenger.
         int OnPost(Group g,Town town,int tick)
         {
-            var reports=g.Reports;
-            if (reports.Length<2 || !reports[g.LeaderSlot].CanReport) return -1;
-            System.Span<int> count=stackalloc int[Town.BlockCount];
-            count.Clear();
-            bool marching=false;
-            foreach (ref readonly var p in reports)
-            {
-                if (!CanHoldFlag(p) || tick-p.At is <0 or >=CommandPost.Expiry) continue;
-                if (p.EnRoute && p.Duty is not (Duty.Carrying or Duty.Assisting)) marching=true;
-                int block=town.BlockAt(p.Position);
-                if (block>=0) ++count[block];
-            }
-            int post=Town.HeldBlock(count);
+            int post=town.HeldBlock(g,tick,out bool marching);
             // A straggler still heading for the door does not displace the
             // sentries already at the assigned windows across a block edge.
             if (post<0 || !g.EnRoute || g.Reply==OrderReply.HeldUp || !marching && OnDuty(g) ||
@@ -136,7 +184,7 @@ namespace Siltline
 
         bool CanRelieve(Group g,int tick,bool allowLow=false) => g.Party<0 && g.Ready && !g.Reserved && !g.Busy &&
             (!g.Stats.CanCapture || g.Reports.Length-g.Wounded-g.Dead>=2) &&
-            g.ReportedAt>=0 && tick-g.ReportedAt<CommandPost.Expiry && !recovering.ContainsKey(g.Id) &&
+            g.ReportedAt>=0 && tick-g.ReportedAt<CommandPost.Expiry && !Notes(g).Recovering.HasValue &&
             g.Reports[g.LeaderSlot].CanReport && !g.PinnedDown && (allowLow || !g.LowAmmo) && !OnDuty(g);
 
         bool Challenged(Town.Observation report)
@@ -145,31 +193,16 @@ namespace Siltline
             {
                 var block=report.Block(b);
                 if (block==null) continue;
-                if (block.Contested || block.Claimant!=0 && block.Claimant!=own.Side) return true;
+                if (block.Contested || block.Owner==own.Alliance && block.Claimant!=0) return true;
             }
             return false;
         }
 
-        int PostsNeeded(int i) => streets[i].needed;
-
-        bool NeedsReserve(int i) => townPosts[i]==PostsNeeded(i) &&
-            (streets[i].challenged || towns[i].Income!=own.Side &&
-                (towns[i].Contested || streets[i].report.Held(own.Side)>=PostsNeeded(i) || townGuards[i]?.PinnedDown==true));
-
-        static Vector2 TownApproach(Town town,Vector2 point)
-        {
-            if (town.Contains(point)) return point;
-            var best=town.BlockCenter(0);
-            for (int b=1;b<Town.BlockCount;b++)
-            {
-                var at=town.BlockCenter(b);
-                if ((at-point).sqrMagnitude<(best-point).sqrMagnitude) best=at;
-            }
-            return best;
-        }
+        static Vector2 TownApproach(Town town,Vector2 point) => town.Contains(point) ? point :
+            town.BlockCenter(Least<float>(Town.BlockCount,b=>(town.BlockCenter(b)-point).sqrMagnitude));
 
         // Repair restores the opening. Evicted guards still have to report back.
-        internal static void TownDamage(Structure b,int tick,Commander resident,Commander company)
+        internal static void TownDamage(Structure b,int tick)
         {
             for (int i=0;i<b.Holders.Length;++i)
             {
@@ -177,15 +210,6 @@ namespace Siltline
                 b.PostLostAt??=new int[b.Holders.Length];
                 b.PostLostAt[i]=tick;
             }
-            resident?.ReviewEntry(b.Id);
-            company?.ReviewEntry(b.Id);
-        }
-
-        internal void ReviewEntry(int building)
-        {
-            for (int i=0;i<townEntries.Length;i++)
-                if (ApproachingHouse(i) is Group entry && (entry.Target==building || townGuards[i]?.Garrison==building))
-                    desk.ReviewPending=true;
         }
 
         static bool CurrentPost(Structure room,int window,int observed) =>
@@ -201,24 +225,32 @@ namespace Siltline
                 var b=buildings[indexedBuildings++];
                 if (b.BuiltBy!=0 && b.BuiltBy!=own.Side) continue;
                 for (int i=0;i<towns.Count;i++)
-                    if ((b.Center-towns[i].Center).sqrMagnitude<=Town.SearchRadius*Town.SearchRadius) townBuildings[i].Add(b);
+                    if ((b.Center-towns[i].Center).sqrMagnitude<=Town.SearchRadius*Town.SearchRadius) views[i].Buildings.Add(b);
             }
             for (int i=0;i<towns.Count;i++)
             {
-                // Street reports stay fixed for this decision. Planned postings change with each order.
-                var report=towns[i].Reported(desk,now);
-                streets[i]=(report,report.Required(own.Side),Challenged(report));
+                var view=views[i];
+                view.Report=towns[i].Reported(own.Side,now);
+                view.Challenged=towns[i].Contested || Challenged(view.Report);
                 var center=towns[i].Center;
                 var approach=ReportedApproach(center,i);
-                townReports[i]=(approach,null,-1,false);
+                // The yard soon closes the ring round its nearest town, and a truck on hand closes it elsewhere.
+                // One squad then holds it.
+                bool closing=towns[i].Owner==0 && !view.Challenged && !approach.HasValue &&
+                    (Patrolled(i) || i==rearTown && now<180*Production.TicksPerSecond);
+                view.Needed=closing ? 1 : view.Report.Required(own.Alliance);
+                view.Known=Known(i);
+                view.Exposed=Exposed(center);
+                view.Unseen=Laws.Unseen(view.Exposed);
+                view.Against=view.Known+Laws.Unseen(-view.Exposed);
+                view.Seen=(approach,null,-1);
                 if (!approach.HasValue) continue;
                 var best=(int.MaxValue,int.MaxValue,int.MaxValue);
                 Structure house=null;
                 int window=-1;
-                bool live=false;
-                foreach (var b in townBuildings[i])
+                foreach (var b in view.Buildings)
                 {
-                    if (b.BuiltBy!=0 || b.Collapsed) continue;
+                    if (b.BuiltBy!=0 || !b.Holdable) continue;
                     foreach (var seen in townApproaches)
                     {
                         if (!b.Contains(seen.Position)) continue;
@@ -230,17 +262,16 @@ namespace Siltline
                         best=rank;
                         house=b;
                         window=post;
-                        live=current;
                     }
                 }
                 if (house==null) continue;
                 if (window<0)
                 {
-                    townReports[i]=(null,null,-1,false);
+                    view.Seen.approach=null;
                     continue;
                 }
                 var outside=house.Port(window)+house.Facing(window)*9;
-                townReports[i]=(TownApproach(towns[i],outside),house,window,live);
+                view.Seen=(TownApproach(towns[i],outside),house,window);
             }
         }
 
@@ -249,71 +280,45 @@ namespace Siltline
             // Preserve the witnessed floor even after damage. Through will
             // reject a lost opening instead of crediting the room below it.
             if (seen.Post>=0) return house.HasPort(seen.Post) && house.Post(seen.Post)==seen.Position ? seen.Post : -1;
-            int window=-1;
-            float nearest=float.PositiveInfinity;
-            for (int j=0;j<house.Holders.Length;j++)
-            {
-                float d=(house.Post(j)-seen.Position).sqrMagnitude;
-                if (d>=nearest) continue;
-                nearest=d;
-                window=j;
-            }
-            return window;
-        }
-
-        bool OpenPost(int i) => townPosts[i]<PostsNeeded(i) || NeedsReserve(i) || (awaitingRelief[i]&~townBlocks[i])!=0;
-
-        bool QuietPost(int i) => townPosts[i]==PostsNeeded(i) && townGuards[i]!=null && !OpenPost(i) &&
-            !townReports[i].approach.HasValue && towns[i].SecureFor(own.Side);
-
-        int OpenPit(Group g,int i)
-        {
-            if (!QuietPost(i) || TownShelter(g,i,pitOnly:true) is not { Model:"MGNest" } pit || CrewOverflow(g,pit)>0) return -1;
-            int block=towns[i].BlockAt(pit.Door);
-            return (townBlocks[i]&(1<<block))==0 ? block : -1;
+            var at=seen.Position;
+            return Least<float>(house.Holders.Length,i=>(house.Post(i)-at).sqrMagnitude);
         }
 
         int NextBlock(Group g,int i)
         {
-            int gun=OpenPit(g,i);
-            if (gun>=0) return gun;
+            if (towns[i].Gate) return towns[i].Approach(g,views[i].Taken,views[i].Report);
             var town=towns[i];
-            // Returning survivors relieve a fit squad in its own block. They
-            // cannot free it by taking a third, empty street.
-            if (lightDuty.Contains(g.Id) && QuietPost(i) && townGuards[i] is Group guard &&
-                !guard.Posted && !lightDuty.Contains(guard.Id))
-                return OnPost(guard,town,now);
-            int choice=-1;
-            var best=(int.MaxValue,float.PositiveInfinity);
-            for (int b=0;b<Town.BlockCount;b++)
+            if (i==rearTown && views[i].Taken==0 && town.Owner==0 && views[i].Needed==1) return town.Keystone(own.Side);
+            return Least<(int,bool,float)>(Town.BlockCount,b=>
             {
-                if ((townBlocks[i]&(1<<b))!=0) continue;
-                var block=streets[i].report.Block(b);
-                int priority=(awaitingRelief[i]&(1<<b))!=0 ? 0 : block==null ? 3 :
-                    block.Owner==own.Side || block.Claimant==own.Side ? 1 :
+                if ((views[i].Taken&(1<<b))!=0) return null;
+                var block=views[i].Report.Block(b);
+                int priority=(views[i].Relief&(1<<b))!=0 ? 0 : block==null ? 3 :
+                    block.Owner==own.Alliance || block.Claimant==own.Alliance ? 1 :
                     block.Owner!=0 && block.Owner==town.Owner ? 2 :
                     block.Contested || block.Owner!=0 || block.Claimant!=0 ? 4 : 3;
-                var rank=(priority,(g.Position-town.BlockCenter(b)).sqrMagnitude);
-                if (rank.CompareTo(best)>=0) continue;
-                best=rank;
-                choice=b;
-            }
-            return choice;
+                // When taking new ground, avoid sending the next squad where the last one was hit.
+                var center=town.BlockCenter(b);
+                return (priority,priority==3 && picture.Bled(center),((intercept ?? g.Position)-center).sqrMagnitude);
+            });
         }
 
         // An intermediate stop reserves the destination, never the flag itself.
-        (bool ours,int town) IncomingMove(Group g) => MarchOrder(g) && g.Purpose!=MovePurpose.Direct &&
-            lastTask.TryGetValue(g.Id,out var trip) && trip.serial==g.Issued && trip.tick==g.OrderedAt &&
-            (g.Pending || g.Reply!=OrderReply.Refused) ? (true,trip.town) : (false,-1);
+        Errand? Incoming(Group g) => MarchOrder(g) && g.Purpose!=MovePurpose.Direct &&
+            Notes(g).Last is { } trip && trip.serial==g.Issued && trip.tick==g.OrderedAt &&
+            (g.Pending || g.Reply!=OrderReply.Refused) ? trip : null;
 
-        int IncomingTown(Group g) => IncomingMove(g).town;
+        int IncomingTown(Group g) => Incoming(g)?.town ?? -1;
+
+        // The quarter it was sent to hold, if it is still on its way there or there.
+        (int town,int block) Bound(Group g) => Incoming(g) is { } trip ? (trip.town,trip.block) : (-1,-1);
 
         (int index,Vector2 goal) FailedTown(Group g)
         {
             if (FailedMove(g) is Vector2 goal)
             {
-                int assigned=IncomingTown(g);
-                if (assigned>=0 && OnPost(g,towns[assigned],now)!=lastTask[g.Id].block) return (assigned,goal);
+                var (assigned,block)=Bound(g);
+                if (assigned>=0 && OnPost(g,towns[assigned],now)!=block) return (assigned,goal);
                 for (int i=0;i<towns.Count;++i)
                     if (towns[i].Contains(goal) && !towns[i].Contains(g.Position)) return (i,goal);
             }
@@ -324,7 +329,8 @@ namespace Siltline
         void WarnOfFire(Group crew)
         {
             if (!crew.Ready || !crew.OnMission || !Profile.Indirect(crew.Role)) return;
-            float radius=Skirmish.DangerClose+8+Skirmish.PatternRadius(crew.Role);
+            float radius=Skirmish.DangerClose+8+Skirmish.Barrage(crew.Role,crew.Equipment,
+                Vector2.Distance(crew.Position,crew.MissionTarget),true,0).Radius;
             if (!mortarWarnings.Contains((crew.MissionTarget,radius))) mortarWarnings.Add((crew.MissionTarget,radius));
             if (crew.MissionAim!=crew.MissionTarget && !mortarWarnings.Contains((crew.MissionAim,radius)))
                 mortarWarnings.Add((crew.MissionAim,radius));
@@ -345,7 +351,7 @@ namespace Siltline
                 if (gap>=radius*radius)
                 {
                     float standOff=radius+FireMargin;
-                    if (map==null || gap>=standOff*standOff) continue;
+                    if (gap>=standOff*standOff) continue;
                     // A wall near the closest pass can force the march into fire.
                     // shortcut: probe the starting survey near the pass, use route bends if roll calls carry them.
                     float reach=Mathf.Sqrt(standOff*standOff-gap);
@@ -362,94 +368,93 @@ namespace Siltline
         Vector2 WaitForFire(Group g,Vector2 from,(Vector2 point,float radius) danger)
         {
             // A temporary stop does not fulfil a support posting.
-            coverage.Remove(g.Id);
+            Notes(g).Post=null;
             var back=from-danger.point;
             float standOff=danger.radius+FireMargin;
             if (back.sqrMagnitude>=danger.radius*danger.radius && back.sqrMagnitude<=standOff*standOff) return from;
-            back=back.sqrMagnitude>1 ? back.normalized : -ahead;
-            var start=from;
-            if (map!=null && !map.Routes.Nearest(from,Travel.Foot,out start,4)) return from;
+            back=Back(danger.point,from);
+            if (!map.Routes.Nearest(from,Travel.Foot,out var start,4)) return from;
             for (int i=0;i<5;i++)
             {
                 var dir=Turn(back,((i+1)/2)*(i%2==0 ? 45 : -45));
                 var at=own.Size.Clamp(danger.point+dir*standOff);
-                if (map!=null && !Ground(at,start,out at) || CrossesFire(from,at,out _,nearest:false) || ArmourCovers(at)) continue;
+                if (!Ground(at,start,out at) || CrossesFire(from,at,out _,nearest:false) || picture.ArmourCovers(at)) continue;
                 return at;
             }
             return from;
         }
 
-        // Holdout reviews marches between ordinary staff reviews.
-        bool FireReported()
-        {
-            if (warningsAt!=now)
-            {
-                mortarWarnings.Clear();
-                warningsAt=now;
-                foreach (var crew in desk.Units)
-                    if (crew.ReportedAt>=0 && now-crew.ReportedAt is >=0 and <CommandPost.Expiry) WarnOfFire(crew);
-            }
-            return mortarWarnings.Count>0;
-        }
-
         // A correction can beat the order's acknowledgement back to the desk.
-        bool DivertMarch(Group g) => g.Stats.Human && (g.Pending || g.EnRoute) && FireReported() &&
-            IncomingMove(g).ours && DivertFromFire(g,-1);
+        bool DivertMarch(Group g) => g.Stats.Human && (g.Pending || g.EnRoute) && mortarWarnings.Count>0 &&
+            Incoming(g).HasValue && DivertFromFire(g);
 
-        bool DivertFromFire(Group g,int assigned)
+        bool DivertFromFire(Group g)
         {
+            var (assigned,block)=Bound(g);
             if (mortarWarnings.Count==0 || g.Entry.Active || towns.Count>0 &&
-                (assigned<0 || OnPost(g,towns[assigned],now)==lastTask[g.Id].block)) return false;
+                (assigned<0 || OnPost(g,towns[assigned],now)==block)) return false;
             var from=Departure(g);
-            if (!CrossesFire(from,g.Destination,out var danger)) return false;
+            if (!CrossesFire(from,g.Destination,out var danger) ||
+                assigned>=0 && towns[assigned].Contains(danger.point)) return false;
+            // The leader reports a formation slot. Keep the ordered stop while that approach is still clear.
+            if (Incoming(g) is { waiting:true } wait && SameGoal(g.Destination,wait.point) &&
+                (g.Destination-danger.point).sqrMagnitude>=danger.radius*danger.radius &&
+                !CrossesFire(from,wait.point,out _)) return true;
             var stop=WaitForFire(g,from,danger);
             if (stop!=g.Destination)
-                QueueTask(g,new Direction(g.Id,stop,WaitForMortars),now,town:assigned,block:lastTask[g.Id].block,waiting:true);
+                QueueTask(g,new Direction(g.Id,stop,WaitForMortars),town:assigned,block:block,waiting:true);
             return true;
         }
 
-        bool Defended(Group g,int index,int block) => townReports[index].approach.HasValue ||
+        bool Defended(Group g,int index,int block) => views[index].Seen.approach.HasValue ||
             // A launcher still has to get within range of the reported gun.
-            (LauncherReady(g) ? map!=null && index==reportedTown : Exposure(towns[index].BlockCenter(block))>0);
+            (LauncherReady(g) ? index==reportedTown : picture.Swept(towns[index].BlockCenter(block)));
 
         // One wide leg, then a screened position inside scoring range. Use the
         // same terrain and fire estimates as a flank without changing the attack plan.
         Vector2? TownFlank(Group g,int index,int block,Vector2 from,Vector2? failed=null)
         {
             var town=towns[index];
-            var (approach,house,window,_)=townReports[index];
+            var (approach,house,window)=views[index].Seen;
             var center=town.BlockCenter(block);
             bool launcher=LauncherReady(g);
             var vehicle=launcher && index==reportedTown ? reportedVehicle : null;
-            var origin=vehicle?.At ?? town.Center;
+            var origin=vehicle?.At ?? intercept ?? town.Center;
             var back=from-origin;
-            // Stage the launcher within firing distance, under cover on the flank.
-            float reach=launcher ? FireReach : Town.SearchRadius+12;
+            // Stage the launcher within firing distance, under cover on the flank, where nobody at the target makes out a man lying still.
+            // The dark hides him from everybody but a reported thermal sight.
+            float hidden=Laws.Eye.Still*(vehicle?.Report?.Vehicle?.Optics.Thermal==true ? 1 : ViewLeft(Faction.Union));
+            float reach=launcher ? Mathf.Min(g.ATWeapon.Effective,hidden) : Town.SearchRadius+12;
+            bool ambush=launcher && vehicle==null && intercept.HasValue;
             bool wide=back.sqrMagnitude>(reach+12)*(reach+12);
-            back=back.sqrMagnitude>1 ? back.normalized : -ahead;
-            var start=from;
-            if (map!=null && !map.Routes.Nearest(from,Travel.Foot,out start,4)) return null;
-            var armour=launcher ? null : CoveringArmour(center);
-            var threat=vehicle?.At ?? approach ?? armour?.At ?? town.Center;
+            back=Back(origin,from);
+            if (!map.Routes.Nearest(from,Travel.Foot,out var start,4)) return null;
+            var armour=launcher ? null : picture.CoveringArmour(center);
+            var threat=vehicle?.At ?? approach ?? armour?.At ?? origin;
             float best=float.NegativeInfinity;
             Vector2? chosen=null;
-            for (int i=wide && vehicle==null ? 1 : 0;i<=4;i++)
+            // At a pickup a sheltered side street can serve as the flank itself.
+            bool pickup=wide && !launcher && evacuationDriver!=null && own.EvacuationTruck<0;
+            for (int i=wide && vehicle==null && !pickup ? 1 : 0;i<=4;i++)
             {
                 float angle=i==0 ? 0 : (i<=2 ? 45 : 75)*(i%2==0 ? 1 : -1);
-                var at=own.Size.Clamp((wide ? origin : center)+Turn(back,angle)*(wide ? reach : 12));
-                if (map!=null && !Ground(at,start,out at) || failed.HasValue && SameGoal(at,failed.Value) ||
+                bool street=pickup && i==0;
+                var at=street ? town.OuterPost(block) : own.Size.Clamp((wide ? origin : center)+Turn(back,angle)*(wide ? reach : 12));
+                if (!Ground(at,start,out at) || failed.HasValue && SameGoal(at,failed.Value) ||
                     CrossesFire(from,at,out _,nearest:false) ||
-                    (wide ? ArmourCovers(at) : town.BlockAt(at)!=block || !OpenStation(at,null))) continue;
+                    (wide && !street ? picture.ArmourCovers(at) : town.BlockAt(at)!=block || !OpenStation(at,null)) ||
+                    street && (!picture.OutOfSight(at) || !Road(evacuationDriver,at).HasValue) ||
+                    ambush && (!picture.InView(at,origin) || (at-origin).sqrMagnitude>g.ATWeapon.Effective*g.ATWeapon.Effective)) continue;
                 // The dangerous stretch is between the gun's reach and the launcher's,
                 // even when the midpoint of a reinforcement march is far outside both.
                 var mid=vehicle==null ? Vector2.Lerp(from,at,.5f) :
-                    Vector2.MoveTowards(at,from,Mathf.Max(0,vehicle.Reach-Person.AntiArmorRange));
-                float score=-(Danger(at)+Danger(mid))*25-Mathf.Abs(angle)*.12f;
+                    Vector2.MoveTowards(at,from,Mathf.Max(0,map.SightLimit(now,vehicle.Reach)-g.ATWeapon.Range));
+                float score=-(picture.Danger(at)+picture.Danger(mid))*25-Mathf.Abs(angle)*.12f;
                 if (wide) score-=Vector2.Distance(at,center)*.2f;
                 if (score+60<=best) continue;
-                float cover=vehicle!=null ? FlankCover(threat,at,armour:true) : FlankCover(threat,at,house,window);
+                float cover=vehicle!=null ? FlankCover(threat,at,armour:vehicle) : FlankCover(threat,at,house,window);
                 if (score+10*(cover+3)<=best) continue;
-                score+=10*(cover+(vehicle!=null ? FlankCover(threat,mid,armour:true) : FlankCover(threat,mid,house,window)));
+                score+=10*(cover+(vehicle!=null ? FlankCover(threat,mid,armour:vehicle) : FlankCover(threat,mid,house,window)));
                 if (score<=best) continue;
                 best=score;
                 chosen=at;
@@ -457,33 +462,67 @@ namespace Siltline
             if (launcher) return chosen ?? center;
             if (chosen.HasValue || armour==null) return chosen;
             // No screened angle. Close only to the edge of the reported gun's reach.
-            var hold=Vector2.MoveTowards(armour.At,from,armour.Reach+12);
-            if (map!=null && !Ground(hold,start,out hold) || failed.HasValue && SameGoal(hold,failed.Value) ||
-                ArmourCovers(hold)) return null;
+            var hold=Vector2.MoveTowards(armour.At,from,map.SightLimit(now,armour.Reach)+12);
+            if (!Ground(hold,start,out hold) || failed.HasValue && SameGoal(hold,failed.Value) ||
+                picture.ArmourCovers(hold)) return null;
             return hold;
         }
 
-        bool SendToTown(Group g,int index,int block,Vector2? station=null)
+        bool CloseTo(Vector2 at,int index,int block) => (at-towns[index].BlockCenter(block)).sqrMagnitude<80*80;
+
+        bool AtTownEdge(Vector2 point,int i) =>
+            (point-towns[i].Center).sqrMagnitude<=Laws.Square(Town.SearchRadius+Skirmish.SmokeRange);
+
+        // Smoke goes up between a squad on its way into a town and whoever was reported there.
+        Vector2? CrossingThreat(Group g,Vector2 goal,Vector2 crossing) =>
+            Notes(g).Last is { town:>=0 and int i, waiting:false } && views[i].Seen.approach is Vector2 threat &&
+            g.Garrison<0 && g.Stats.CanCapture && !map.Sheltered(crossing) && AtTownEdge(crossing,i) &&
+            Vector2.Dot(goal-g.Position,threat-g.Position)>0 ? threat : null;
+
+        bool SendToTown(Group g,int index,int block,Vector2? station=null,bool walk=false)
         {
+            if (!walk && !station.HasValue && Ride(g,index,block)) return true;
             var town=towns[index];
-            string reason=town.Owner==own.Side ? "Reinforce town" : town.Owner!=0 ? "Retake town" : "Secure town";
+            string reason=town.Owner==own.Alliance ? "Reinforce town" : town.Owner!=0 ? "Retake town" : "Secure town";
             var from=Departure(g);
-            var goal=station ?? (Defended(g,index,block) ?
-                TownFlank(g,index,block,from) ?? from : Around(g,town.BlockCenter(block)));
+            bool defended=Defended(g,index,block);
+            // From close by, go straight into a house of the quarter. A squad that stops at the corner
+            // first is still in the street when the other side turns up, or in view of its windows.
+            if (!station.HasValue && g.Stats.CanCapture && (!defended || index!=reportedTown || !LauncherReady(g)) &&
+                CloseTo(from,index,block) &&
+                TownShelter(g,index,block:block,watched:FarRoad(index),unseen:defended) is Structure post &&
+                !CrossesFire(from,post.Door,out _))
+            {
+                if (!AtOrHeadingTo(g,post.Door)) QueueTask(g,new Direction(g.Id,post.Door,reason,post.Id),town:index,block:block);
+                return true;
+            }
+            var goal=station ?? (defended ?
+                TownFlank(g,index,block,from) ?? from : town.BlockCenter(block));
             if (!town.Contains(goal)) reason="Approach town from cover";
-            bool waiting=CrossesFire(from,goal,out var danger);
+            // The barrage on that town itself holds nobody up. The crew ends it when they come close.
+            bool waiting=CrossesFire(from,goal,out var danger) && !town.Contains(danger.point);
             if (waiting)
             {
                 goal=WaitForFire(g,from,danger);
                 reason=WaitForMortars;
             }
+            // Nobody walks up to a town in front of a tank he can do nothing to, one squad after another. That is for the guns and
+            // the launchers, and they wait for them close by. One that shifts a little there is no safer than one that stands.
+            if (!waiting && g.Stats.CanCapture)
+                foreach (var t in picture.Threats)
+                    if (t.Armour && ShortOfSight(g,t,goal) is Vector2 hidden)
+                    {
+                        if (Hides(g)) return true;
+                        goal=hidden;
+                        reason=OutOfSight;
+                    }
             if (!g.EnRoute && goal==from) return false;
-            if (!AtOrHeadingTo(g,goal)) QueueTask(g,new Direction(g.Id,goal,reason),now,town:index,block:block,waiting:waiting);
+            if (!AtOrHeadingTo(g,goal)) QueueTask(g,new Direction(g.Id,goal,reason),town:index,block:block,waiting:waiting);
             return true;
         }
 
         bool OpenStation(Vector2 point,Vector2? failed) =>
-            (!failed.HasValue || !SameGoal(point,failed.Value)) && !ArmourCovers(point) && ClearOfBuildings(point,0);
+            (!failed.HasValue || !SameGoal(point,failed.Value)) && !picture.ArmourCovers(point) && ClearOfBuildings(point,0);
 
         bool ClearOfBuildings(Vector2 point,float margin)
         {
@@ -492,14 +531,13 @@ namespace Siltline
             {
                 var b=buildings[i];
                 if ((b.BuiltBy==0 || b.BuiltBy==own.Side || b.Service?.SeenBy(own.Side)==true) &&
-                    !b.Collapsed && b.Contains(point,margin)) return false;
+                    b.Contains(point,margin)) return false;
             }
             return true;
         }
 
         Vector2? RetryStation(Group g,Town town,Vector2 failed,int block)
         {
-            if (block<0) return null;
             var center=town.BlockCenter(block);
             var step=(failed==center ? g.Position-center :
                 Vector2.Perpendicular(failed-center)).normalized*12;
@@ -507,42 +545,57 @@ namespace Siltline
             for (int i=0;i<8;++i)
             {
                 var point=center+Turn(step,i*45);
-                if (map!=null && !map.Routes.NearestReachable(Departure(g),point,Travel.Foot,out point,5)) continue;
+                if (!map.Routes.NearestReachable(Departure(g),point,Travel.Foot,out point,5)) continue;
                 if (town.BlockAt(point)==block && !AtOrHeadingTo(g,point) && OpenStation(point,failed)) return point;
             }
             return null;
         }
 
+        // Allied squad numbers overlap ours. Use only their roll call, never our squad notes.
+        static int AlliedPost(Group ally,Town town,int tick)
+        {
+            if (!ally.Stats.CanCapture || !ally.Ready || ally.Pending || ally.EnRoute || ally.Busy || ally.Entry.Active ||
+                ally.PinnedDown || ally.LowAmmo || OnDuty(ally)) return -1;
+            int block=town.HeldBlock(ally,tick,out bool marching);
+            return marching ? -1 : block;
+        }
+
+        // Fresh relief takes over. Between two fit guards the higher yard draw stays, whichever seat it has.
+        bool KeepsPost(Group guard,Group other,Town town,int block,int tick)
+        {
+            uint Lot(Group g) => Skirmish.Lot(seed,Skirmish.Home(layout,g.Side));
+            return AlliedPost(guard,town,tick)==block && (AlliedPost(other,town,tick)!=block || Lot(guard)>Lot(other));
+        }
+
+        bool YieldsToAlly(Group guard,CommandPost reports,Town town,int block,int tick) =>
+            reports.Ally!=null && reports.Ally.Units.Exists(ally=>KeepsPost(ally,guard,town,block,tick));
+
         // A section waiting for relief still holds the flag. Leave its post
         // open in the plan until another section actually reports in there.
-        int UnrelievedTown(Group guard,CommandPost reports,int tick,Structure destination=null,Town staying=null)
+        (int town,int block)? UnrelievedPost(Group guard,CommandPost reports,int tick,Structure destination=null,Town staying=null)
         {
-            if (towns.Count==0 || !guard.Stats.CanCapture) return -1;
+            if (towns.Count==0 || !guard.Stats.CanCapture) return null;
             for (int i=0;i<towns.Count;++i)
             {
                 var town=towns[i];
                 if (town==staying) continue;
                 int block=OnPost(guard,town,tick);
+                // An accepted march commits the guard, but only a reported arrival can relieve it.
+                if (block<0 && guard.EnRoute && !guard.Pending && Incoming(guard) is { } trip && trip.town==i &&
+                    guard.Reply is not (OrderReply.HeldUp or OrderReply.Unreachable) && !FailedMove(guard).HasValue)
+                    block=trip.block;
                 if (block<0 || destination!=null && TownPost(town,destination,block)) continue;
-                var entering=ApproachingHouse(i);
-                bool low=guard.LowAmmo;
-                bool relieved=false;
-                foreach (var g in reports.Units)
-                {
-                    // If both sections are short, send one back at a time.
-                    if (g==guard || g==entering || !g.Stats.CanCapture || g.Pending || g.Entry.Active || StalledEntry(g) ||
-                        !CanRelieve(g,tick,low && g.Id<guard.Id)) continue;
-                    if (!PlayerOrder(g) && OnPost(g,town,tick)==block &&
-                        (!NeedsRest(g) || g.Id<guard.Id && NeedsRest(guard)))
-                    {
-                        relieved=true;
-                        break;
-                    }
-                }
-                if (!relieved) return i;
+                if (YieldsToAlly(guard,reports,town,block,tick)) continue;
+                // If both sections are short, send one back at a time.
+                if (!reports.Units.Exists(g=>g!=guard && g.Stats.CanCapture && !g.Pending && !g.Entry.Active && !StalledEntry(g) &&
+                    CanRelieve(g,tick,guard.LowAmmo && g.Id<guard.Id) && !PlayerOrder(g) && OnPost(g,town,tick)==block &&
+                    (!NeedsRest(g) || g.Id<guard.Id && NeedsRest(guard)))) return (i,block);
             }
-            return -1;
+            return null;
         }
+
+        // Whether going there leaves a post open that nobody else holds.
+        bool LeavesPost(Group g,Vector2 at) => UnrelievedPost(g,desk,now) is { } post && towns[post.town].BlockAt(at)!=post.block;
 
         Vector2 Departure(Group g) => g.Garrison>=0 && g.Garrison<buildings.Count ? buildings[g.Garrison].Door : g.Position;
 
@@ -558,164 +611,24 @@ namespace Siltline
             return true;
         }
 
-        bool CanEnter(Group g,Structure b,Town town,ref (bool checkedStart,Vector2? start) route,int block=-1)
+        bool Watches(int index,Vector2 from,Group unit)
         {
-            if (!TownPost(town,b,block) || Blocked(g,b) || ArmourCovers(b.Door)) return false;
-            if (map==null) return true;
-            // Every candidate in this search shares the same departure, even when blocked.
-            if (!route.checkedStart)
-            {
-                route.checkedStart=true;
-                if (map.Routes.Nearest(Departure(g),Travel.Foot,out var start,4)) route.start=start;
-            }
-            return route.start is Vector2 at && map.Routes.Reachable(at,b.Door,Travel.Foot);
-        }
-
-        bool Watches(int index,Vector2 from,Group unit,Stance? reported=null)
-        {
-            var (point,house,window,_)=townReports[index];
+            var (point,house,window)=views[index].Seen;
             if (!point.HasValue) return true;
-            var stance=reported ?? (from==unit.Position ? unit.Reports[unit.LeaderSlot].Stance : Stance.Stand);
+            var stance=from==unit.Position ? unit.Reports[unit.LeaderSlot].Stance : Stance.Stand;
             float height=Skirmish.BodyHeight(map,from,unit.Stats.Human,stance);
             if (house!=null) return Look.Through(map,house,window,from,height,planning:Planning);
-            return map==null || map.ClearView(from,height,point.Value,Skirmish.BodyHeight(map,point.Value,true,Stance.Stand),Planning);
+            return map.ClearView(from,height,point.Value,Skirmish.BodyHeight(map,point.Value,true,Stance.Stand),Planning);
         }
 
-        // The weapon, rounds and angle have to belong to the same reported member.
-        static bool CanCover(Group crew,int slot,int tick,float distanceSquared)
+        bool Watches(int index,Structure b)
         {
-            ref readonly var p=ref crew.Reports[slot];
-            if (!p.CanReport || p.Ammo<=0 || p.Pinned || p.EnRoute || p.At<0 ||
-                tick-p.At is <0 or >=CommandPost.Expiry || p.Duty is Duty.Working or Duty.Carrying or Duty.Assisting or Duty.Evacuated)
-                return false;
-            return crew.Stats.Member(slot).Family!=Role.AntiArmor && p.WeaponRange>0 &&
-                distanceSquared<=p.WeaponRange*p.WeaponRange;
-        }
-
-        internal static bool ReportedWatch(Group crew,Structure room,int window,int tick,Vector2? target=null)
-        {
-            var point=room.Post(window);
-            for (int slot=0;slot<crew.Reports.Length;slot++)
-            {
-                ref readonly var p=ref crew.Reports[slot];
-                if (p.Building>=0 && (p.Building!=room.Id || p.Duty!=Duty.Holding) || p.Post>=0 && p.Post!=window) continue;
-                if (crew.EnRoute && (p.Post<0 || p.At<crew.OrderedAt)) continue;
-                if (p.Post<0 && slot==crew.LeaderSlot)
-                {
-                    if (crew.Garrison!=room.Id || crew.Position!=point || tick-crew.ReportedAt is <0 or >=CommandPost.Expiry) continue;
-                }
-                else if (p.Building!=room.Id || p.Position!=point) continue;
-                if (!CurrentPost(room,window,p.At)) continue;
-                float distance=target.HasValue ? (target.Value-room.Window(window)).sqrMagnitude : 0;
-                if (CanCover(crew,slot,tick,distance)) return true;
-            }
-            return false;
-        }
-
-        bool Watches(int index,Structure b,Group crew=null)
-        {
-            var (point,house,window,_)=townReports[index];
+            var (point,house,window)=views[index].Seen;
             if (!point.HasValue) return true;
             float height=house==null ? Skirmish.BodyHeight(map,point.Value,true,Stance.Stand) : 0;
-            var target=house==null || crew==null ? point.Value : house.Window(window);
             for (int i=0;i<b.Holders.Length;++i)
-            {
-                if (crew!=null && !ReportedWatch(crew,b,i,now,target)) continue;
-                if (Look.Through(map,b,i,point.Value,height,house,window,planning:Planning,
-                    fixedGun:crew!=null && b.Model=="MGNest")) return true;
-            }
+                if (Look.Through(map,b,i,point.Value,height,house,window,planning:Planning)) return true;
             return false;
-        }
-
-        bool CoveringHouse(Group g,int index)
-        {
-            if (g.Pending || g.PinnedDown || g.LowAmmo || OnDuty(g) || g.Entry.Active ||
-                lastTask.TryGetValue(g.Id,out var sent) && sent.tick==now) return false;
-            // EnRoute includes any straggler. A sentry can already be covering the assigned house.
-            if (g.EnRoute && (g.Garrison<0 || g.Order!=Intent.Garrison || g.Target!=g.Garrison)) return false;
-            if (g.Garrison>=0) return g.Garrison<buildings.Count && Watches(index,buildings[g.Garrison],g);
-            var (_,house,window,_)=townReports[index];
-            var target=house.Window(window);
-            for (int slot=0;slot<g.Reports.Length;slot++)
-            {
-                ref readonly var p=ref g.Reports[slot];
-                if (p.Building>=0 || !CanCover(g,slot,now,(p.Position-target).sqrMagnitude)) continue;
-                if (Watches(index,p.Position,g,p.Stance)) return true;
-            }
-            return false;
-        }
-
-        // A vehicle covering an entry cannot leave for a second objective
-        // in the support pass of this same decision.
-        bool KeepCover(int index)
-        {
-            if (CoveringHouse(townGuards[index],index)) return true;
-            for (int j=0;j<armour.Count;j++)
-            {
-                if (!CoveringHouse(armour[j],index)) continue;
-                armour.RemoveAt(j);
-                ++townSupport[index];
-                return true;
-            }
-            return false;
-        }
-
-        // A replacement may pass the original order in the radio queue. Only
-        // supersede our own trip, and never interrupt a reported door fight.
-        Group ApproachingHouse(int index)
-        {
-            var g=townEntries[index].unit;
-            if (g==null || !g.Ready || g.Reserved || g.Busy || g.Order!=Intent.Garrison ||
-                g.Target<0 || AtTarget(g) || g.Entry.Active || StalledEntry(g)) return null;
-            return lastTask.TryGetValue(g.Id,out var sent) && sent.response && sent.serial==g.Issued &&
-                sent.tick==g.OrderedAt && sent.building==g.Target ? g : null;
-        }
-
-        bool ReturnToCover(Group g,int index,int shelter)
-        {
-            int block=towns[index].BlockAt(shelter<0 ? g.Position : buildings[shelter].Door);
-            if (TownShelter(g,index,returnTo:shelter,block:block) is not Structure post) return false;
-            QueueTask(g,new Direction(g.Id,post.Door,"Return to cover",post.Id),now);
-            return true;
-        }
-
-        int? WaitingForCover(Group g,Town town) =>
-            g.Order==Intent.Move && ReportedTask(g,out var trip) && town.Contains(trip.point) ? trip.regroup : null;
-
-        void RecallEntry(Group g,int index)
-        {
-            var (_,shelter,from)=townEntries[index];
-            var town=towns[index];
-            if (shelter>=0 && ReturnToCover(g,index,shelter)) return;
-            var door=buildings[g.Target].Door;
-            int block=town.BlockAt(shelter<0 ? from : buildings[shelter].Door);
-            var station=shelter<0 && (map==null || map.Routes.NearestReachable(Departure(g),from,Travel.Foot,out from,4)) &&
-                block>=0 && town.BlockAt(from)==block && OpenStation(from,door) ? from : RetryStation(g,town,door,block);
-            // Waiting at the departure point keeps a preference, never a claim.
-            QueueTask(g,new Direction(g.Id,station ?? Departure(g),"Break off entry"),now,
-                regroup:station.HasValue ? null : shelter);
-        }
-
-        // Only dispute an entrance with current evidence and a second unit
-        // covering it. A delayed report is reason to watch, not rush a door.
-        bool CheckHouse(Group g,int index,int block)
-        {
-            if (g.EnRoute || g.PinnedDown || g.Role is not (Role.Line or Role.Guard) || g.LowAmmo ||
-                lightDuty.Contains(g.Id) || g.RecentFire(now) || OnDuty(g) || g.Entry.Active ||
-                g.Posted && !ReportedTask(g,out _)) return false;
-            var town=towns[index];
-            var (approach,house,_,live)=townReports[index];
-            (bool checkedStart,Vector2? start) route=default;
-            if (live && house.CanAdapt && CanTask(g,now,200,false) && CanEnter(g,house,town,ref route,block) && KeepCover(index) &&
-                Task(g,new Direction(g.Id,house.Door,NamedTask("Contest ",house.Name),house.Id),now,200,response:true))
-            {
-                townEntries[index]=(g,g.Garrison,g.Position);
-                return true;
-            }
-            var point=approach.Value;
-            if (map!=null && !map.Routes.NearestReachable(g.Position,point,Travel.Foot,out point,4)) return false;
-            return town.BlockAt(point)==block && !house.Contains(point) && !ArmourCovers(point) &&
-                Watches(index,point,g) && CheckApproach(g,point);
         }
 
         bool ReportedInside(in PersonReport p) =>
@@ -737,65 +650,69 @@ namespace Siltline
 
         internal static int CrewOverflow(Group g,Structure post) => Mathf.Max(0,g.Present-post.Capacity);
 
-        Structure TownShelter(Group g,int index,bool pitOnly=false,int? returnTo=null,int block=-1)
+        bool NearbyCover(Group g,Vector2 at) => (at-g.Position).sqrMagnitude<=Laws.Square(Skirmish.BuildingStandoff) &&
+            !picture.UnderGuns(at) && Unseen(g.Position,at);
+
+        Structure TownShelter(Group g,int index,bool postOnly=false,int block=-1,Vector2? watched=null,bool unseen=false,bool nearby=false)
         {
             var town=towns[index];
-            Structure best=null;
-            var rank=(int.MaxValue,int.MaxValue,float.PositiveInfinity);
-            (bool checkedStart,Vector2? start) route=default;
-            foreach (var b in townBuildings[index])
+            var rooms=views[index].Buildings;
+            if (!map.Routes.Nearest(Departure(g),Travel.Foot,out var start,4)) return null;
+            int best=Least<(int,int,float)>(rooms.Count,i=>
             {
-                bool pit=b.CrewWork && b.BuiltBy==own.Side;
-                if (!pit && (pitOnly || b.BuiltBy!=0 || !Structure.Enterable(b.Model))) continue;
-                if (returnTo.HasValue && (b.Id==g.Target || b.Capacity<g.Present)) continue;
-                var score=(CrewOverflow(g,b),pit ? 0 : 1,(b.Door-town.Center).sqrMagnitude);
-                if (b.Id!=returnTo && score.CompareTo(rank)>=0) continue;
-                if (!CanEnter(g,b,town,ref route,block))
-                {
-                    if (route.checkedStart && !route.start.HasValue) return null;
-                    continue;
-                }
-                if (Hostile(b,desk,now) || !returnTo.HasValue && !Watches(index,b)) continue;
-                if (b.Id==returnTo) return b;
-                best=b;
-                rank=score;
-            }
-            return best;
+                var b=rooms[i];
+                bool post=b.CrewWork && b.BuiltBy==own.Side;
+                if (!post && (postOnly || b.BuiltBy!=0 || !Structure.Enterable(b.Model))) return null;
+                float distance=(b.Door-(nearby ? g.Position : town.Center)).sqrMagnitude;
+                if (nearby && b.Capacity<g.Present) return null;
+                return (CrewOverflow(g,b),post ? 0 : 1,distance);
+            },fits:i=>rooms[i] is var b &&
+                !(watched is Vector2 road && (picture.InView(road,b.Door) || picture.InView(town.Center,b.Door))) &&
+                TownPost(town,b,block) && !Blocked(g,b) && !picture.ArmourCovers(b.Door) && map.Routes.Reachable(start,b.Door,Travel.Foot) &&
+                !Hostile(b) && (nearby ? NearbyCover(g,b.Door) : !unseen || !picture.UnderGuns(b.Door)) &&
+                ((unseen || nearby) && g.Role!=Role.Sniper || Watches(index,b)));
+            return best<0 ? null : rooms[best];
         }
 
         void HoldTown(Group g,int index,int block)
         {
             bool stalled=StalledEntry(g);
             var blocked=FailedMove(g);
-            if (g.EnRoute && !stalled && !blocked.HasValue || g.Entry.Active || g.PinnedDown || OnDuty(g) ||
-                !CanTask(g,now,300,false) || (townReports[index].house==null ? Engaged(g,now) : g.RecentFire(now))) return;
+            if (g.Entry.Active || g.PinnedDown || OnDuty(g) || !CanTask(g,300,false) ||
+                g.Order==Intent.Move && !ReportedTask(g,out _)) return;
             var town=towns[index];
-            bool reserve=g!=townGuards[index];
-            bool contact=townReports[index].approach.HasValue;
-            // Leave window changes to the occupants. Move our own guard only
-            // for a finished pit or a live threat no window here can cover.
-            bool posted=g.Posted && !stalled;
-            if (posted)
+            // Finish our own trip to the block in cover instead of waiting in the street for
+            // the last marcher's roll call. Leave other destinations and active fights alone.
+            bool arriving=g.EnRoute && !stalled && !blocked.HasValue;
+            bool engaged=views[index].Seen.house==null ? Engaged(g) : g.RecentFire(now);
+            bool nearby=arriving || engaged;
+            if (nearby)
             {
-                if (reserve && contact || !ReportedTask(g,out _) || g.Garrison<0 || g.Garrison>=buildings.Count ||
-                    buildings[g.Garrison].CrewWork) return;
-                if (contact ? !townReports[index].live || Watches(index,buildings[g.Garrison]) :
-                    !town.SecureFor(own.Side)) return;
+                if (g.Posted || engaged && (!g.UnderFire || arriving)) return;
+                if (arriving && (Bound(g)!=(index,block) || g.Destination!=town.BlockCenter(block))) return;
+                foreach (ref readonly var p in g.Reports)
+                    if (p.CanReport && (p.Firing || p.Sheltered || p.InTrench ||
+                        !arriving && p.Duty!=Duty.Waiting)) return;
             }
-            if (!WaitingForCover(g,town).HasValue && TownShelter(g,index,pitOnly:posted && !contact,block:block) is Structure best)
+            bool contact=views[index].Seen.approach.HasValue;
+            if ((!g.Posted || !contact) && GuardTrench(g,index,block,nearby)) return;
+            // Leave window changes to the occupants. With the enemy about nobody leaves a house for a better one:
+            // they are shot on the way. Only the town's own outpost is worth the walk, and only on a street that is ours.
+            bool posted=g.Posted && !stalled;
+            if (posted && (contact || !ReportedTask(g,out _) || g.Garrison<0 || g.Garrison>=buildings.Count ||
+                buildings[g.Garrison].CrewWork || !views[index].Report.SecureFor(own.Alliance))) return;
+            if (TownShelter(g,index,postOnly:posted,block:block,nearby:nearby) is Structure best)
             {
-                if (posted && CrewOverflow(g,best)>CrewOverflow(g,buildings[g.Garrison])) return;
                 var order=new Direction(g.Id,best.Door,best.CrewWork ? NamedTask("Man ",best.Name) : "Hold town",best.Id);
                 // A member still there does not cancel the rest of the squad's blocked trip.
-                if (stalled && g.Garrison==best.Id) QueueTask(g,order,now);
-                else Task(g,order,now,300);
+                if (stalled && g.Garrison==best.Id) QueueTask(g,order);
+                else Task(g,order,300);
                 return;
             }
-            if (posted || map==null || !stalled && !contact && !town.SecureFor(own.Side) ||
-                g.Order==Intent.Move && !ReportedTask(g,out _)) return;
+            if (nearby || posted || !stalled && !contact && !views[index].Report.SecureFor(own.Alliance)) return;
 
             var center=town.BlockCenter(block);
-            var toward=((townReports[index].approach ?? own.Size.Mirror(home))-center).normalized;
+            var toward=((views[index].Seen.approach ?? EnemyYard(center))-center).normalized;
             if (toward==Vector2.zero) toward=ahead;
             Vector2? station=null;
             float top=float.NegativeInfinity;
@@ -806,429 +723,637 @@ namespace Siltline
                 if (facing+12<=top || !map.Routes.NearestReachable(g.Position,center+offset,Travel.Foot,out var at,4) ||
                     town.BlockAt(at)!=block) continue;
                 float score=facing+(map.AtEdge(at)?12:0)-
-                    (map.OnRoad(at)?8:0)-Danger(at)*4;
+                    (map.OnRoad(at)?8:0)-picture.Danger(at)*4;
                 if (score<=top || !OpenStation(at,blocked) || !Watches(index,at,g)) continue;
                 top=score;
                 station=at;
             }
-            if (station.HasValue) Task(g,new Direction(g.Id,station.Value,"Hold town"),now,300);
+            if (station.HasValue) Task(g,new Direction(g.Id,station.Value,"Hold town"),300);
         }
 
+        // Who keeps his post or his way there comes first, then the plan for the whole army, then whoever is free.
         // Orders reserve a destination for planning. Only reports release a guard.
-        void TownOrders(CommandPost reports)
+        void TownOrders()
         {
-            System.Array.Clear(townPosts,0,townPosts.Length);
-            System.Array.Clear(townSupport,0,townSupport.Length);
-            System.Array.Clear(townBlocks,0,townBlocks.Length);
-            int reported=reportedTown;
-            bool responding=false;
-            void Post(Group g,int i,int block)
-            {
-                if (block<0) return;
-                int bit=1<<block;
-                if ((townBlocks[i]&bit)==0) ++townPosts[i];
-                townBlocks[i]|=bit;
-                if (i==reported && LauncherReady(g)) responding=true;
-            }
-            foreach (var g in reports.Units)
-            {
-                if (!g.Pending || !MarchOrder(g) || !CanRelieve(g,now) || NeedsRest(g)) continue;
-                int assigned=IncomingTown(g);
-                DivertFromFire(g,assigned);
-                if (g.Stats.CanCapture && assigned>=0 && g!=ApproachingHouse(assigned))
-                    Post(g,assigned,lastTask[g.Id].block);
-                bool capture=g.Stats.CanCapture && assigned<0;
-                if (!capture && !g.Stats.DirectArmor) continue;
-                for (int i=0;i<towns.Count;++i)
-                {
-                    int block=towns[i].BlockAt(g.Destination);
-                    if (block<0) continue;
-                    if (capture && g!=ApproachingHouse(i)) Post(g,i,block);
-                    if (g.Stats.DirectArmor) ++townSupport[i];
-                }
-            }
-            // A patrol resting partway through another town still has a destination.
-            // Reserve its assigned block until it resumes, without claiming the stop.
-            for (int j=available.Count-1;j>=0;j--)
-            {
-                var g=available[j];
-                if (g.EnRoute || g.Reply!=OrderReply.Acknowledged || g.Reports[g.LeaderSlot].Duty!=Duty.Resting ||
-                    !CanRelieve(g,now) || Engaged(g,now)) continue;
-                int assigned=IncomingTown(g);
-                if (assigned<0 || towns[assigned].Contains(g.Position)) continue;
-                Post(g,assigned,lastTask[g.Id].block);
-                available.RemoveAt(j);
-            }
-            // Guard selection, pairing and relief all read the same roll call.
-            // Only removals can change the candidate list within one town.
-            System.Span<sbyte> reportedBlock=stackalloc sbyte[reports.Units.Count];
-            for (int i=0;i<towns.Count;++i)
-            {
-                var town=towns[i];
-                bool quiet=town.SecureFor(own.Side);
-                var (approach,house,_,live)=townReports[i];
-                var entering=ApproachingHouse(i);
-                if (entering==null) townEntries[i]=default;
-                else available.Remove(entering);
-                Group guard=null,checking=null;
-                int guardBlock=-1;
-                var best=(int.MaxValue,int.MaxValue,int.MaxValue,int.MaxValue);
-                // A post needs two fresh reports, so an unseen town has no possible guard.
-                for (int j=0;streets[i].report.Seen!=0 && j<available.Count;++j)
-                {
-                    var g=available[j];
-                    bool respondingHere=house!=null && g.Target==house.Id && !StalledEntry(g) ||
-                        (house==null || g.EnRoute) && approach is Vector2 at && SentTo(g,at) && !FailedMove(g).HasValue;
-                    if (respondingHere) checking??=g;
-                    int block=OnPost(g,town,now);
-                    reportedBlock[g.Id]=(sbyte)block;
-                    if (block<0) continue;
-                    // A local garrison order moves even a separated patrol.
-                    int other=UnrelievedTown(g,reports,now,staying:town);
-                    if (other>=0 && !town.Contains(g.Position)) continue;
-                    if (other>=0)
-                    {
-                        awaitingRelief[other]|=1<<OnPost(g,towns[other],now);
-                        available.RemoveAt(j--);
-                        Post(g,i,block);
-                    }
-                    else if (WaitingForCover(g,town) is int shelter && !g.Entry.Active &&
-                        (!g.EnRoute || FailedMove(g).HasValue) && !g.RecentFire(now) && CanRelieve(g,now) &&
-                        CanTask(g,now,200,false) && ReturnToCover(g,i,shelter))
-                    {
-                        available.RemoveAt(j--);
-                        Post(g,i,block);
-                        continue;
-                    }
-                    bool keep=g.Posted || quiet && lightDuty.Contains(g.Id) ||
-                        approach.HasValue && !g.EnRoute && !CanCheckApproach(g);
-                    bool spare=approach.HasValue && g.EnRoute || reported>=0 && reported!=i && LauncherReady(g);
-                    // Don't swap the guard and reserve as they spread out.
-                    bool covering=house!=null && !respondingHere && CoveringHouse(g,i);
-                    int overflow=quiet && !approach.HasValue && !g.Posted && !g.EnRoute &&
-                        TownShelter(g,i,pitOnly:true,block:block) is Structure pit ? CrewOverflow(g,pit) : 0;
-                    var rank=(g.PinnedDown ? 3 : respondingHere ? 2 : covering ? 0 : 1,keep ? 0 : spare ? 2 : 1,overflow,g.Id);
-                    if (rank.CompareTo(best)>=0) continue;
-                    guard=g;
-                    guardBlock=block;
-                    best=rank;
-                }
-                townGuards[i]=guard;
-                bool canMoveGuard=guard!=null && available.Remove(guard);
-                if (canMoveGuard) Post(guard,i,guardBlock);
-                if (canMoveGuard && entering==null) HoldTown(guard,i,guardBlock);
-                // Keep the other streets staffed even while a doorway fight is
-                // under way. A guard can investigate within its own block.
-                int guarded=guard==null ? 0 : 1<<guardBlock;
-                bool paired=guard!=null && PostsNeeded(i)==1;
-                for (int j=0;guard!=null && j<available.Count;j++)
-                {
-                    var g=available[j];
-                    int block=reportedBlock[g.Id];
-                    if (block<0 || (guarded&(1<<block))!=0 || !town.Contains(g.Position)) continue;
-                    var street=streets[i].report.Block(block);
-                    if (paired && !NeedsReserve(i) && street?.Owner!=own.Side && street?.Claimant!=own.Side) continue;
-                    guarded|=1<<block;
-                    paired=true;
-                    Post(g,i,block);
-                    available.RemoveAt(j--);
-                    if (entering!=null || g==checking) continue;
-                    if (checking==null && approach is Vector2 at &&
-                        (house!=null ? CheckHouse(g,i,block) : town.BlockAt(at)==block && CheckApproach(g,at)))
-                        checking=g;
-                    else HoldTown(g,i,block);
-                }
-                if (entering!=null)
-                {
-                    if (guard!=null && live && house.Id==entering.Target && now-entering.ReportedAt<CommandPost.Expiry &&
-                        !ArmourCovers(house.Door) && KeepCover(i))
-                        Post(entering,i,town.BlockAt(entering.Destination));
-                    else
-                    {
-                        RecallEntry(entering,i);
-                        townEntries[i]=default;
-                    }
-                    continue;
-                }
-                if (guard==null) continue;
-                if (house!=null && townEntries[i].unit==null && claimed.ContainsKey(house.Id)) KeepCover(i);
-                if (approach is Vector2 point)
-                {
-                    // Keep an accepted response ahead of a newly arrived spare.
-                    if (checking!=null)
-                    {
-                        if (available.Remove(checking)) Post(checking,i,town.BlockAt(checking.Destination));
-                        continue;
-                    }
-                    for (int j=0;j<available.Count;j++)
-                    {
-                        var spare=available[j];
-                        if (reportedBlock[spare.Id]<0) continue;
-                        if (SentTo(spare,point) && FailedMove(spare).HasValue)
-                        {
-                            available.RemoveAt(j--);
-                            continue;
-                        }
-                        int block=town.BlockAt(house!=null && live ? house.Door : point);
-                        if (block<0 || townPosts[i]<PostsNeeded(i) && (townBlocks[i]&(1<<block))!=0) continue;
-                        if (house!=null)
-                        {
-                            if (!CheckHouse(spare,i,block)) continue;
-                        }
-                        else if (!CheckApproach(spare,point)) continue;
-                        Post(spare,i,block);
-                        available.RemoveAt(j);
-                        break;
-                    }
-                }
-            }
+            foreach (var view in views) view.Taken=0;
+            placed.Clear();
+            RunLifts();
+            EscortRelief();
+            KeepPending();
+            HuntAtTown();
+            KeepRiders();
+            SendRaiders();
+            KeepResting();
+            int crossing=now==1 && armour.Count>0 && towns.Count>1 ? MeetingPoint() : -1;
+            PlanTowns(crossing);
+            ExploitOpening();
+            Release();
+            for (int i=0;i<towns.Count;++i) GuardTown(i);
+            KeepTravellers();
+            available.AddRange(leaving);
+            RideOn();
+            StaffOutposts();
+            // Let a fresh section take over first, regardless of roster order.
+            // Without relief, try another approach to the same flag.
+            FillTowns(retry:false);
+            FillTowns(retry:true);
+            StageExcavator();
+            // The capture lift has first call on seats. Send one remaining gun to watch the crossing.
+            Group screen=crossing>=0 && OpeningTown>=0 ? ScreenCrossing(crossing) : null;
+            foreach (var g in armour)
+                if (g!=screen && !g.Pending && !Attacking(g)) SupportTown(g);
+            // The guns soften the town the fight is about.
+            if (Front() is >=0 and var front && towns[front].Owner!=own.Alliance) Repulsed(front);
+        }
 
-            // Account for accepted trips before assigning anyone who is free.
-            // Otherwise a fresh group can take an existing destination just
-            // because its report is earlier in the list.
+        void Post(Group g,int i,int block)
+        {
+            if (block<0) return;
+            views[i].Taken|=1<<block;
+            placed[g]=(i,block);
+        }
+
+        // The same for one of those still free, who then isn't any more.
+        void PostFree(int j,int i,int block)
+        {
+            Post(available[j],i,block);
+            available.RemoveAt(j);
+        }
+
+        void KeepRiders()
+        {
+            foreach (var trip in trips)
+                if (trip is Lift lift)
+                    foreach (var (squad,block) in lift.Riders)
+                    {
+                        Post(squad,lift.Town,block);
+                        available.Remove(squad);
+                    }
+        }
+
+        void KeepPending()
+        {
+            foreach (var g in desk.Units)
+            {
+                if (!g.Pending || !MarchOrder(g) || !CanRelieve(g,now) || NeedsRest(g) || Riding(g)) continue;
+                var (assigned,block)=Bound(g);
+                DivertFromFire(g);
+                if (!g.Stats.CanCapture) continue;
+                if (assigned>=0) Post(g,assigned,block);
+                else for (int i=0;i<towns.Count;++i) Post(g,i,towns[i].BlockAt(g.Destination));
+            }
+        }
+
+        void HuntAtTown()
+        {
+            if (reportedTown<0) return;
+            firingLines.Clear();
+            for (int j=0;j<available.Count && firingLines.Count<2;j++)
+            {
+                var g=available[j];
+                if (!LauncherReady(g) || !CanRelieve(g,now)) continue;
+                // A seat in a truck still on its way is no reason to miss a local shot.
+                var lift=SeatOf(g);
+                if (lift is { Leg:not Leg.Meet } || g.Riding!=null || g.Boarding!=null) continue;
+                // Whoever holds the town, and whoever is near.
+                int block=OnPost(g,towns[reportedTown],now);
+                if (block<0 && (g.Position-reportedVehicle.At).sqrMagnitude>HuntRange*HuntRange) continue;
+                if (block<0 && Notes(g).Last is { } sent && sent.town==reportedTown) block=sent.block;
+                if (block<0) block=Mathf.Max(0,NextBlock(g,reportedTown));
+                if (!Hunt(g,reportedVehicle,out var order)) continue;
+                lift?.Riders.RemoveAll(r=>r.squad==g);
+                if (order is Direction go)
+                {
+                    if (go.Building>=0 && towns[reportedTown].BlockAt(go.Point) is >=0 and int held) block=held;
+                    QueueTask(g,go,town:reportedTown,block:block);
+                }
+                PostFree(j--,reportedTown,block);
+            }
+            // While somebody sees it the guns no town needs just now get the order to attack it together, a tank for anything,
+            // the others for what is no tank. Each crew finds its own place to fire from.
+            if (!picture.Contacts.TryGetValue(reportedVehicle.Key,out var seen) || !desk.IsContact(seen,now)) return;
+            bool Free(Group g) => Outguns(g,reportedVehicle) && !Attacking(g) &&
+                !g.Pending && !g.Damaged && !Engaged(g) && CanTask(g,300,true) &&
+                (SupportingTown(g) is var post && (post<0 || post==reportedTown || !views[post].Seen.approach.HasValue));
+            var guns=armour.FindAll(g=>!Stranded(g) && (Attacking(g) || Free(g)));
+            float together=Together(guns,seen.Position,1);
+            foreach (var g in guns)
+                if (!Attacking(g) && DriveTime(g,g.Position,seen.Position) is var drive && drive<=together && drive>=together-5)
+                    QueueTask(g,Direction.Engage(g.Id,seen),town:reportedTown);
+        }
+
+        // A raid team goes after what is parked anywhere, not only at a town: the gun, vehicle or grounded helicopter that
+        // is likeliest still within reach of its launchers by the time it gets there, and at least as likely as not. Whoever
+        // has dug in stays longest, and a ride makes the way short.
+        void SendRaiders()
+        {
             for (int j=available.Count-1;j>=0;j--)
             {
                 var g=available[j];
-                int assigned=IncomingTown(g);
-                if (g.EnRoute && DivertFromFire(g,assigned))
+                if (!g.Stats.Raid || !LauncherReady(g) || !CanRelieve(g,now)) continue;
+                raidTargets.Clear();
+                foreach (var t in picture.Heavy.Seen)
+                    if (There(t,Journey(g,g.Position,t.At,g.Stats,null)) is >=.5f and var there)
+                        raidTargets.Add((t,Style==Habit.Nadir && t.Still ? there*(1+Preference) : there));
+                raidTargets.Sort(static (a,b)=>(-a.rank,a.target.Key).CompareTo((-b.rank,b.target.Key)));
+                bool engaged=Engaged(g);
+                foreach (var (target,_) in raidTargets)
                 {
-                    Post(g,assigned,lastTask[g.Id].block);
-                    available.RemoveAt(j);
-                    continue;
-                }
-                if (!CanRelieve(g,now) || g.Entry.Active || Engaged(g,now) || g.EnRoute && !MarchOrder(g))
-                {
-                    available.RemoveAt(j);
-                    continue;
-                }
-                if (assigned>=0 && !g.EnRoute && !towns[assigned].Contains(g.Destination) &&
-                    !FailedMove(g).HasValue && (!CanTask(g,now,200,false) ||
-                    assigned==reported && LauncherReady(g) && SendToTown(g,assigned,lastTask[g.Id].block)))
-                {
-                    Post(g,assigned,lastTask[g.Id].block);
-                    available.RemoveAt(j);
-                    continue;
-                }
-                if (!g.EnRoute || g.Reply==OrderReply.HeldUp || FailedTown(g).index>=0) continue;
-                // A launcher between towns can answer a new armour report before it reaches its old post.
-                if (reported>=0 && !responding && assigned>=0 && assigned!=reported && LauncherReady(g) &&
-                    !towns[assigned].Contains(g.Position) && CanTask(g,now,100,true))
-                {
-                    int responseBlock=NextBlock(g,reported);
-                    if (responseBlock>=0 && SendToTown(g,reported,responseBlock))
+                    // Who has it in his sights already stays and fires, even with others about.
+                    if (!picture.Takes(g.Reports[0].Position,Indoors(g),target,g.ATWeapon) || !desk.Contacts.TryGetValue(target.Key,out var seen) || !desk.IsContact(seen,now))
                     {
-                        Post(g,reported,responseBlock);
-                        available.RemoveAt(j);
-                        continue;
+                        firingLines.Clear();
+                        if (engaged || !Hunt(g,target,out var order)) continue;
+                        if (order is Direction go && !RideToRaid(g,go))
+                        {
+                            // On foot it may be too far.
+                            if (There(target,Laws.MarchTime(g.Stats.Speed,Vector2.Distance(g.Position,go.Point),g.Tired))<.5f) continue;
+                            QueueTask(g,go);
+                        }
                     }
-                }
-                int destination=assigned>=0 ? lastTask[g.Id].block : -1;
-                if (assigned>=0 && !towns[assigned].Contains(g.Position) && CanTask(g,now,100,true) &&
-                    (lastTask[g.Id].point==towns[assigned].BlockCenter(destination) &&
-                        Defended(g,assigned,destination) || !LauncherReady(g) && ArmourCovers(g.Destination)))
-                {
-                    SendToTown(g,assigned,destination);
-                    Post(g,assigned,destination);
-                    available.RemoveAt(j);
-                    continue;
-                }
-                for (int i=0;i<towns.Count;i++)
-                {
-                    var t=towns[i];
-                    if (assigned>=0 && assigned!=i) continue;
-                    int block=assigned>=0 ? destination : t.BlockAt(g.Destination);
-                    if (assigned<0 && block<0) continue;
-                    bool response=i==reported && !responding && LauncherReady(g);
-                    if (!g.Posted && townGuards[i]!=null && t.SecureFor(own.Side) && !response &&
-                        (townBlocks[i]&(1<<block))!=0 && !townReports[i].approach.HasValue) continue;
-                    Post(g,i,block);
                     available.RemoveAt(j);
                     break;
                 }
             }
+        }
 
-            // Let a fresh section take over first, regardless of roster order.
-            // Without relief, try another approach to the same flag.
-            for (int pass=0;pass<2;++pass)
+        readonly List<(Threat target,float rank)> raidTargets=new();
+
+        // The chance that a raid team which needs so many seconds still finds it within reach of its launchers.
+        float There(Threat t,float seconds)
+        {
+            var launcher=InfantryKit.For(own.Faction).LightLauncher;
+            return t.Report is Sighting { ByEar: false } seen && launcher.Suits(seen.Vehicle,seen.Airborne) ?
+                Laws.ReportChance(seen,now+Mathf.CeilToInt(seconds*Production.TicksPerSecond),launcher.Effective) : 0;
+        }
+
+        // Under way to where it can fire at somebody.
+        static bool Attacking(Group g) => g.EnRoute && g.Purpose==MovePurpose.Attack;
+
+        // A patrol resting partway through another town still has a destination.
+        // Reserve its assigned block until it resumes, without claiming the stop.
+        void KeepResting()
+        {
+            for (int j=available.Count-1;j>=0;j--)
+            {
+                var g=available[j];
+                if (g.EnRoute || g.Reply!=OrderReply.Acknowledged || g.Reports[g.LeaderSlot].Duty!=Duty.Resting ||
+                    !CanRelieve(g,now) || Engaged(g)) continue;
+                var (assigned,block)=Bound(g);
+                if (assigned>=0 && !towns[assigned].Contains(g.Position)) PostFree(j,assigned,block);
+            }
+        }
+
+        // Whoever the plan sends elsewhere no longer counts where he stands or was bound for.
+        void Release()
+        {
+            leaving.Clear();
+            foreach (var p in townPlan.Army)
+                if (p.Squad!=null && p.Holds && p.Town>=0 && p.Town!=p.Start && OrderDue(p.Squad) && available.Remove(p.Squad))
+                    leaving.Add(p.Squad);
+        }
+
+        void GuardTown(int i)
+        {
+            // Guard selection and pairing read the same roll call.
+            // Only removals can change the candidate list within one town.
+            System.Span<sbyte> reportedBlock=stackalloc sbyte[desk.Units.Count];
+            var town=towns[i];
+            bool quiet=views[i].Report.SecureFor(own.Alliance);
+            // A house they hold is left to whoever has its windows in view. Only people in the open are gone to see.
+            var approach=views[i].Seen.approach;
+            var spotted=views[i].Seen.house==null ? approach : null;
+            Group guard=null,checking=null;
+            int guardBlock=-1;
+            var best=(int.MaxValue,int.MaxValue,int.MaxValue);
+            for (int j=0;j<available.Count;++j)
+            {
+                var g=available[j];
+                bool respondingHere=spotted is Vector2 at && SentTo(g,at) && !FailedMove(g).HasValue;
+                if (respondingHere) checking??=g;
+                int block=OnPost(g,town,now);
+                if (block>=0 && quiet && !approach.HasValue && YieldsToAlly(g,desk,town,block,now)) block=-1;
+                reportedBlock[g.Id]=(sbyte)block;
+                if (block<0) continue;
+                // A local garrison order moves even a separated patrol.
+                if (UnrelievedPost(g,desk,now,staying:town) is { } other)
+                {
+                    if (!town.Contains(g.Position)) continue;
+                    views[other.town].Relief|=1<<other.block;
+                    PostFree(j--,i,block);
+                }
+                bool keep=g.Posted || quiet && Notes(g).LightDuty ||
+                    approach.HasValue && !g.EnRoute && !CanCheckApproach(g);
+                bool spare=approach.HasValue && g.EnRoute || reportedTown>=0 && reportedTown!=i && LauncherReady(g);
+                // Don't swap the guard and reserve as they spread out.
+                var rank=(g.PinnedDown ? 2 : respondingHere ? 1 : 0,keep ? 0 : spare ? 2 : 1,g.Id);
+                if (rank.CompareTo(best)>=0) continue;
+                guard=g;
+                guardBlock=block;
+                best=rank;
+            }
+            views[i].Guard=guard;
+            if (guard==null) return;
+            if (available.Remove(guard))
+            {
+                Post(guard,i,guardBlock);
+                HoldTown(guard,i,guardBlock);
+            }
+            // A guard can investigate within its own block.
+            int guarded=1<<guardBlock;
+            for (int j=0;j<available.Count;j++)
+            {
+                var g=available[j];
+                int block=reportedBlock[g.Id];
+                if (block<0 || (guarded&(1<<block))!=0 || !town.Contains(g.Position)) continue;
+                guarded|=1<<block;
+                PostFree(j--,i,block);
+                if (g==checking) continue;
+                if (checking==null && spotted is Vector2 at && town.BlockAt(at)==block && CheckApproach(g,at)) checking=g;
+                else HoldTown(g,i,block);
+            }
+            if (spotted is Vector2 point)
+            {
+                // Keep an accepted response ahead of a newly arrived spare.
+                if (checking!=null)
+                {
+                    if (available.Remove(checking)) Post(checking,i,town.BlockAt(checking.Destination));
+                    return;
+                }
+                for (int j=0;j<available.Count;j++)
+                {
+                    var spare=available[j];
+                    if (reportedBlock[spare.Id]<0) continue;
+                    if (SentTo(spare,point) && FailedMove(spare).HasValue)
+                    {
+                        available.RemoveAt(j--);
+                        continue;
+                    }
+                    int block=town.BlockAt(point);
+                    if (block<0 || views[i].Posts<views[i].Needed && (views[i].Taken&(1<<block))!=0 || !CheckApproach(spare,point)) continue;
+                    PostFree(j,i,block);
+                    break;
+                }
+            }
+        }
+
+        // Account for accepted trips before assigning anyone who is free.
+        // Otherwise a fresh group can take an existing destination just
+        // because its report is earlier in the list.
+        void KeepTravellers()
+        {
+            for (int j=available.Count-1;j>=0;j--)
+            {
+                var g=available[j];
+                var (assigned,block)=Bound(g);
+                if (g.EnRoute && DivertFromFire(g)) { PostFree(j,assigned,block); continue; }
+                if (!CanRelieve(g,now) || g.Entry.Active || Engaged(g) || g.EnRoute && !MarchOrder(g) && !Arriving(g))
+                {
+                    // Held up on the way, it may never get there. Close by its own quarter it is there, shooting or not.
+                    if (assigned>=0 && CloseTo(g.Position,assigned,block)) Post(g,assigned,block);
+                    available.RemoveAt(j);
+                    continue;
+                }
+                if (assigned>=0 && !g.EnRoute && !towns[assigned].Contains(g.Destination) &&
+                    !FailedMove(g).HasValue && (!CanTask(g,200,false) ||
+                    assigned==reportedTown && LauncherReady(g) && SendToTown(g,assigned,block)))
+                {
+                    PostFree(j,assigned,block);
+                    continue;
+                }
+                if (!g.EnRoute || Arriving(g) || g.Reply==OrderReply.HeldUp || FailedTown(g).index>=0) continue;
+                if (assigned>=0 && !towns[assigned].Contains(g.Position) && CanTask(g,100,true) &&
+                    (Notes(g).Last.Value.point==towns[assigned].BlockCenter(block) &&
+                        Defended(g,assigned,block) || !LauncherReady(g) && picture.ArmourCovers(g.Destination)))
+                {
+                    SendToTown(g,assigned,block);
+                    PostFree(j,assigned,block);
+                    continue;
+                }
+                for (int i=0;i<towns.Count;i++)
+                {
+                    if (assigned>=0 && assigned!=i) continue;
+                    int there=assigned>=0 ? block : towns[i].BlockAt(g.Destination);
+                    if (assigned<0 && there<0) continue;
+                    if (!g.Posted && views[i].Guard!=null && views[i].Report.SecureFor(own.Alliance) &&
+                        (views[i].Taken&(1<<there))!=0 && !views[i].Seen.approach.HasValue) continue;
+                    PostFree(j,i,there);
+                    break;
+                }
+            }
+        }
+
+        // A squad that came in its own carrier rides on in it.
+        void RideOn()
+        {
+            foreach (var g in desk.Units)
+            {
+                if (!MountedArrival(g)) continue;
+                int index=townPlan.Of(g), block=index<0 ? -1 : NextBlock(g,index);
+                if (block>=0 && Ride(g,index,block)) Post(g,index,block);
+            }
+        }
+
+        void FillTowns(bool retry)
+        {
             foreach (var g in available)
             {
-                if (!CanTask(g,now,200,false) || g.Posted && !StalledEntry(g) && (g.EnRoute || !ReportedTask(g,out _))) continue;
+                if (!CanTask(g,200,false) || g.Posted && !StalledEntry(g) && (g.EnRoute || !ReportedTask(g,out _))) continue;
                 var (failed,goal)=FailedTown(g);
-                bool retry=failed>=0;
-                if (retry!=(pass==1)) continue;
-                bool response=reported>=0 && reported!=failed && !responding && LauncherReady(g);
-                int index=response ? reported : TownChoice(g,false,failed);
+                if (retry!=(failed>=0)) continue;
+                int index=townPlan.Of(g);
                 Vector2? station=null;
                 // After a second blocked entry, prefer another unstaffed
                 // objective. If none is open, give the route time to clear.
                 int block=index<0 ? -1 : NextBlock(g,index);
-                if (retry && OpenPost(failed))
+                if (retry && views[failed].Posts<views[failed].Needed)
                 {
                     var missed=towns[failed];
                     int target=NextBlock(g,failed);
-                    if (target>=0 && (goal==missed.BlockCenter(target) || index<0 && CanTask(g,now,600,false)))
+                    if (target>=0 && (goal==missed.BlockCenter(target) || index<0 && CanTask(g,600,false)))
                     {
                         station=Defended(g,failed,target) ? TownFlank(g,failed,target,Departure(g),goal) :
                             RetryStation(g,missed,goal,target);
                         if (station.HasValue) { index=failed; block=target; }
                     }
                 }
-                if (index<0 || block<0) continue;
+                if (index<0) continue;
                 var town=towns[index];
+                if (block<0)
+                {
+                    // Cover the pickup road from separate houses or the near edge, leaving the occupied blocks alone.
+                    if (towns.Count==1 && !town.Gate && !g.EnRoute && !g.Posted && !Tied(g) &&
+                        !UnrelievedPost(g,desk,now).HasValue)
+                        Reserve(g,town);
+                    continue;
+                }
                 if (OnPost(g,town,now)==block) HoldTown(g,index,block);
-                else if (!SendToTown(g,index,block,station)) continue;
+                else if (!SendToTown(g,index,block,station))
+                {
+                    // Nobody could get there now. Until then he stays on the post he has.
+                    index=TownOf(g);
+                    block=index<0 ? -1 : OnPost(g,towns[index],now);
+                }
                 Post(g,index,block);
             }
-            // Stage the excavator behind the first patrol approaching the centre.
-            // Construction itself still needs a secure town and a real crew.
-            if (map!=null && own.Works.Count==0 && Ready(Works.Bunkhouse) && !Ready(Works.ForwardBase) &&
-                reportedContacts.Count==0 && !Orders.Exists(d=>d.Kind is Directive.Refit or Directive.Build or Directive.Line))
+        }
+
+        void Reserve(Group g,Town town)
+        {
+            if (TownShelter(g,0,unseen:true) is Structure room && !CrossesFire(g.Position,room.Door,out _))
+            {
+                Task(g,new Direction(g.Id,room.Door,"Cover the pickup",room.Id),200);
+                return;
+            }
+            var road=intercept ?? town.Center;
+            var rear=Vector2.MoveTowards(town.Center,home,Town.SearchRadius);
+            bool Free(Vector2 point) => !Taken(g,point) && !Orders.Exists(order=>order.Group>=0 &&
+                (order.Point-point).sqrMagnitude<Laws.Square(Skirmish.Camp(g.Stats)+Skirmish.Camp(desk.Units[order.Group].Stats))) &&
+                !picture.UnderGuns(point) && !CrossesFire(g.Position,point,out _);
+            if (map.Routes.NearestReachable(Departure(g),rear,Travel.Foot,out var at,accept:Free))
+                Task(g,new Direction(g.Id,at,"Stand by for relief",front:(road-at).normalized),200);
+        }
+
+        // Stage the excavator behind the first patrol approaching the centre.
+        // Construction itself still needs a secure town and a real crew.
+        void StageExcavator()
+        {
+            if (MachineJobs!=0 || Ready(Works.ForwardBase) ||
+                picture.Contacts.Count!=0 || Orders.Exists(d=>d.Kind is Directive.Refit or Directive.Build or Directive.Line)) return;
+            for (int i=0;i<towns.Count;i++)
+            {
+                var town=towns[i];
+                if (views[i].Posts<views[i].Needed || !Crossroads(i) || town.Owner!=0 ||
+                    views[i].Challenged || views[i].Seen.approach.HasValue) continue;
+                var rear=Vector2.MoveTowards(town.Center,home,Town.SearchRadius);
+                foreach (var g in desk.Units)
+                    if (g.Stats.Excavates && g.Ready && !g.ActiveOrder && !PlayerOrder(g) &&
+                        (g.Position-rear).sqrMagnitude>25*25 && CanTask(g,600,false) &&
+                        map.Routes.NearestReachable(g.Position,rear,Travel.Wheel,out var at,12))
+                    {
+                        Task(g,new Direction(g.Id,at,"Follow town patrol"),600);
+                        break;
+                    }
+            }
+        }
+
+        int MeetingPoint()
+        {
+            // Compare the quickest approaches on opposite sides of the line between the yards.
+            // A public lot per approach, discounted by the farther yard's drive. No enemy orders enter the choice.
+            var across=Vector2.Perpendicular(OpponentYard-home);
+            float Flank(Vector2 at) => Vector2.Dot(at-home,across);
+            float Approach(Vector2 at) => Mathf.Max(Vector2.Distance(home,at),Vector2.Distance(OpponentYard,at));
+            int other=Least<float>(towns.Count,j=>Flank(towns[j].Center)*Flank(middle)<0 &&
+                j!=rearTown && !TheirRear(j) && Quiet(j) && towns[j].Owner==0 ? Approach(towns[j].Center) : null);
+            return Least<float>(towns.Count,i=>
+            {
+                if (i!=other && !Crossroads(i) || !Quiet(i) || towns[i].Owner!=0) return null;
+                var at=towns[i].Center;
+                uint draw=Skirmish.Lot(seed,at);
+                return -(1-Dice.Roll(ref draw))/Approach(at);
+            });
+        }
+
+        // Pair free reserves only where the reported opposition is lighter than the pair.
+        void ExploitOpening()
+        {
+            if (available.Count==0 || armour.Count==0) return;
+            foreach (var c in picture.Contacts.Values)
+            {
+                if (c.Airborne || !DroneReport(c,now)) continue;
                 for (int i=0;i<towns.Count;i++)
                 {
-                    var town=towns[i];
-                    if (townPosts[i]<PostsNeeded(i) || !town.Contains(own.Size.Center) || town.Owner!=0 ||
-                        streets[i].challenged || townReports[i].approach.HasValue) continue;
-                    var rear=Vector2.MoveTowards(town.Center,home,Town.SearchRadius);
-                    foreach (var g in reports.Units)
-                        if (g.Role==Role.Mole && g.Ready && !g.ActiveOrder && !PlayerOrder(g) &&
-                            (g.Position-rear).sqrMagnitude>25*25 && CanTask(g,now,600,false) &&
-                            map.Routes.NearestReachable(g.Position,rear,Travel.Wheel,out var at,12))
+                    if (!towns[i].Contains(c.Position) || towns[i].Owner==own.Alliance) continue;
+                    TownPlan.Place foot=null,gun=null;
+                    foreach (var p in views[i].Arrivals)
+                    {
+                        var g=p.Squad;
+                        if (g==null || p.Fixed || float.IsInfinity(p.At[i]) || g.ActiveOrder || !Spared(g) || Engaged(g)) continue;
+                        if (p.Holds && available.Contains(g) && CanScout(g)) foot??=p;
+                        if (!p.Holds && armour.Contains(g) && !g.HasPassengers && !g.EmptyAmmo) gun??=p;
+                        if (foot==null || gun==null) continue;
+                        float men=foot.Men+gun.Men;
+                        if (views[i].Chance(men)>views[i].Chance(men,theirs:true))
                         {
-                            Task(g,new Direction(g.Id,at,"Follow town patrol"),now,600);
-                            break;
+                            foot.Town=gun.Town=i;
+                            return;
                         }
-                }
-            foreach (var g in armour)
-            {
-                if (g.Pending || Engaged(g,now) || !CanTask(g,now,500,false)) continue;
-                int index=TownChoice(g,true);
-                var town=towns[index];
-                var (_,house,window,_)=townReports[index];
-                if (house!=null && CoveringHouse(g,index)) { ++townSupport[index]; continue; }
-                var failed=FailedMove(g);
-                var offset=(home-town.Center).normalized*13;
-                // The usual rear station is also where we build the forward base.
-                // Try a sighted angle first, then sweep the flag clear of the apron.
-                int angles=house!=null ? 3 : 0;
-                for (int turn=0;turn<angles+8;turn++)
-                {
-                    bool watch=turn<angles;
-                    var at=watch ? house.Port(window)+Turn(house.Facing(window),turn==0 ? 0 : turn==1 ? 45 : -45)*32 :
-                        town.Center+Turn(offset,(turn-angles)*45);
-                    if (map!=null && !map.Routes.NearestReachable(g.Position,at,Travel.Wheel,out at,watch ? 6 : 12) ||
-                        failed.HasValue && SameGoal(at,failed.Value) || !ClearArmourStation(at) ||
-                        g.Stats.MountedGun && ArmourCovers(at) ||
-                        watch && !Watches(index,at,g)) continue;
-                    ++townSupport[index];
-                    Task(g,new Direction(g.Id,at,"Support town"),now,500);
-                    break;
+                        break;
+                    }
                 }
             }
         }
 
-        bool ClearArmourStation(Vector2 at)
+        void EscortScout(Vector2 lookout,int town)
         {
+            var escort=Nearest(armour,lookout,g=>(g.Role==Role.IFV || g.Role==own.LightTransport) &&
+                !g.ActiveOrder && !g.HasPassengers && !g.Damaged && !g.EmptyAmmo && g.Details.Pause==OrderPause.None &&
+                Spared(g) && Heard(g) && !Engaged(g) && CanTask(g,200,false));
+            if (escort==null || !map.Routes.NearestReachable(escort.Position,lookout,Travel.Wheel,out var at,12) ||
+                picture.UnderGuns(at) || !ClearArmourStation(at,town) || CrossesFire(escort.Position,at,out _)) return;
+            if (Task(escort,Park(escort,at,"Cover patrol"),200,response:true)) armour.Remove(escort);
+        }
+
+        Group ScreenCrossing(int i)
+        {
+            foreach (var g in armour)
+            {
+                if (!g.AllowsDispatch || g.HasPassengers || g.ActiveOrder || !Spared(g) || Engaged(g)) continue;
+                // At our own junction look out from the far side. Otherwise take the near approach.
+                var town=towns[i];
+                int block=Least<float>(Town.BlockCount,b=>(town.BlockCenter(b)-g.Position).sqrMagnitude*(i==rearTown ? -1 : 1));
+                if (!map.Routes.NearestReachable(g.Position,town.BlockCenter(block),Travel.Wheel,out var at,12) ||
+                    !ClearArmourStation(at,i) || picture.UnderGuns(at) || CrossesFire(g.Position,at,out _)) continue;
+                QueueTask(g,Park(g,at,"Screen crossing"),town:i);
+                return g;
+            }
+            return null;
+        }
+
+        bool Screening(Group g,int i) => OpeningTown>=0 && Notes(g).Last is { tick:1 } && Quiet(i) &&
+            !views[i].Report.SecureFor(own.Alliance) && views[i].Guard==null && g.LastFireReport<0 &&
+            (g.EnRoute || Look.InReach((g.Position-towns[i].Center).sqrMagnitude,map.WeatherAt(now).Sight));
+
+        // An accepted post keeps the gun out of the delivery pool until the town is quiet.
+        int SupportingTown(Group g)
+        {
+            if (!ReportedTask(g,out var trip) || trip.town<0 || FailedMove(g).HasValue) return -1;
+            int i=trip.town;
+            return intercept.HasValue || i==reportedTown || views[i].Seen.approach.HasValue || !views[i].Report.SecureFor(own.Alliance) ? i : -1;
+        }
+
+        void SupportTown(Group g)
+        {
+            int assigned=SupportingTown(g), index=townPlan.Of(g);
+            bool Screened(Vector2 at)
+            {
+                foreach (var s in desk.Units)
+                    if (s.Stats.CanCapture && s.Ready && s.Party<0 && !s.PinnedDown && !s.EmptyAmmo &&
+                        s.Riding==null && Heard(s) && Skirmish.At(s.Position,at)) return true;
+                return false;
+            }
+            if (index<0) return;
+            var town=towns[index];
+            var (approach,house,window)=views[index].Seen;
+            if (intercept.HasValue) { approach=null; house=null; }
+            bool vehicle=intercept.HasValue || !approach.HasValue && index==reportedTown;
+            var target=intercept ?? (house!=null ? house.Port(window) : approach ?? (vehicle ? reportedVehicle.At : town.Center));
+            bool Covers(Vector2 at) => Look.InReach((at-target).sqrMagnitude,map.WeatherAt(now).Sight) &&
+                InReach(g.Stats,at,target) && !picture.Outgunned(g,at) &&
+                (approach.HasValue ? Watches(index,at,g) : map.ClearView(at,g.Stats.Eye,target,Skirmish.BodyHeight(map,target,!vehicle,Stance.Stand),Planning));
+
+            // A lingering dispatch can still say en route when the crew has stopped at the crossing.
+            bool stopped=!g.EnRoute || SameGoal(g.Position,g.Destination) || g.Reply==OrderReply.HeldUp;
+            ref readonly var crew=ref g.Reports[0];
+            if (stopped && assigned>=0 && g.UnderFire && crew.UnderFire && !crew.Sheltered &&
+                !crew.Firing && !Screened(g.Position) && CanTask(g,100,true))
+            {
+                int bearing=crew.FireFrom;
+                var back=bearing!=0 ? -Group.Bearing(bearing-1) : Back(g.Position,home);
+                // Keep the gun in the fight if a step off the road still covers the target.
+                foreach (float angle in soloAngles)
+                {
+                    var verge=g.Position+Turn(back,angle)*Look.Close;
+                    if (!map.Routes.NearestReachable(g.Position,verge,Travel.Wheel,out verge,6) ||
+                        map.OnRoad(verge) || !ClearArmourStation(verge,index) || !Covers(verge) || AtOrHeadingTo(g,verge)) continue;
+                    QueueTask(g,Park(g,verge,"Break contact"));
+                    return;
+                }
+                BreakContact(g,back);
+                return;
+            }
+            if (assigned>=0 && assigned==index && Screening(g,index)) return;
+            // On its way up behind a squad it has no post yet, and goes on from there without stopping when it can.
+            bool closing=g.Task==ClosingUp;
+            if (assigned>=0 && g.EnRoute && !closing || Engaged(g) || !OrderDue(g)) return;
+            // Take the near-side shot on the approach, without circling a blind corner to find one.
+            bool hostile=g.Vehicle.OpenGun && town.Owner!=0 && town.Owner!=own.Alliance;
+            bool standOff=hostile && !Screened(town.Center) && (assigned!=index || !Screened(g.Position));
+            if (!g.EnRoute && (town.Contains(g.Position) || assigned==index && !closing && (!hostile || standOff)) &&
+                Covers(g.Position) && ClearArmourStation(g.Position,index)) return;
+            var failed=FailedMove(g);
+            bool PostAt(Vector2 at,int radius,bool outside=false)
+            {
+                if (!map.Routes.NearestReachable(g.Position,at,Travel.Wheel,out at,radius) ||
+                    outside && town.Contains(at) || failed.HasValue && SameGoal(at,failed.Value) ||
+                    !ClearArmourStation(at,index) || !Covers(at)) return false;
+                if (!AtOrHeadingTo(g,at)) QueueTask(g,Park(g,at,"Support town"),town:index);
+                return true;
+            }
+            if (standOff)
+            {
+                var edge=Back(town.Center,g.Position)*Town.SearchRadius;
+                if (PostAt(town.Center+edge,12,outside:true)) return;
+            }
+            // It sets out late enough to come in with the squads. By itself it is a target for every launcher on the road.
+            // Once they fight where its gun reaches from there they need it. Whoever is beyond the town already comes back in.
+            if (!town.Contains(g.Position) && (g.Position-home).sqrMagnitude<(town.Center-home).sqrMagnitude &&
+                townPlan.Awaits(g,index) is { } squad && !((squad.UnderFire || Engaged(squad)) && InReach(g.Stats,squad.Position,town.Center)))
+            {
+                CloseUp(g,squad,index);
+                return;
+            }
+            // If the edge is blind, keep looking for a shot at the window or across the flag.
+            if (house!=null)
+                for (int i=0;i<3;i++)
+                    if (PostAt(house.Port(window)+Turn(house.Facing(window),i==0 ? 0 : i==1 ? 45 : -45)*32,6)) return;
+            var offset=(home-town.Center).normalized*13;
+            for (int i=0;i<8;i++)
+                if (PostAt(town.Center+Turn(offset,i*45),12)) return;
+        }
+
+        const string ClosingUp="Close up";
+
+        // Up its own road to the town as far as the squad has got on its way, never past it and into no town alone. In bounds of
+        // a rifle shot: at the pace of a man it would stop and start all the way. It halts as it came, because it soon goes on.
+        void CloseUp(Group g,Group squad,int index)
+        {
+            var goal=towns[index].Center;
+            if ((g.Position-goal).magnitude-(squad.Position-goal).magnitude<Person.RifleRange) return;
+            var road=new List<Vector2>();
+            if (!map.Routes.Plan(g.Position,goal,Travel.Wheel,road,false,null,hull:g.Vehicle)) return;
+            float left=(squad.Position-goal).sqrMagnitude;
+            bool Behind(Vector2 p)
+            {
+                foreach (var town in towns) if (town.Owner!=own.Alliance && town.Contains(p)) return false;
+                return (p-goal).sqrMagnitude>left;
+            }
+            var at=g.Position;
+            foreach (var turn in road)
+            {
+                Vector2 next=at;
+                while (next!=turn && Behind(next=Vector2.MoveTowards(at,turn,Look.Close))) at=next;
+                if (at!=turn) break;
+            }
+            if ((at-(g.EnRoute ? g.Destination : g.Position)).sqrMagnitude>=Person.RifleRange*Person.RifleRange && !picture.Outgunned(g,at))
+                QueueTask(g,new(g.Id,at,ClosingUp),town:index);
+        }
+
+        bool ClearArmourStation(Vector2 at,int index)
+        {
+            // A new pit can open behind a vehicle already on station. Leave a lane to its door.
+            const float access=Production.VehicleRadius+RoadUser.HalfWidth;
+            foreach (var b in views[index].Buildings)
+                if (b.BuiltBy==own.Side && b.CrewWork && !b.Collapsed && (b.Door-at).sqrMagnitude<access*access) return false;
             foreach (var site in own.Sites)
             {
                 if (site.Lost) continue;
                 float gap=site.Plan.Radius+Production.VehicleRadius;
-                if (site.Type==Works.ForwardBase) gap+=Production.VehicleRadius;
+                if (site.Plan.Base) gap+=Production.VehicleRadius;
                 if ((site.Position-at).sqrMagnitude<gap*gap) return false;
             }
             return ClearOfBuildings(at,RoadUser.HalfWidth);
         }
 
 #if UNITY_EDITOR
-        // The editor duel may favour one public flag. Ordinary matches leave this unset.
-        internal int PreferredTown = -1;
+        // The editor duel may favour one public flag. Its pay counts twice. Ordinary matches leave this unset.
+        internal int PreferredTown { set => townPlan.Preferred=value; }
 #endif
 
-        float Preference(int index)
-        {
-#if UNITY_EDITOR
-            if (index==PreferredTown) return 140;
-#endif
-            return 0;
-        }
-
-        internal int ForecastWinner;
-
-        int TownChoice(Group g,bool support,int failed=-1)
-        {
-            int choice=-1;
-            var best=(int.MaxValue,float.PositiveInfinity);
-            // Once the home flag is covered, give distant patrols a head start.
-            // The last pair to muster can still reach the nearest open town.
-            bool light=!support && lightDuty.Contains(g.Id);
-            bool staffed=false;
-            if (!support && !light && reportedTown<0)
-                for (int j=0;j<towns.Count;j++)
-                    if (townPosts[j]>=PostsNeeded(j)) { staffed=true; break; }
-            for (int i=0;i<towns.Count;++i)
-            {
-                var town=towns[i];
-                if (failed>=0 && (i==failed || !OpenPost(i)) || !support && townPosts[i]==Town.BlockCount) continue;
-                int needed=PostsNeeded(i);
-                bool ours=town.Owner==own.Side;
-                bool relief=(awaitingRelief[i]&~townBlocks[i])!=0;
-                bool danger=streets[i].challenged || relief || townGuards[i]?.PinnedDown==true ||
-                    (support || townPosts[i]<needed) && townReports[i].approach.HasValue;
-                float cost=Vector2.Distance(g.Position,town.Center);
-                if (g.EnRoute && town.Contains(g.Destination)) cost-=100;
-                if (danger) cost-=ours ? 210 : 100;
-                else if (ours) cost+=town.VacantSeconds>0 ? -90 : 100;
-                else if (town.Owner!=0) cost-=35;
-                if (support)
-                {
-                    if (i==reportedTown && !g.Stats.MountedGun) cost-=350;
-                    else if (townPosts[i]==0 && !danger) cost+=400;
-                    if (danger) cost-=180;
-                    cost+=townSupport[i]*450;
-                    cost-=townPressure[i]*2;
-                }
-                else
-                {
-                    cost-=Preference(i);
-                    if (relief && ours) cost-=210;
-                    if (townPosts[i]==0 && ours && !danger) cost-=200;
-                    if (townPosts[i]==needed && ours && !danger && ForecastWinner==own.Side) cost-=100;
-                    // Race for the shared flag with a shorter approach. With
-                    // no head start, take the open flank first.
-                    if (townPosts[i]==0 && town.Owner==0 && !danger)
-                    {
-                        var other=own.Size.Mirror(home);
-                        if (staffed) cost-=2*Vector2.Distance(home,town.Center);
-                        else if (!town.Contains((home+other)*.5f)) cost-=55;
-                        else if ((town.Center-home).sqrMagnitude<(town.Center-other).sqrMagnitude) cost-=110;
-                    }
-                    cost+=Mathf.Max(0,townPosts[i]-needed+1)*500;
-                    if (townPosts[i]==needed && danger) cost-=ours ? 410 : 260;
-                    if (townPosts[i]==needed && ours && !danger && light) cost-=500;
-                    if (townPosts[i]>0 && ours) cost-=townPressure[i];
-                }
-                // Finish staffing a town before opening another front. A spare
-                // breaks a 2-2 split or replaces one tied up in a firefight.
-                int priority=support && g.Stats.MountedGun && ArmourCovers(town.Center) ? 1 :
-                    support || relief ? 0 : NeedsReserve(i) ? 1 : townPosts[i]>0 && townPosts[i]<needed ? 2 :
-                    !danger && !light && QuietPost(i) ? 4 : 3;
-                var rank=(priority,cost);
-                if (rank.CompareTo(best)>=0) continue;
-                best=rank;
-                choice=i;
-            }
-            // A spare section reinforcing a quiet flag can crew an empty pit
-            // elsewhere. Keep capture, relief and reported threats ahead of it.
-            if (support || failed>=0 || choice<0 || !QuietPost(choice) ||
-                g.Garrison>=0 && (g.Garrison>=buildings.Count || buildings[g.Garrison].CrewWork)) return choice;
-            float nearest=float.PositiveInfinity;
-            for (int i=0;i<towns.Count;i++)
-            {
-                float distance=(g.Position-towns[i].Center).sqrMagnitude;
-                if (distance>=nearest || OpenPit(g,i)<0) continue;
-                nearest=distance;
-                choice=i;
-            }
-            return choice;
-        }
+        // Seconds until the match is over at what the flags pay now, or at what one of them would pay.
+        internal int ForecastLeft=Town.Standard;
+        // Points in front of the best of the others.
+        internal int Lead;
     }
 }

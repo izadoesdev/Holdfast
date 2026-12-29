@@ -1,279 +1,312 @@
-"""Infantry textiles. Faction dyes, one set of UVs and one physical relief map."""
+"""Infantry textiles. After baking the regular clothes, run .art-env/bin/python Art/uniform.py for winter."""
 import numpy as np
-from PIL import Image, ImageDraw
 
-from marks import FACTIONS
-from mesh import Atlas, MODELS
-from paint import TILE, image, noise, rgb
+from mesh import Atlas
 
 
-# Sand and alder green share the same hardware, faces and wear. The saturated
-# company colours stay on the silhouette even when the cloth mipmaps average out.
-PALETTE = {
-    "cloth": ("ac9774","525d42"), "lid": ("b09c75","596345"),
-    "canvas": ("8b775a","424c39"), "web": ("61543e","2f362c"),
-    "tape": ("1d80d6","e95327"), "pad": ("594e3c","393d31"),
-    "sole": ("36312a","282926"), "leather": ("725537","4b4335"),
-    "patch": ("b8362c","b8362c"), "molle": ("826d4f","424934"),
-    "pocket": ("96805f","4c563e"), "flap": ("b09a74","626d4d"),
-    "buckle": ("393932","282d28"), "scarf": ("62523e","333c30"),
-    "glove": ("504535","30332d"), "lining": ("41372b","26291f"),
-    "carbon": ("24282a","24282a"), "metal": ("464b49","464b49"),
-    "lens": ("10252a","10252a"), "light": ("d4d6c9","cccebf"),
-    "face": ("bc8060","bc8060"), "shade": ("986348","986348"),
-    "wood": ("926037","825335"), "edge": ("b0a480","92947a"),
-    "leaf": ("757847","485536"), "dust": ("c2ae88","7d8059"),
-    "bag": ("806d4d","404837"), "zip": ("554b36","282d24"),
-    "grip": ("372f29","25221f"), "radio": ("383d35","252a24"),
-    "trim": ("c4ae80","818967"), "glass": ("405c64","405c64"),
-    "sleeve": ("aa9570","536247"), "smock": ("898563","47543d"),
-    "boot": ("826443","574b3d"), "shell": ("73634d","48513d"),
-    "elastic": ("4d4537","363a31"), "linen": ("e1dbc4","d4d6bd"),
-    "collar": ("71614b","3d4939"), "seam": ("cbbb98","a5aa82"),
-    "umber": ("80503c","80503c"), "ochre": ("d29a75","d29a75"),
-    "brow": ("362b24","362b24"), "lip": ("8a453b","8a453b"),
-    "eye": ("d8c4a9","d8c4a9"), "iris": ("352b1c","352b1c"),
-    "brass": ("b19257","b19257"), "steel": ("737979","737979"),
-    "binding": ("22639d","a93b1e"), "grille": ("383a33","2e312b"),
-    "visor": ("1c343f","1c343f"), "tread": ("302e29","272722"),
-    "roll": ("716346","424a39"), "lamp": ("d4bf8a","d4bf8a"),
-    "strap": ("786446","434d38"),
-}
-# Mortar fills the slot an old patch left, so Sniper and Specialist keep
-# the UVs of the exported infantry and the sheet stays 8 by 8.
-ROLES = ("Line","Scout","Medic","Engineer","Guard","AntiArmor","Mortar","Sniper","Specialist")
-for role in ROLES:
-    PALETTE[role] = PALETTE["patch" if role=="Medic" else "binding"]
-UNIFORM = Atlas("Uniform", PALETTE)
+# A rebuilt soldier is baked, each army onto a sheet of its own. The strip along
+# its top keeps flat samples in the same places for every army: the overview
+# body and a lost limb take their paint from there.
+FABRICS = ("cloth","sleeve","cover","rail","gear","pack","web","roll",
+           "glove","sling","boot","shaft","weapon","sole","skin","wound")
+# The vehicle crews' few pieces fill a smaller sheet and the special teams have
+# one too, all laid out the same way.
+SHEETS,CREWS,TEAMS = ({army: Atlas(name+suffix, FABRICS, columns=len(FABRICS))
+                       for army,suffix in (("us",""),("russia","_Rival"),("rebels","_Free"),("china","_China"))}
+                      for name in ("FinishInfantry","FinishCrew","FinishTeam"))
+for sheet in (*SHEETS.values(),*CREWS.values(),*TEAMS.values()):
+    sheet.rows = len(FABRICS)
+INFANTRY = SHEETS["us"]     # Every army's samples lie where these do.
 
 
-def insignia(key):
-    """Large, simple embroidery shapes that survive the tactical camera."""
-    mask = Image.new("L", (TILE,TILE))
-    draw = ImageDraw.Draw(mask)
-    def line(*points, width=18):
-        draw.line(points, 255, width, joint="curve")
-    if key in ("Medic","patch"):
-        draw.rectangle((99,47,156,208),255)
-        draw.rectangle((47,99,208,156),255)
-    elif key=="Line":
-        for y in (60,114):
-            line((55,y+58),(128,y),(201,y+58),width=24)
-    elif key=="Scout":
-        line((70,186),(128,58),(186,186),(128,152),(70,186))
-    elif key=="Engineer":
-        line((58,175),(58,88),(198,88),(198,175),width=24)
-        line((58,147),(128,100),(198,147))
-    elif key=="Guard":
-        line((65,71),(191,71),(178,157),(128,194),(78,157),(65,71),width=22)
-        line((128,84),(128,165))
-    elif key=="AntiArmor":
-        line((128,50),(195,128),(128,206),(61,128),(128,50),width=22)
-        line((54,128),(202,128))
-    elif key=="Sniper":
-        line((46,128),(128,76),(210,128),(128,180),(46,128))
-        draw.ellipse((107,107,149,149),255)
-    elif key=="Specialist":
-        for x in (80,128,176):
-            line((x,65),(x,191),width=24)
-        line((50,128),(206,128),width=15)
-    elif key=="Mortar":
-        # Tube raised over its baseplate, the bipod standing under the muzzle half.
-        line((80,190),(196,56),width=26)
-        line((136,206),(140,124),(198,206),width=18)
-        line((44,204),(116,204),width=22)
-    return np.asarray(mask,dtype="f")/255
+# Cut the winter clothes from the same panels. Keep hard fittings and the faces
+# inside the hoods by asking the finish map which surface is fabric.
+def winter_panels(pieces,tag,size):
+    from PIL import Image, ImageDraw
+    from scipy.ndimage import distance_transform_edt
+    sheet = Image.new("I",(size,size),-1)
+    draw = ImageDraw.Draw(sheet)
+    panels = [""]
+    for name,piece in pieces.items():
+        if not name.startswith(tag+" ") or name.endswith("_LOD1"):
+            continue
+        panels.append(name.partition(" ")[2])
+        for _,uv in piece.faces:
+            draw.polygon([(u*size,(1-v)*size) for u,v in uv],fill=len(panels)-1)
+    # Fill the bleed outside the seams too, or the summer pattern returns in the mipmaps.
+    ids = np.asarray(sheet)
+    ids = ids[tuple(distance_transform_edt(ids<0,return_distances=False,return_indices=True))]
+    n = size//len(FABRICS)
+    ids[:n] = 0
+    for tile,panel in (("cloth","Leg"),("sleeve","Sleeve"),("cover","Helmet"),("glove","Glove"),("boot","Boot"),("shaft","Boot")):
+        x = FABRICS.index(tile)*n
+        panels.append(panel)
+        ids[:n,x:x+n] = len(panels)-1
+    return panels,ids
 
 
-FREE = {
-    "cloth":"303b44", "sleeve":"495055", "smock":"575737", "leaf":"4c553b",
-    "canvas":"7d684e", "lid":"76735c", "bag":"615744", "pad":"292c2c",
-    "web":"35372b", "pocket":"635c46", "flap":"867e5f", "strap":"765638",
-    "leather":"583e2b", "boot":"604730", "tape":"da9627", "binding":"985c17", "scarf":"514637", "roll":"343531",
-    **{role:"aa6c1b" for role in ROLES if role!="Medic"},
-}
-CHINA = {
-    "cloth":"476568", "sleeve":"4a696d", "smock":"456164", "leaf":"466355",
-    "canvas":"475957", "lid":"526f70", "bag":"394f4f", "pad":"323f41",
-    "web":"2c4144", "molle":"3c504f", "pocket":"425855", "flap":"5b7069",
-    "tape":"58afa2", "binding":"166561", "strap":"3e514e", "roll":"405653",
-    **{role:"166561" for role in ROLES if role!="Medic"},
-}
+def winter_colour(army,panel,dye):
+    # Winter references, for colour and coverage only. White shells leave the
+    # chest rig and pack showing. The wet river valley gets dark rubber boots.
+    # US Army Alaska, DVIDS 8265508 and api.army.mil/e2/c/downloads/440621.pdf p52.
+    # Russian Northern Fleet, thebarentsobserver.com/security/shoigu-vows-more-troops-near-nordic-countries/163082.
+    # Xinjiang patrol, k.sina.com.cn/article_6622175245_18ab6600d00100o9b0.html.
+    # Civilian layers, Haj Omran, 964media.com/498973/.
+    kind,_,cut = panel.partition(" ")
+    if kind=="Boot":
+        return "44433f" if army=="us" else "383733"
+    if kind=="Glove":
+        return dict(us="8e7a59",russia="696c61",china="464538",rebels="47443d")[army]
+    if army=="rebels":
+        # A wool cap and a borrowed coat, with different trousers. Keep the scarf print.
+        if kind in ("Sleeve","Coat","Leg","Hood","Watch"):
+            cut = cut.split(" ")[0]
+            index = {"B":1,"C":2,"D":3,"work":1}.get(cut,0)
+            cloth = ("434343","514b41","393d45") if kind=="Leg" else ("393e49","756352","4c5045","565253")
+            return cloth[(index+dye)%len(cloth)]
+        return None
+    if panel=="Helmet" or panel=="Helmet scrim" or kind=="Head":
+        if army=="china":
+            return "343534"
+    elif kind not in ("Leg","Sleeve","Coat") and panel!="Marksman hood":
+        return None
+    return dict(us="dbdbd3",russia="d0d1ca",china="dcdddf")[army]
 
 
-def swatch(key, suffix, seed):
-    """The paint and the heights use the same seams, never the same shadows."""
-    rng = np.random.default_rng(seed)
-    def grain(cells, rows=None):
-        return noise(rng,TILE,TILE,cells,rows)
-    y,x = np.mgrid[:TILE,:TILE].astype("f")
-    # Part.face insets the UVs by .068. Keep one extra texel for bilinear
-    # taps and height gradients. Beyond it, continue the material without
-    # spreading the cut's shadow or polished rim across the mip padding.
-    inset = int(.068*TILE)
-    hem_distance = np.minimum(y,TILE-1-y)-inset
-    edge = np.minimum(hem_distance,hem_distance.T)
-    cut = edge >= -1
-    free = suffix=="_Free"
-    china = suffix=="_China"
-    team = int(suffix=="_Rival" or china)
-    dye = PALETTE[key][team]
-    if free or china:
-        dye = (FREE if free else CHINA).get(key,dye)
-    pixels = np.broadcast_to(rgb(dye),(TILE,TILE,3)).copy()
-    variation = rng.normal(0,2.1,x.shape).astype("f")
-    value = variation+4*grain(6)
-    height = .014*variation
-
-    if key in ("cloth","lid","sleeve","bag","smock","roll","canvas","leaf"):
-        # Broad overlapping shapes first, then sparse broken edges. The left
-        # and right sleeve panels don't share a print with the trousers.
-        colors = (("746947","74604a","bbae84","443f34","dbcca9"),
-                  ("304432","594930","849159","1e2920","a2aa75"))[team]
-        if china:
-            colors = ("334c55","666f5e","6d8c86","202e37","a5b3a1")
-        strength = {"cloth":.83,"sleeve":.9,"lid":.81,"smock":.68,"leaf":.52}.get(key,.34)
-        if team:
-            # Coarse woodland islands with a broken, stepped overprint. Keep
-            # dye independent of the relief and the underlying yarn samples.
-            strength = {"canvas":.53,"roll":.52,"bag":.64,"leaf":.82}.get(key,.95)
-        for i,tint in enumerate(colors):
-            cells = (5,8,10,15,24)[i]
-            dye = grain(cells,round(cells*1.6))+.32*grain(cells*3,cells*4)+.11*grain(83)
-            if team:
-                step = (5,6,4,3,3)[i]
-                dye = dye[(y//step*step).astype(int),(x//step*step).astype(int)]
-            cutoff = ((.03,.2,.28,.63,.7),(-.03,.3,.23,.47,.59))[team]
-            cover = np.clip((dye-cutoff[i])*19,0,1)
-            if free:
-                continue  # Keep the same yarn and fold samples under plain dyes.
-            pixels += (rgb(tint)-pixels)*(strength*cover)[:,:,None]
-
-    if key in ("cloth","sleeve","lid","canvas","smock","bag","roll","linen","dust","collar","scarf","leaf"):
-        # Bias-cut twill, ripstop grid, and low-frequency compression folds.
-        ribs = np.cos((x+2*y)*1.21)
-        # Fitted covers and fine linen keep the weave without the gathers.
-        if key in ("lid","linen"):
-            fold = shadow = 0
-        else:
-            bias = y+.24*x+grain(4,2)*13
-            fold = np.sin(bias*.12+grain(7,6)*1.8)
-            if key in ("scarf","collar"):
-                fold = np.sin(.19*y+.034*x+grain(4,3)*2.1)
-            shadow = 26*np.exp(-((y-18)/23)**2)
-        u,v = x+1.4*fold, y+.55*fold
-        grid = ((u%19<1.4) | (v%19<1.4)).astype("f")
-        trough = np.maximum(0,-fold-.56)
-        value += 3*ribs+6*grid+8*fold-36*trough-shadow
-        height += .055*ribs+.105*grid+.73*fold-1.4*trough
-        if key in ("cloth","sleeve","smock","canvas","bag"):
-            s = np.minimum(abs(u-70),abs(u-186))
-            thread = np.exp(-((s-3.4)/.94)**2)*np.clip(2.7-abs(v%7-3.5),0,1)
-            value += np.interp(s,[0,1,2,4,7],[-29,-18,11,-6,0])+39*thread
-            height += .48*np.exp(-((s-2.4)/1.4)**2)+.38*thread
-        if key in ("cloth","sleeve","bag","roll","leaf","smock","canvas"):
-            hem = (y-166)/73
-            grit = grain(71)
-            dirt = np.clip(hem+.28*grain(13)+.19*grit,0,1)
-            flecks = np.clip((grit+.29*hem-.75)*6,0,1)
-            pixels += (rgb("705538" if not team else "4c4836")-pixels)*(.54*dirt*dirt)[:,:,None]
-            value += 7*dirt*grit-21*flecks
-            height += .21*flecks
-
-    if key in ("web","strap","molle","pocket","flap","pad","tape","binding","leather",
-               "glove","elastic","patch","zip","grip","shell","boot") or key in ROLES:
-        # Rolled edges, lock stitching and bar tacks.
-        stitch = (abs(edge-9)<1.6)&((x+y)%10<6)
-        thread = np.sin(x*1.4)+np.sin(y*1.8)
-        value += cut*np.interp(edge,[0,3,5,10,18,32],[-39,10,-13,-6,4,0])+stitch*40+3*thread
-        height += np.interp(edge,[0,3,6,10,18],[0,1.1,.35,.6,.85])+.48*stitch+.044*thread
-        if key in ("tape","binding","web","strap","elastic"):
-            value += 5*np.sin(.56*x)+10*np.cos(.044*x)-16*(cut & (hem_distance<12))
-            height += .11*np.sin(.56*x)+.27*np.sin(.05*x)
-        if free and key=="tape":
-            # The band wraps once. Repeat the town mark around the arm.
-            bars = (abs((x-17)%55-27)<14) & (abs(y-128)<65) & (abs((y-128+23)%46-23)<11)
-            pixels[bars] = rgb("f4f1df")
-        if key=="molle":
-            row = (y-inset)%45
-            tack = ((x-inset)%39<4)&(row>15)
-            value += np.interp(row,[0,5,13,16,22,41,44],[-24,-8,-34,22,7,0,-18])-33*tack
-            height += np.interp(row,[0,13,16,21,40,44],[0,0,1.45,1.7,1.6,0])-.6*tack
-        if key=="pocket":
-            flap = y-85+abs(x-128)*.15
-            value += np.interp(flap,[-8,-3,0,4,13],[0,22,-29,-36,0])
-            height += np.clip(-flap*.35,0,1.4)
-        if key in ("leather","glove","boot","shell","grip"):
-            cracks = abs(grain(43,28))
-            value += 10*grain(14)-13*(cracks<.12)
-            height += .19*cracks
-            # Flatten the grain where repeated abrasion has polished it.
-            wear = cut*np.clip(1-edge/28+.41*grain(12,6)+.23*grain(42),0,1)
-            height *= 1-.41*wear
-            value += (26+7*grain(9,64))*wear
-        if key in ("strap","web","elastic"):
-            warp = np.sin(1.12*x+.28*np.sin(.68*y))
-            rib = np.cos(.66*y+.5*warp)
-            value += 4*warp+6*rib
-            height += .08*warp+.11*rib
-        if key in ROLES or key=="patch":
-            embroidery = insignia(key)
-            pixels += (rgb("f9efcf")-pixels)*embroidery[:,:,None]
-            height += .73*embroidery
-
-    if key in ("lens","visor","glass","lamp"):
-        # Cool sky and a warm, broken horizon in dark curved glass.
-        horizon = y+.16*(x-128)+.0018*(x-128)**2+grain(16,2)*7
-        sky = np.clip((126-horizon)/41,0,1)
-        value = 2*grain(8)+np.interp(horizon,[31,95,118,143,224],[6,31,3,-13,8])
-        pixels += sky[:,:,None]*np.array([3,19,29])
-        value += 62*np.clip(1-abs(x+.54*y-139)/11,0,1)
-        value -= 25*np.clip((13-edge)/12,0,1)
-        height *= 0
-    elif key in ("metal","carbon","brass","steel","buckle","radio","edge","grille"):
-        wear = cut*np.clip(1-(edge+grain(38)*3)/6,0,1)
-        value += 36*wear+4*grain(4,91)
-        height += np.clip(.18*edge,0,1)
-        if key=="grille":
-            slots = np.clip((6-abs(y%21-10))*.45,0,1)
-            value -= 36*slots
-            height -= slots
-    elif key in ("face","shade","ochre","umber"):
-        # UV centre is the bridge of the nose. Warm the cheeks, keep the
-        # brow in the shade of the helmet and cool the jaw under the lip.
-        # The head rings place the eyes at row 100 and the mouth at 180.
-        cheek = np.exp(-((abs(x-128)-20)/12)**2-((y-133)/21)**2)
-        socket = np.exp(-((abs(x-128)-14)/9)**2-((y-99)/12)**2)
-        jaw = np.clip((y-158+.48*abs(x-128))/45,0,1)
-        pixels += cheek[:,:,None]*np.array([14,1,-4])-jaw[:,:,None]*np.array([5,2,0])
-        value = 1.3*variation+4*grain(12)+np.interp(y,[22,72,100,145,205,240],[-42,-18,4,0,-12,-32])
-        value += 7*cheek-24*socket-jaw*(8+grain(101)*14)
-        height *= .25
-    elif key in ("sole","tread","wood"):
-        detail = grain(9,51)
-        value += detail*15+6*grain(6)
-        height += .25*detail
-        if key=="tread":
-            lug = ((y+.36*abs(x-128))%36<25)&(abs(x-128)>9)
-            value += 23*lug
-            height += .85*lug
-
-    # Derive normals before adding albedo variation. +V points up the image.
-    dy,dx = np.gradient(height)
-    normal = np.stack((-dx,dy,np.ones_like(dx)),axis=2)
-    normal /= np.linalg.norm(normal,axis=2,keepdims=True)
-    return image(pixels+value[:,:,None]), image(127.5+127.5*normal)
+def winter():
+    from PIL import Image
+    from scipy.ndimage import gaussian_filter
+    from mesh import MODELS
+    from people import ARMIES, store
+    from kit import DYES
+    pieces = store()
+    for army,(tag,_) in ARMIES.items():
+        for sheets,suffix in ((SHEETS,""),(TEAMS,"team"),(CREWS,"crew")):
+            name = sheets[army].name
+            finish = np.asarray(Image.open(MODELS/(name+"_Mask.png")))
+            size = len(finish)
+            panels,ids = winter_panels(pieces,tag+suffix,size)
+            # At UV seams the nearest panel can be a pixel over the edge. The
+            # material classes of soldier.Look are skin 0, cloth .5 and hard 1.
+            kind = np.rint(finish[...,3]/127.5)
+            protected = (kind==0)|(finish[...,2]>=128)
+            ids[protected] = 0
+            for garment in ("Leg","Sleeve","Coat","Glove","Boot"):
+                assert any(p.split(" ")[0]==garment and (ids==i).any() for i,p in enumerate(panels)), (name,garment)
+            wash = .72+.28*finish[...,0].astype("f")/255
+            if army=="us":
+                rng = np.random.default_rng(802)
+                fleck = pixels(blotch(rng,12,10,size),3,rng,.45)
+                wash *= (1-.11*(fleck>1.08)-.11*(fleck>1.85))*(1+.018*blotch(rng,23,19,size))
+            for dye in range(DYES.get(army,1) if not suffix else 1):
+                base = name+("ABC"[dye] if dye else "")
+                original = np.asarray(Image.open(MODELS/(base+".png")).convert("RGB"))
+                rgb = original.copy()
+                # Retain stitching and the shadows in the folds, without reprinting the old camouflage.
+                lum = rgb.mean(2,dtype="f")+3
+                detail = np.sqrt(np.clip(lum/gaussian_filter(lum,2),.58,1.17))
+                for i,panel in enumerate(panels):
+                    ink = winter_colour(army,panel,dye)
+                    if not ink:
+                        continue
+                    pick = ids==i
+                    if panel.startswith(("Helmet","Head")):
+                        pick &= kind==1
+                    rgb[pick] = np.minimum(255,detail[pick,None]*wash[pick,None]*tone(ink)*255)
+                assert np.array_equal(rgb[protected],original[protected]), base
+                Image.fromarray(rgb).save(MODELS/(base+"Winter.png"))
 
 
-def paint_uniform():
-    size = (UNIFORM.columns*TILE, UNIFORM.rows*TILE)
-    bump = Image.new("RGB",size,(128,128,255))
-    for suffix in FACTIONS:
-        sheet = Image.new("RGB",size)
-        for i,(key,(col,row)) in enumerate(UNIFORM.tiles.items()):
-            pigment,normal = swatch(key,suffix,743+i)
-            sheet.paste(pigment,(col*TILE,row*TILE))
-            if not suffix:
-                bump.paste(normal,(col*TILE,row*TILE))
-        sheet.save(MODELS/f"Uniform{suffix}.png")
-    bump.save(MODELS/"Uniform_Normal.png")
+# ---------------------------------------------------------- printed cloth
+
+REPEAT = 1.024       # metres of cloth in one printed repeat
+PRINT = 1024        # texels across it
+
+
+def tone(code):
+    return np.array([int(code[i:i+2],16)/255 for i in (0,2,4)])
+
+
+def blotch(rng,tall,wide,size=PRINT):
+    """Smooth unit-variance noise that repeats at the edge of the cloth."""
+    from scipy.ndimage import gaussian_filter
+    n = gaussian_filter(rng.normal(size=(size,size)),(tall,wide),mode="wrap")
+    return (n-n.mean())/n.std()
+
+
+def lay(cloth,field,level,ink,soft=.05):
+    a = np.clip((field-level)/soft+.5,0,1)[...,None]
+    return cloth*(1-a)+(ink if np.ndim(ink)>1 else np.asarray(ink))*a
+
+
+def fade(a,b,t):
+    t = np.clip(t*.5+.5,0,1)[...,None]
+    return tone(a)*(1-t)+tone(b)*t
+
+
+def pixels(field,cell,rng=None,scatter=0):
+    """Snap a field to square dots, with loose dots along its borders."""
+    k = field.shape[0]//cell
+    f = field[:k*cell,:k*cell].reshape(k,cell,k,cell).mean((1,3))
+    f /= f.std()
+    if scatter:
+        f = f+rng.normal(size=f.shape)*scatter
+    f = np.repeat(np.repeat(f,cell,0),cell,1)
+    return np.pad(f,((0,field.shape[0]-k*cell),(0,field.shape[1]-k*cell)),mode="wrap")
+
+
+def camouflage(name):
+    """One repeat of an army's cloth, sRGB 0 to 1."""
+    rng = np.random.default_rng({"ocp":4,"emr":11,"emr worn":13,"xingkong":23,"flecktarn":31,"woodland":37,"multicam":43}.get(name,5))
+    if name=="ocp":
+        # Scorpion: khaki running into sage without a border, soft olive, bark
+        # that keeps an edge, then small cream flecks and near-black beans.
+        c = fade("9a8e6d","7c7c5c",blotch(rng,40,80)*.9)
+        green,brown = blotch(rng,16,38),blotch(rng,14,34)
+        c = lay(c,green+.12*blotch(rng,3,5),.30,fade("666c48","4f563a",blotch(rng,22,36)),.50)
+        c = lay(c,brown-.30*green,.98,fade("5f4a35","4c3a2a",blotch(rng,18,30)),.16)
+        c = lay(c,blotch(rng,5,13)+.35*green,1.55,tone("8a8d62"),.20)
+        c = lay(c,blotch(rng,5,10)-.25*green+.20*brown,1.86,tone("b4a988"),.10)
+        c = lay(c,blotch(rng,5.4,12)+.35*np.abs(green)-.15*brown,1.86,tone("302820"),.06)
+    elif name in ("emr","emr worn"):
+        # Digital flora: moss ground broken up by dark green, bark and near
+        # black in 4 mm dots, dense in the heart of an island and loose round
+        # it. A uniform fades and yellows faster than the armour over it.
+        moss,green,bark,black = ("6b7048","37472c","483629","232322") if name=="emr" else ("7f7e56","4f5b3b","554534","33312c")
+        c = np.broadcast_to(tone(moss),(PRINT,PRINT,3)).copy()
+        a,b = blotch(rng,44,30)+.62*blotch(rng,15,11),blotch(rng,30,26)+.70*blotch(rng,11,9)
+        c = lay(c,pixels(a,4,rng,.62),.04 if name=="emr" else .22,tone(green))
+        c = lay(c,pixels(b,4,rng,.66),1.58,tone(bark))
+        c = lay(c,pixels(blotch(rng,20,28)+.8*blotch(rng,7,12)+.35*a,4,rng,.62),1.62 if name=="emr" else 1.76,tone(black))
+    elif name=="xingkong":
+        # Starry sky, the 2019 pattern: warm sand under clouds of sage, rust
+        # and dark violet that dissolve into loose 2 mm dots at their edges.
+        c = np.broadcast_to(tone("978c70"),(PRINT,PRINT,3)).copy()
+        a,b,d = (blotch(rng,19,23)+.55*blotch(rng,7,9) for _ in range(3))
+        c = lay(c,pixels(a,2,rng,.85),-.28,tone("788167"))
+        c = lay(c,pixels(a,2,rng,.55),.52,tone("505e47"))
+        c = lay(c,pixels(b-.3*a,2,rng,.55),1.16,tone("75513f"))
+        c = lay(c,pixels(d,2,rng,.55),1.42,tone("423b41"))
+    elif name=="multicam":
+        # MultiCam: the same recipe as Scorpion, lighter and sandier. Its cream
+        # and dark twigs are longer and there are more of them.
+        c = fade("a39372","858060",blotch(rng,40,80)*.9)
+        green,brown = blotch(rng,15,36),blotch(rng,12,34)
+        c = lay(c,green+.12*blotch(rng,3,5),.52,fade("6d6f50","595e42",blotch(rng,22,36)),.55)
+        c = lay(c,brown-.30*green,1.12,fade("6b5742","55442f",blotch(rng,18,30)),.16)
+        c = lay(c,blotch(rng,4.6,14)+.35*green,1.50,tone("959571"),.20)
+        c = lay(c,blotch(rng,4.4,12)-.25*green+.20*brown,1.68,tone("c3b796"),.09)
+        c = lay(c,blotch(rng,4.6,13)+.35*np.abs(green)-.15*brown,1.74,tone("352b22"),.06)
+    elif name=="woodland":
+        c = np.broadcast_to(tone("8d8258"),(PRINT,PRINT,3)).copy()
+        a,b = blotch(rng,20,34),blotch(rng,18,30)
+        c = lay(c,a,.05,tone("556041"))
+        c = lay(c,b,.45,tone("5b4532"))
+        c = lay(c,blotch(rng,9,17)+.4*b,1.18,tone("25241f"))
+    else:
+        raise KeyError(name)
+    # Ink sits unevenly on the yarn and the cloth has been washed.
+    c *= 1+.035*blotch(rng,30,30)[...,None]+.05*blotch(rng,.8,.8)[...,None]
+    return np.clip(c,0,1)
+
+
+class Sheet:
+    """Colour and relief of one flat piece of cloth, drawn in metres.
+
+    u runs round the limb from its inner seam and wraps, v runs up from the
+    hem. `raised` is real thickness that shows in the outline (pockets);
+    `relief` is seams and stitches that only turn the light."""
+    def __init__(self,width,height,cloth,seed=1,texel=.0011):
+        self.width,self.height,self.cloth = width,height,cloth
+        self.w,self.h = max(8,round(width/texel)),max(8,round(height/texel))
+        self.u,self.v = np.meshgrid((np.arange(self.w)+.5)*width/self.w,(np.arange(self.h)+.5)*height/self.h)
+        self.rng = np.random.default_rng(seed)
+        self.colour = self.sample(cloth)
+        self.raised = np.zeros(self.u.shape)
+        self.relief = np.zeros(self.u.shape)
+        self.rough = np.full(self.u.shape,.93)
+        self.metal = np.zeros(self.u.shape)
+
+    def sample(self,cloth,turn=0):
+        """Cut a fresh piece from the bolt, so no two panels ever line up."""
+        if isinstance(cloth,str):
+            return np.broadcast_to(tone(cloth),(self.h,self.w,3)).copy()
+        ou,ov = self.rng.uniform(0,REPEAT,2)
+        c,s = np.cos(turn),np.sin(turn)
+        x = (self.u*c-self.v*s+ou)/REPEAT*PRINT
+        y = (self.u*s+self.v*c+ov)/REPEAT*PRINT
+        return cloth[(-y).astype(int)%PRINT,x.astype(int)%PRINT]
+
+    def around(self,u):
+        return (self.u-u+self.width/2)%self.width-self.width/2
+
+    def box(self,u,v,w,h,r=.008,turn=0,flare=0):
+        """Signed distance to a rounded panel, negative inside."""
+        x,y = self.around(u),self.v-v
+        a = np.radians(turn)
+        x,y = x*np.cos(a)+y*np.sin(a),-x*np.sin(a)+y*np.cos(a)
+        dx = np.abs(x)-(w/2+flare*(y/h))+r
+        dy = np.abs(y)-h/2+r
+        return np.hypot(np.maximum(dx,0),np.maximum(dy,0))+np.minimum(np.maximum(dx,dy),0)-r
+
+    def seam(self,d,double=True,depth=.0016,where=None):
+        """A felled seam along d = 0: a groove with rows of stitches beside it."""
+        keep = np.ones(d.shape) if where is None else (where<0)
+        self.relief -= depth*np.exp(-(d/.0014)**2)*keep
+        self.relief += depth*.55*np.exp(-((d-.0045)/.0032)**2)*keep
+        for at in ((.0022,.0078) if double else (.0024,)):
+            self.stitch(d-at,keep)
+        self.colour *= (1-.30*np.exp(-(d/.0013)**2)*keep)[...,None]
+
+    def stitch(self,d,keep=1,pitch=.0042):
+        run = self.u+self.v
+        beat = (np.sin(run*2*np.pi/pitch)>-.35)
+        line = np.exp(-(d/.0009)**2)*keep
+        self.relief -= .0007*line*beat
+        self.colour *= (1-.20*line*beat)[...,None]
+
+    def patch(self,d,thick=.0012,raised=0,cloth=None,turn=0,stitched=True,edge=.0025,shade=1,rough=None):
+        """Sew on a panel: a pocket, a flap or a doubled knee."""
+        a = np.clip(-d/edge,0,1)
+        a = a*a*(3-2*a)
+        inside = np.clip(.5-d/.0011,0,1)[...,None]
+        fresh = self.sample(self.cloth if cloth is None else cloth,turn)*shade
+        self.colour = self.colour*(1-inside)+fresh*inside
+        self.relief += thick*a
+        if raised:
+            b = np.clip(-d/.016,0,1)
+            self.raised += raised*np.sqrt(np.clip(1-(1-b)**2,0,1))
+        # A shadow gap where the panel meets the cloth below it.
+        gap = np.exp(-(np.maximum(d,0)/.0022)**2)*(d>-.0008)
+        self.colour *= (1-.38*gap)[...,None]
+        self.relief -= .0010*gap
+        if stitched:
+            self.stitch(d+.0040)
+            self.stitch(d+.0100) if stitched=="double" else None
+        if rough is not None:
+            self.rough = self.rough*(1-inside[...,0])+rough*inside[...,0]
+        return d
+
+    def tint(self,mask,colour,rough=None):
+        mask = np.clip(mask,0,1)
+        self.colour = self.colour*(1-mask[...,None])+tone(colour)*mask[...,None]
+        if rough is not None:
+            self.rough = self.rough*(1-mask)+rough*mask
+
+    def dust(self,amount,colour="8f7d62"):
+        """Ground worked into the cloth: heavier where `amount` says so."""
+        from scipy.ndimage import gaussian_filter
+        n = gaussian_filter(self.rng.normal(size=self.u.shape),(14,14),mode=("nearest","wrap"))
+        n += .6*gaussian_filter(self.rng.normal(size=self.u.shape),(4,4),mode=("nearest","wrap"))/3.4
+        n = n/n.std()
+        self.tint(np.clip(amount*(1+.6*n),0,.85),colour)
+
+    def flip(self):
+        """The same piece for the other side of the body."""
+        for name in ("colour","raised","relief","rough","metal"):
+            setattr(self,name,getattr(self,name)[:,::-1].copy())
+        return self
+
+
+if __name__=="__main__":
+    winter()

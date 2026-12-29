@@ -1,515 +1,648 @@
+using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 namespace Siltline
 {
+    // The pages outside a battle. The scene has the whole screen. What stands on it keeps the margins, the sizes and
+    // the few pieces of the battle's own controls.
     public sealed partial class FieldHud
     {
-        bool CompactMenu => Scale<.9f;
-        float MenuTextSize => CompactMenu?25:20;
+        const float DeskWidth=460, DeskPad=18, PlayHeight=48, CardWidth=212, CardHeight=172;
 
-        void Button(Rect box,string text,Action action,bool emphasis = false,int id = 0)
+        bool SmallPage => w<1300;
+
+        float KeySpace(string key) => key==null?0:Length(key,Letters.Small)+18;
+
+        void KeyLabel(string key,float right,float cy)
         {
-            bool hot=Hitbox(box,action,id:id);
-            if (emphasis) ActionBand(box,hot);
-            else ControlFace(box,hot);
-            float size=play.Menu is Panel.Setup or Panel.Guide or Panel.Options ? MenuTextSize : 20;
-            Text(text,box.center.x-(emphasis?9:0),box.center.y,size,emphasis?ink:paper,Type.Heavy,Align.Center,
-                max:box.width-(emphasis?50:13));
+            float width=KeySpace(key)-8;
+            float tall=Tall(Letters.Small)*1.5f;
+            var box=new Rect(right-width,cy-tall*.5f,width,tall);
+            Border(box,rim,Hairline);
+            Text(key,box.center.x,cy,Letters.Small,muted,align:Align.Center);
         }
 
-        // The battlements identify the focused action even without color.
-        void ActionBand(Rect box,bool hot)
+        void KeyCaption(Rect box,string text,string key,Letters size,Color32 tint,Type face=Type.Book)
         {
-            Paint(box,hot?white:amber);
-            float y=box.center.y;
-            Block(box.xMax-32,y,19,6,ground);
-            for (int i=0;i<3;i++) Block(box.xMax-32+i*7,y-6,5,6,ground);
+            float extra=KeySpace(key);
+            float room=box.width-extra;
+            Text(text,box.center.x-extra/2,box.center.y,size,tint,face,Align.Center,max:room);
+            if (key!=null) KeyLabel(key,box.center.x+(Mathf.Min(room,Length(text,size,face))+extra)/2,box.center.y);
         }
 
-        void Wash(Rect box,byte left,byte right) =>
-            Shade(box,Fade(ink,left/255f),Fade(ink,right/255f));
+        // A solo pause that hasn't changed isn't drawn again. Its first picture has to know what already lies under the pointer.
+        bool MenuHit(Rect box,Action action,int id=0,string help=null,string key=null)
+        {
+            if (play.Menu==Panel.Pause && box.Contains(mouse)) hover=(action,id);
+            return Hitbox(box,action,help,id,key);
+        }
+
+        // One control on a page is lit: the one Enter presses. The others are steel.
+        void Button(Rect box,string text,Action action,bool emphasis=false,int id=0,string key=null)
+        {
+            if ((play.Menu is Panel.Setup or Panel.Lan or Panel.Report or Panel.War or Panel.Army or Panel.Guide) && menuKey!=default)
+                emphasis=(action,id)==menuKey;
+            if (!emphasis && key=="Enter") key=null;
+            bool dead=action==Action.Block, hot=!dead && MenuHit(box,action,id,key==null ? null : text,key);
+            if (emphasis) { primaryKey=(action,id); ActionBand(box,hot); }
+            else
+            {
+                Paint(box,hot?raised:Fade(ink,.62f));
+                Border(box,Fade(paper,dead?.14f:hot?.9f:.36f));
+            }
+            Text(text,box.center.x,box.center.y,Letters.Body,emphasis?ink:dead?muted:white,Type.Heavy,Align.Center,max:box.width-12);
+        }
+
+        void ActionBand(Rect box,bool hot) => Paint(box,hot?white:friendlyMark);
+
+        // Letters lie on the scene itself. The shade under them has no edge: it is deepest at the group and has run out
+        // before the eye finds its end. Light adds up in linear space, where a shade must cover more to look as deep.
+        static readonly Color32 dusk=new(7,15,21,255);
+        static readonly (float reach,float cover)[] duskRings={(0,.95f),(.22f,.9f),(.45f,.72f),(.66f,.43f),(.84f,.17f),(1,0)};
+        void Dusk(float x,float y,float across,float up,float depth=1)
+        {
+            Vector2 At(int ring,int spoke) => new Vector2(x,y)+
+                Vector2.Scale(circle[spoke],new Vector2(across,up))*duskRings[ring].reach;
+            Color32 Cover(int ring) => Fade(dusk,1-Mathf.Pow(1-duskRings[ring].cover*depth,1.8f));
+            for (int ring=1;ring<duskRings.Length;ring++)
+            {
+                Color32 inner=Cover(ring-1),outer=Cover(ring);
+                outer.a=(byte)(outer.a*opacity);
+                for (int spoke=1;spoke<circle.Length;spoke++)
+                {
+                    int k=vertexCount;
+                    Quad(At(ring-1,spoke-1),At(ring-1,spoke),At(ring,spoke),At(ring,spoke-1),inner,default);
+                    if (vertexCount>k) tints[k+2]=tints[k+3]=outer;
+                }
+            }
+        }
+
+        // Every page names itself in the same corner, and the name leads back.
+        float PageTitle(string title)
+        {
+            Dusk(0,0,380,150,.62f);
+            float width=Length(title,Letters.Head,Type.Heavy);
+            var line=new Rect(Edge-Gap,Edge,width+20+2*Gap,ControlHeight);
+            if (MenuHit(line,Action.Back,help:"Back",key:"Esc")) Paint(line,raised);
+            Sign("back",new Vector2(Edge+4,line.center.y),Signs.Middle,white);
+            Text(title,Edge+20,line.center.y,Letters.Head,white,Type.Heavy);
+            return line.xMax;
+        }
+
+        // What can be set on a page stands on one plate at the lower right.
+        Rect Desk(float height,float width=DeskWidth)
+        {
+            var desk=new Rect(w-Edge-width,h-Edge-height,width,height);
+            PanelPlate(desk,FieldHud.desk);
+            return desk;
+        }
+
+        float ParagraphPitch(Letters size) => Mathf.Round(Tall(size)*1.4f);
+        float Paragraph(string text,float x,float y,float width,Letters size,Color32 tint) =>
+            WrappedCopy(text,width,x,y,tint,size,ParagraphPitch(size));
+
+        // Words in a row, one of them open. A bit in off closes one that can't be opened now.
+        const float TabHeight=43;
+        void Tabs(Rect bar,string[] names,Action[] actions,int[] ids,int current,int off=0)
+        {
+            Block(bar.x,bar.yMax-Hairline,bar.width,Hairline,fieldRule);
+            float words=0;
+            foreach (string name in names) words+=Length(name,Letters.Body,Type.Heavy);
+            float x=bar.x+Gap,spare=(bar.width-2*Gap-words)/names.Length;
+            Debug.Assert(names!=modeNames || spare>=Gap,"Battle modes need space between names");
+            for (int i=0;i<names.Length;i++)
+            {
+                var tab=new Rect(x,bar.y,Length(names[i],Letters.Body,Type.Heavy)+spare,bar.height);
+                x=tab.xMax;
+                bool on=i==current,dead=(off>>i&1)!=0,hot=!dead && Hitbox(tab,actions[i%actions.Length],id:ids[i]);
+                if (on || hot) Paint(tab,Fade(friendlyMark,on?.08f:.05f));
+                if (on) Block(tab.x,tab.yMax-2,tab.width,2,friendlyMark);
+                Text(names[i],tab.center.x,tab.center.y,Letters.Body,on || hot?white:dead?Fade(muted,.5f):muted,Type.Heavy,Align.Center);
+            }
+        }
+
+        // One line of a desk: what it sets, its few values in order, and the one that counts. Every value has a place to press.
+        const float RowName=104,RowValue=82;
+        float SetupScale => Tall(Letters.Body)/ReadingBody;
+        void StepRow(Rect row,string label,string value,int count,int current,Action action,int[] ids=null,string help=null,
+            int first=0,float name=0,float room=0)
+        {
+            if (name==0) name=RowName*SetupScale;
+            if (room==0) room=RowValue*SetupScale;
+            Text(label,row.x,row.center.y,Letters.Body,muted,max:name);
+            Text(value,row.xMax,row.center.y,Letters.Body,white,Type.Heavy,Align.Right);
+            float x=row.x+name+Gap,cy=row.center.y,step=(row.xMax-room-Gap-x)/Mathf.Max(1,count-1);
+            if (count<2) return;
+            Block(x,cy-1.5f,step*(count-1),3,Fade(white,.24f));
+            if (current>0) Block(x,cy-1.5f,step*current,3,friendlyMark);
+            for (int i=0;i<count;i++)
+            {
+                var at=new Vector2(x+i*step,cy);
+                bool hot=action!=Action.Block && Hitbox(new Rect(at.x-step*.5f,row.y,step,row.height),action,help,ids==null?first+i:ids[i]);
+                if (i==current) Dot(at,23,ink);
+                Dot(at,i==current?17:hot?13:9,i==current?friendlyMark:hot?white:i<current?friendlyMark:keyline);
+            }
+        }
+
+        void StepRow(Rect row,string label,string value,int[] choices,int chosen,Action action,string help=null) =>
+            StepRow(row,label,value,choices.Length,System.Array.IndexOf(choices,chosen),action,choices,help);
+
+        // A mark that needs a word more than its name says it beside the pointer, after a moment's rest.
+        void MenuHelp()
+        {
+            if (hint==null || !HelpReady || !play.Prefs.Hints.Enabled) return;
+            Tag(hint,new Vector2(mouse.x,mouse.y+(mouse.y<h*.5f?36:-32)),paper,Letters.Body,bounds:new Rect(0,0,w,h),key:hintKey);
+        }
 
         void Modal()
         {
-            Hitbox(new Rect(0,0,w,h),Action.Block);
-            bool title=play.Menu==Panel.Main || play.Menu==Panel.Pause;
-            bool setup=play.Menu==Panel.Setup;
+            // Back over the field the lens takes the pointer.
+            if (!play.Reviewing) Hitbox(new Rect(0,0,w,h),Action.Block);
+            primaryKey=default;
             if (play.Menu!=Panel.Lan || play.Lan.Stage!=LanStage.Browse)
             {
                 lanChoice=play.Lan.Stage==LanStage.Failed ? ListChoice :
                     play.Lan.Address.Length==0 ? 0 : -1;
                 lanFirstRow=0;
+                chooseNearby=lanChoice==0;
             }
-            if (play.Menu==Panel.Main) Morning();
-            float seam=title?w*.38f:setup?w*.52f:w*.67f;
-            byte strength=title?(byte)213:setup?(byte)152:(byte)235;
-            Wash(new Rect(0,0,seam,h),253,strength);
-            Wash(new Rect(seam,0,w-seam,h),strength,title?(byte)15:setup?(byte)123:(byte)209);
-            if (title) { MenuPage(); return; }
-            if (play.Menu==Panel.Lan) { LanLobby(); return; }
-            if (play.Menu is Panel.Updates or Panel.WhatsNew) { ReleasePanel(); return; }
-            if (setup) { BattleSetup(); return; }
-            if (play.Menu==Panel.Report) { AfterAction(); return; }
-            if (play.Menu==Panel.Confirm || play.Menu==Panel.Leave)
+            switch (play.Menu)
             {
-                bool leave=play.Menu==Panel.Leave;
-                var ask=new Rect(w/2-211,h/2-108,422,216);
-                PanelPlate(ask,ink);
-                Block(ask.x,ask.y,ask.width,4,accent);
-                Text(leave?"Leave the battle?":"Restart the battle?",w/2,h/2-58,30,paper,Type.Heavy,Align.Center);
-                Text(leave && play.Lan.Active?(play.Lan.Hosting?"Leaving ends the battle for every player.":"The battle continues. Rejoin from LAN with the same address."):"All progress in this battle will be lost.",
-                    w/2,h/2-14,19,quiet,align:Align.Center,max:390);
-                Button(new Rect(w/2-180,h/2+33,170,44),"Cancel   [Esc]",Action.Back);
-                Button(new Rect(w/2+10,h/2+33,170,44),leave?"Leave battle":"Restart",leave?Action.Main:Action.Confirm,true);
-                return;
+                case Panel.Main or Panel.Pause: MenuPage(); break;
+                case Panel.Setup: BattleSetup(); break;
+                case Panel.Lan when play.Lan.Lobby: BattleSetup(); break;
+                case Panel.Lan: NearbyGames(); break;
+                case Panel.Options: SettingsPage(); break;
+                case Panel.Guide: GuidePage(); break;
+                case Panel.Updates or Panel.WhatsNew: ReleasePage(); break;
+                case Panel.War: WarPage(); break;
+                case Panel.Army: ArmyPage(); break;
+                case Panel.Report: AfterAction(); break;
+                default: Question(); break;
             }
-            bool settings=play.Menu==Panel.Options;
-            float width=CompactMenu?1104:1056, height=CompactMenu?610:572;
-            var r=new Rect((w-width)/2,(h-height)/2,width,height);
-            PanelPlate(Grow(r,CompactMenu?18:26),ink);
-            string help=play.ControlSettings?"Shortcuts   F1":"Field guide   F1";
-            Button(new Rect(r.xMax-166,r.y,166,46),settings?help:"Back    [Esc]",settings?Action.Guide:Action.Back);
-            Block(r.x,r.y+61,r.width,1,steel);
-            if (settings) Settings(r);
-            else Guide(r);
+            if (play.Menu is Panel.Setup or Panel.Lan or Panel.Report or Panel.Guide or Panel.War or Panel.Army) ShowMenuKey();
+            MenuHelp();
         }
 
-        // Low sunlight and drifting motes over the title camera.
-        // These live entirely in the HUD: no random state or simulation time.
-        void Morning()
+        // Asked before something is lost. What it is about stays in sight around the plate.
+        void Question()
         {
-            float t=play.MenuTime;
-            int k=vertexCount;
-            Block(0,0,w,h,Fade(amber,0));
-            tints[k+1]=Fade(amber,.38f);
-            k=vertexCount;
-            Block(0,0,w,h,Fade(ground,0));
-            tints[k+2]=tints[k+3]=Fade(ground,.8f);
-            for (int i=0;i<58;i++)
+            var ask=new Rect(w*.5f-DeskWidth*.5f,h*.5f-92,DeskWidth,184);
+            Dusk(ask.center.x,ask.center.y,DeskWidth,260,.8f);
+            PanelPlate(ask,desk);
+            bool leave=play.Menu==Panel.Leave,beaten=play.Menu==Panel.Eliminated;
+            Text(beaten?"HQ is lost for good":leave?"Leave the battle?":"Restart the battle?",ask.center.x,ask.y+38,Letters.Head,white,Type.Heavy,Align.Center);
+            Text(beaten?"Your people are going home." :
+                leave && play.Lan.Active?(play.Lan.Hosting?"Leaving ends the battle for every player.":play.Lan.FriendGuest ? "If you quit Holdfast, you can’t rejoin this battle." : "Play continues. Rejoin at the same LAN address.") :
+                play.WarBattle ? "This battle will start over." : "Battle progress will be lost.",ask.center.x,ask.y+72,Letters.Body,muted,align:Align.Center,max:ask.width-2*DeskPad);
+            float half=(ask.width-2*DeskPad-Gap)*.5f;
+            var no=new Rect(ask.x+DeskPad,ask.yMax-DeskPad-PlayHeight,half,PlayHeight);
+            var yes=new Rect(no.xMax+Gap,no.y,half,PlayHeight);
+            if (beaten)
             {
-                float depth=Mathf.Repeat(i*.618f,1);
-                float u=Mathf.Repeat(i*.371f+t*(.006f+.012f*depth),1);
-                float v=Mathf.Repeat(i*.817f-t*.012f+.017f*Mathf.Sin(i+t*.7f),1);
-                float glow=Mathf.Sin(v*Mathf.PI)*(.55f+.35f*Mathf.Sin(i*3+t));
-                var p=new Vector2(w*u,h*v);
-                Dot(p,4+depth*7,Fade(amber,.12f*glow));
-                Dot(p,1+depth*2.7f,Fade(paper,glow));
+                // The host must see the existing warning before disconnecting everyone.
+                Button(no,"Leave",play.Lan.Hosting?Action.Leave:Action.Main);
+                Button(yes,"Keep watching",Action.Back,true,key:"Enter");
+                return;
             }
+            Button(no,"Cancel",Action.Back,key:"Esc");
+            Button(yes,leave?"Leave battle":"Restart",leave?Action.Main:Action.Confirm);
+        }
+
+        // Until the camp on the chosen land stands, the painted map of that land fills the screen.
+        void CampBackdrop()
+        {
+            if (play.AtTitle && !play.CampReady) PaintedLand();
+        }
+
+        void PaintedLand(District? map=null)
+        {
+            float width=Mathf.Max(w,h*1.25f);
+            PreviewSurvey(new Rect((w-width)*.5f,(h-width*.8f)*.5f,width,width*.8f),new Color32(150,156,160,255),SurveyOf(map ?? play.SelectedDistrict));
         }
 
         const string GameName = "Holdfast";
 
         // Art/hud.py packs the twin towers, sunset and shield beside the type.
-        void HoldfastMark(float x,float cy,float size)
+        void HoldfastMark(float cy,float size)
         {
-            var box=new Rect(x-size*.07f,cy-size*.5f,size,size);
-            Paint(box,ground);
+            var box=new Rect(Edge-size*.07f,cy-size*.5f,size,size);
             Paint(box,white,new Rect(1860,132,56,56));
-            Paint(box,amber,new Rect(1924,132,56,56));
-            Paint(box,calm,new Rect(1988,132,56,56));
+            Paint(box,white,new Rect(1924,132,56,56));
+            Paint(box,paper,new Rect(1988,132,56,56));
         }
 
-        void Wordmark(float x,float cy,float size)
+        // The name stands in the same corner on the title and while a battle loads.
+        void Wordmark()
         {
-            HoldfastMark(x,cy,size*1.2f);
-            Text(Upper(GameName),x+size*1.32f,cy,size,white,Type.Heavy,spacing:size*.014f);
+            float size=Tall(Letters.Title),cy=Edge+size*.6f;
+            Dusk(0,0,SmallPage?460:560,190,.62f);
+            HoldfastMark(cy,size*1.2f);
+            Text(Upper(GameName),Edge+size*1.3f,cy,Letters.Title,white,Type.Heavy);
         }
 
-        // The battle behind setup still has its old viewer. LocalSide defaults to Alder without a seat.
-        bool PreviewingBattle => play.AtTitle || play.Menu is Panel.Setup or Panel.Lan;
+        // The battle behind setup still has its old viewer. LocalSide defaults to the first army without a seat.
+        bool PreviewingBattle => play.AtTitle || play.Menu is Panel.Setup or Panel.Lan or Panel.Loading;
         int BriefingSide => PreviewingBattle ? play.Lan.LocalSide : Game.Viewer;
-        Color32 BriefingTint(int side) => side==BriefingSide ? friendlyMark : OpponentTint(side,BriefingSide,accent);
-        string ArmyLabel(MatchRules rules,int side) => Join(MatchRules.TeamName(side),"  /  ",MatchRules.FactionName(rules.FactionFor(side)));
-        string YourArmy(MatchRules rules) => Join("You command ",ArmyLabel(rules,play.Lan.LocalSide));
-        static readonly string[] armyInitials=new string[4];
-
-        void DistrictChart(Rect box,Vale layout,MatchRules rules)
+        MatchRules BriefingRules => PreviewingBattle ? play.Setup : Game.Rules;
+        string ArmyInSentence(MatchRules rules,int side)
         {
-            bool setup=play.Menu==Panel.Setup;
-            PreviewSurvey(box,white,layout.Id);
-            if (setup)
-            {
-                for (int n=1;n<8;n++)
-                    Block(box.x+n*box.width/8,box.y,1,box.height,Fade(ink,.24f));
-                for (int n=1;n<6;n++)
-                    Block(box.x,box.y+n*box.height/6,box.width,1,Fade(ink,.24f));
-            }
-            bool multi=rules.TeamCount>2;
+            string name=rules.ArmyName(side);
+            return rules.FactionFor(side) is Faction.Union or Faction.FreeTowns ? Join("the ",name) : name;
+        }
+        internal string YourArmy(MatchRules rules)
+        {
+            int mine=play.Lan.LocalSide;
+            string line=Join("You command ",ArmyInSentence(rules,mine));
+            for (int i=0;i<rules.TeamCount;i++)
+                if (MatchRules.SideAt(i) is int side && side!=mine && !rules.Hostile(side,mine)) line=Join(line,", allied with ",ArmyInSentence(rules,side));
+            return line;
+        }
+
+        // The part of a land with all its towns and headquarters in the shape of the whole, so that signs of this size stay inside a chart of that width.
+        static Rect Battleground(Vale layout,float sign)
+        {
+            Vector2 low=layout.homes[0],high=low,size=new(layout.Size.Width,layout.Size.Height);
+            foreach (var home in layout.homes) (low,high)=(Vector2.Min(low,home),Vector2.Max(high,home));
+            foreach (var town in layout.towns) (low,high)=(Vector2.Min(low,town.point),Vector2.Max(high,town.point));
+            var span=high-low;
+            float share=Mathf.Min(1,Mathf.Max(span.x/size.x/(1-sign),span.y/size.y/(1-sign*size.x/size.y)));
+            var part=size*share;
+            return new Rect(Vector2.Max(Vector2.zero,Vector2.Min((low+high-part)*.5f,size-part)),part);
+        }
+
+        // A land with its towns and headquarters. A battle that waits shows who held each town, the choice of a land none.
+        void DistrictChart(Rect box,Vale layout,MatchRules rules,IReadOnlyList<int> owners=null,bool dim=false,Signs towns=Signs.Middle)
+        {
+            var part=Battleground(layout,Cell(towns)/box.width);
+            PreviewSurvey(box,dim ? new Color32(126,132,136,255) : new Color32(218,220,218,255),layout,part);
+            float clear=opacity;
+            if (dim) opacity*=.75f;
+            var inside=Grow(box,-Cell(towns)*.5f);
+            Vector2 Pin(Vector2 at) => Vector2.Max(inside.min,Vector2.Min(inside.max,
+                new(box.x+box.width*(at.x-part.x)/part.width,box.yMax-box.height*(at.y-part.y)/part.height)));
             for (int i=0;i<rules.TeamCount;i++)
             {
                 int side=MatchRules.SideAt(i);
-                var p=Skirmish.Home(layout,side);
-                var center=new Vector2(box.x+box.width*p.x/layout.Size.Width,box.yMax-box.height*p.y/layout.Size.Height);
-                var color=BriefingTint(side);
-                if (setup && (rules.Mode==BattleMode.Conquest || rules.Mode==BattleMode.Holdout && side==1))
+                var center=Pin(Skirmish.Home(layout,side));
+                if (PreviewingBattle && (rules.Mode==BattleMode.Conquest || rules.Mode==BattleMode.Holdout && side==1))
                 {
                     float pulse=Mathf.Repeat(play.MenuTime*.55f,1);
-                    Dot(center,36+pulse*46,Fade(white,.9f*(1-pulse)),true);
-                    Dot(center,34,white,true);
+                    Dot(center,23+pulse*15,Fade(white,.9f*(1-pulse)),true);
                 }
-                Dot(center,setup?28:22,color);
-                if (multi) Text(armyInitials[i]??=MatchRules.TeamName(side).Substring(0,1),center.x,center.y,setup?21:16,ink,Type.Heavy,Align.Center);
-                else
-                {
-                    float radius=setup?9:7;
-                    Icon(10,center.x-radius,center.y-radius,2*radius,ink);
-                }
-                if (setup || play.Menu==Panel.Guide)
-                {
-                    var faction=rules.FactionFor(side);
-                    float left=box.x+(i%2)*box.width*.5f;
-                    float top=box.yMax+(setup?21:multi?14:19)+(i/2)*(setup?29:21);
-                    ArmyFlag(faction,left,top,setup?26:20);
-                    Text(multi?ArmyLabel(rules,side):Join("FOB ",ArmyLabel(rules,side)),
-                        left+(setup?34:24),top,setup?MenuTextSize-1:17,paper,Type.Heavy,max:box.width*.5f-(setup?38:28));
-                }
+                var tint=rules.Hostile(side,BriefingSide) ? enemyMark : friendlyMark;
+                Dot(center,Cell(towns),ink);
+                Sign("hq",center,Signs.Small,tint);
             }
-            var district=Town.District(layout);
-            Vector2 Pin(Vector2 at) => new(box.x+box.width*at.x/layout.Size.Width,box.yMax-box.height*at.y/layout.Size.Height);
+            var district=layout.towns;
             int count=rules.TownCount(layout);
             if (rules.Deadline>0)
             {
-                var goal=Pin(rules.Mode==BattleMode.Holdout ? layout.home : district[district.Length-1].point);
-                for (int i=0;i<(rules.Mode==BattleMode.Holdout ? 1 : count-1);i++)
+                var goal=Pin(rules.Contest.Pickup ? layout.home : district[district.Length-1].point);
+                for (int i=0;i<(rules.Contest.Pickup ? 1 : count-1);i++)
                 {
                     var from=Pin(district[i+rules.FirstTown].point);
                     var direction=(goal-from).normalized;
                     var end=goal-direction*16;
-                    var route=setup?ice:amber;
-                    Trace(from,end,Fade(route,.75f),2);
-                    ArrowHead(end,direction,route,7);
+                    Trace(from,end,Fade(white,.75f),2);
+                    ArrowHead(end,direction,white,7);
                 }
             }
             for (int i=0;i<count;++i)
             {
-                var place=district[i+rules.FirstTown];
-                var center=Pin(place.point);
-                bool goal=rules.Mode==BattleMode.Breakthrough && i==count-1;
-                if (goal) Dot(center,30,white,true);
-                Dot(center,16,ink);
-                int owner=PreviewingBattle ? 0 : Game.Towns[i].Owner;
-                Dot(center,10,setup ? ice : goal ? amber : OwnerTint(owner),ring:!setup && owner==0);
-                if (setup)
-                {
-                    int size=CompactMenu?22:17;
-                    var bounds=box;
-                    // The first town's caption shares a row with Alder on both surveys.
-                    if (i+rules.FirstTown==0) bounds.xMin=Pin(layout.home).x+16;
-                    Tag(place.name,center+Vector2.up*(size+(goal?15:9)),paper,size,bounds:bounds);
-                }
-                else if (rules.Deadline>0) Tag(place.name,center+Vector2.up*19,paper,14,bounds:box);
+                var center=Pin(district[i+rules.FirstTown].point);
+                if (PreviewingBattle) TownSign(i,center,towns,owners==null || owners[i]==0 ? 0 : MatchRules.SideAt(owners[i]-1),BriefingSide,
+                    goal:rules.Contest.EndsAtGate && i==count-1);
+                else TownDiamond(i,center,towns);
             }
+            opacity=clear;
         }
 
-        static readonly Action[] titleLinks=System.Array.FindAll(new[]{Action.Deploy,Action.Setup,Action.Lan,Action.Training,Action.Guide,
-            Action.Options,Action.WhatsNew,Action.Updates,Action.Quit},action=>action!=Action.Lan || LanLink.Supported);
-        static readonly Action[] browserLinks={Action.Deploy,Action.Setup,Action.Training,Action.Options,Action.Guide,Action.WhatsNew};
-        static readonly Action[] pauseLinks={Action.Back,Action.Options,Action.Guide,Action.Restart,Action.Leave};
-        static readonly Action[] lanLinks={Action.Back,Action.Options,Action.Guide,Action.Leave};
+        static readonly Action[] titleLinks=System.Array.FindAll(new[]{Action.Deploy,Action.Setup,Action.Training,Action.Lan,
+            Action.Guide,Action.Options,Action.Quit,Action.WhatsNew},action=>action!=Action.Lan || LanLink.Supported);
+        static readonly Action[] browserLinks={Action.Deploy,Action.Setup,Action.Training,Action.Guide,Action.Options,Action.WhatsNew};
+        static readonly Action[] pauseLinks={Action.Back,Action.Options,Action.Guide,Action.ToggleHud,Action.Restart,Action.Leave};
+        static readonly Action[] lanLinks={Action.Back,Action.Options,Action.Guide,Action.ToggleHud,Action.Leave};
+        static readonly Action[] mainLinks=Application.platform==RuntimePlatform.WebGLPlayer ? browserLinks : titleLinks;
+        static readonly Action[] firstLinks=mainLinks.Append(Action.Summaries).ToArray();
+        static readonly Action[] replayLinks=mainLinks.Append(Action.WatchBattle).ToArray();
+        static readonly Action[] firstReplayLinks=firstLinks.Append(Action.WatchBattle).ToArray();
         Action[] MenuLinks => play.Menu==Panel.Main
-            ? Application.platform==RuntimePlatform.WebGLPlayer ? browserLinks : titleLinks
+            ? play.HasLastBattle ? play.Prefs.OffersSummaries ? firstReplayLinks : replayLinks
+                : play.Prefs.OffersSummaries ? firstLinks : mainLinks
             : play.Lan.Active ? lanLinks : pauseLinks;
-        int MenuCount => MenuLinks.Length;
-        internal void NavigatePlayMode()
-        {
-            if (MenuLinks[2]==Action.Lan) MenuFocus=MenuFocus==2 ? 0 : 2;
-        }
         internal int MenuFocus;
-        internal Action FocusedMenuAction => MenuLinks[MenuFocus];
-
+        bool UpdateWaits => play.Updates.State is DesktopUpdate.Phase.Available or DesktopUpdate.Phase.Downloading or DesktopUpdate.Phase.Ready;
+        // A battle that waits takes the place of a new one, an update that waits the place of the news. Leaving asks
+        // only when something would be lost.
+        bool WarFirst => play.Menu==Panel.Main && play.War.Active;
+        int MenuCount => MenuLinks.Length+(WarFirst ? 1 : 0);
+        Action MenuLink(int index) => WarFirst && index==0 ? Action.War : MenuLinks[index-(WarFirst ? 1 : 0)] switch
+        {
+            Action.Deploy when play.OpenBattle!=null=>Action.Continue,
+            Action.WhatsNew when UpdateWaits=>Action.Updates,
+            Action.Leave when play.BattleKept=>Action.Main,
+            var link=>link
+        };
+        internal Action FocusedMenuAction => MenuLink(MenuFocus);
+        bool Lit(Action action) => FocusedMenuAction==action;
         int MenuLinkId(Action action) => action==Action.Training && play.Training.Completed==play.Training.Count ? 1 : 0;
 
         internal void NavigateMenu(int step)
         {
-            if (play.Menu==Panel.Lan) { NavigateLan(step); return; }
-            if (step==0)
-            {
-                var action=FocusedMenuAction;
-                play.Act(action,MenuLinkId(action));
-            }
+            if (play.Menu==Panel.Lan && step!=0) MoveLanChoice(step);
+            else if (play.Menu==Panel.Lan) MenuStep(0);
+            else if (step==0) play.Act(FocusedMenuAction,MenuLinkId(FocusedMenuAction));
             else MenuFocus=(MenuFocus+step+MenuCount)%MenuCount;
         }
 
-        void MenuLink(float x,float y,int index)
-        {
-            var action=MenuLinks[index];
-            int id=MenuLinkId(action);
-            var training=play.Training;
-            string label=action switch
-            {
-                Action.Deploy=>"Play", Action.Setup=>"Change battle", Action.Lan=>"Local multiplayer", Action.Updates=>"Updates", Action.Back=>play.Paused || play.Lan.Active?"Back to field":"Resume",
-                Action.Training=>id==1?"Replay training":training.Completed>0?"Resume training":"Learn to play",
-                Action.Options=>"Settings", Action.Guide=>"Field guide", Action.WhatsNew=>"What's new", Action.Quit=>"Quit game",
-                Action.Restart=>"Restart battle", _=>"Leave battle"
-            };
-            bool focused=MenuFocus==index;
-            bool main=play.Menu==Panel.Main;
-            bool start=action==Action.Deploy;
-            var box=new Rect(x,y,main ? 462 : 392,start ? 82 : index==0 ? 62 : main ? 44 : 46);
-            if (!main && box.Contains(mouse)) hover=(action,id);
-            bool hot=Hitbox(box,action,id:id);
-            if (focused) ActionBand(box,hot);
-            else if (start || hot) ControlFace(box,hot);
-            else Block(x,y+box.height,box.width,1,steel);
-            var color=focused?ink:hot?white:paper;
-            if (start)
-            {
-                var rules=play.Setup;
-                string goal=rules.Towns ? Phrase("{0} pts",rules.TownTarget) :
-                    rules.Deadline>0 ? Phrase("{0} min",rules.Minutes) : "Last army standing";
-                Text(label,x+16,y+24,30,color,Type.Heavy);
-                ArmyFlag(rules.AlderFaction,x+95,y+25,27);
-                Text(Join(MatchRules.FactionName(rules.AlderFaction),"  ·  ",difficulties[(int)rules.Rival]),x+131,y+25,20,color,Type.Heavy,max:195);
-                Text(Join(MatchRules.Title(rules.Mode),"  ·  ",goal,Phrase("  ·  {0} supplies",rules.Supplies)),
-                    x+16,y+57,19,color,max:box.width-54);
-                if (focused) Code("ENTER",box.xMax-50,y+24,ink,14,Align.Right);
-                return;
-            }
-            Text(label,x+16,box.center.y,index==0?27:21,color,Type.Heavy);
-            if (action==Action.WhatsNew && play.Updates.NewsPending)
-                Text("Unread",box.xMax-50,box.center.y,18,focused?ink:amber,Type.Heavy,Align.Right);
-            else if (action==Action.Lan)
-                Text("LAN  ·  2–4 players",box.xMax-50,box.center.y,17,focused?ink:quiet,align:Align.Right);
-            else if (action==Action.Training)
-            {
-                bool fresh=training.Completed==0;
-                string key=fresh?"Guided battle":Join(Number(training.Completed)," / ",Number(training.Count));
-                Code(key,box.xMax-52,box.center.y,focused?ground:fresh?amber:quiet,15,Align.Right);
-            }
-            else if (action==Action.Updates)
-            {
-                var check=play.Updates;
-                var state=check.State;
-                string status=UpdateStatus(check);
-                string key=status!=null ? Upper(status) : state==DesktopUpdate.Phase.Available ? Join("NEW   ",check.Version) : Join("v",check.Installed);
-                var tint=state is DesktopUpdate.Phase.Available or DesktopUpdate.Phase.Ready ? amber : quiet;
-                Text(key,box.xMax-52,box.center.y,15,focused?ground:tint,Type.Mono,Align.Right,.22f,max:210);
-            }
-            else Code(focused?"ENTER":action==Action.Back?"ESC":action==Action.Guide?"F1":"",
-                box.xMax-50,box.center.y,focused?ground:quiet,13,Align.Right);
-        }
-
-        string Season => play.SelectedDistrict==District.Foundry ? "INDUSTRIAL CITY" : "HIGH DESERT";
-
         string Objective(MatchRules rules,Vale layout) => rules.ObjectiveFor(BriefingSide,layout);
 
-        string ObjectiveDetail(MatchRules rules,Vale layout) => rules.Mode switch
-        {
-            BattleMode.TownControl=>Town.CaptureRule,
-            BattleMode.Holdout=>"Three pickup windows. Guard the truck on foot.",
-            BattleMode.Breakthrough=>Join("Hold one block in ",Town.RouteNames(layout),"."),
-            _=>Phrase("A forward base gives you {0}s to retake headquarters.",Force.RallySeconds)
-        };
+        // Where a line of its own says how, the goal is only what to do.
+        string Goal(MatchRules rules,Vale layout) => rules.Towns ?
+            Join("Hold the most towns and reach ",Number(rules.TownTarget)," first.") : rules.FirstGoal ?? Objective(rules,layout);
 
-        string FirstOrder(MatchRules rules,Vale layout) => rules.Mode switch
+        readonly Dictionary<(BattleMode,int,int,District),string> details=new();
+        string ObjectiveDetail(MatchRules rules,Vale layout)
         {
-            BattleMode.TownControl when layout.Id==District.Foundry=>"Take a block with your patrol. Bring up support.",
-            BattleMode.TownControl=>"Select two squads. Right-click a town name.",
-            BattleMode.Holdout=>BriefingSide==1 ? Join("Bring infantry and a supply truck into ",Town.District(layout)[0].name,".") : Join("Block the road from ",Town.District(layout)[0].name," to Alder."),
-            BattleMode.Breakthrough=>BriefingSide==1 ? Join("Leave a squad on your route to ",Town.District(layout)[4].name,".") : Join("Defend the eastern streets of ",Town.District(layout)[4].name,"."),
-            _=>"Right-click an enemy base with a combat squad."
-        };
-
-        string ModeTip(MatchRules rules) => rules.Mode switch
-        {
-            BattleMode.TownControl=>Phrase("Two fit soldiers in a combat squad take a block in {0}s.",Town.Seconds),
-            BattleMode.Holdout=>BriefingSide==1 ? "Stop within 20 m of Alder to deliver a group." : "Prevent two deliveries to Alder.",
-            BattleMode.Breakthrough=>BriefingSide==1 ? "Run or use the truck. Unload before crossing." : "Cut the route behind advancing squads.",
-            _=>Phrase("Combat squads take an undefended base in {0}s.",Site.CaptureSeconds)
-        };
-
-        // Use the printed survey while the real terrain is still being built.
-        // The four sections follow the builder, regardless of frame rate.
-        void LoadingPage()
-        {
-            Hitbox(new Rect(0,0,w,h),Action.Block);
-            Paint(new Rect(0,0,w,h),ink);
-            float x=w*.065f,mid=h*.5f;
-            float size=Mathf.Min(w*.46f,h*.91f);
-            var map=new Rect(w-x-size,mid-size*.4f,size,size*.8f);
-            PreviewSurvey(map,paper,play.SelectedDistrict);
-            for (int i=1;i<8;i++)
-                Block(map.x+map.width*i/8,map.y,1,map.height,Fade(ink,.27f));
-            for (int i=1;i<6;i++)
-                Block(map.x,map.y+map.height*i/6,map.width,1,Fade(ink,.27f));
-            Border(map,Fade(paper,.4f));
-            if (play.MenuMotion)
-            {
-                float sweep=Mathf.PingPong(Time.unscaledTime*.29f,1);
-                float edge=map.x+sweep*map.width;
-                float trail=Mathf.Min(edge-map.x,52);
-                Shade(new Rect(edge-trail,map.y,trail,map.height),Fade(calm,0),Fade(calm,.19f));
-                Block(edge,map.y,1,map.height,calm);
-            }
-            float width=map.x-x-52;
-            Wordmark(x,mid-156,46);
-            Text(Vale.Title(play.SelectedDistrict),x-3,mid-66,62,white,Type.Heavy,max:width);
-            Text(play.LoadingStep,x,mid+6,24,paper,max:width);
-            float pitch=width/4;
-            for (int i=0;i<4;i++)
-            {
-                bool current=i==play.LoadStage;
-                float pulse=play.MenuMotion && current ? .74f+.25f*Mathf.Sin(Time.unscaledTime*4) : 1;
-                Block(x+i*pitch,mid+54,pitch-7,5,current?Fade(amber,pulse):i<play.LoadStage?calm:steel);
-            }
-            Code(Phrase("STAGE {0} / 4",play.LoadStage+1),x,mid+92,quiet,14);
-            // Training and rematches can differ from Setup. The old match survives until the roads are mapped.
-            string context=play.Lan.NeedsBuild ? YourArmy(play.Lan.Rules) :
-                play.LoadStage<2 ? Season : MatchRules.Title(Game.Rules.Mode);
-            Text(context,x+width,mid+92,18,ice,Type.Heavy,Align.Right,max:width-pitch);
-            Text("Five towns, salt flats and dune passes",x,mid+148,20,paper,max:width);
+            var key=(rules.Mode,rules.TownTarget,BriefingSide,layout.Id);
+            return details.TryGetValue(key,out var text) ? text : Store(details,key,rules.Contest.Detail(rules,BriefingSide,layout));
         }
 
-        string UpdateAmount(long received,long size) => Join(UpdateSize(received)," of ",UpdateSize(size));
-
-        string UpdateStatus(DesktopUpdate check,bool notice=false)
+        // Normal-speed computer matches, rounded from medians of 28, just under 60 and 75 minutes.
+        // For pairs the estimate comes from 67% finishing within an hour.
+        const string NoLimit="No limit";
+        string ConquestTime(MatchRules rules,float room=DeskWidth-2*DeskPad)
         {
-            int retry=check.RetrySeconds;
-            if (retry>0) return Phrase("Retry in {0}s",retry);
-            if (check.Verifying) return "Verifying download";
-            var (received,_,percent)=check.Progress;
-            return check.State switch
-            {
-                DesktopUpdate.Phase.Available when received>0 => notice ?
-                    Join("Paused   ",UpdateAmount(received,check.Size)) : Phrase("Paused   {0}%",percent),
-                DesktopUpdate.Phase.Downloading => Phrase("Downloading   {0}%",percent),
-                DesktopUpdate.Phase.Ready => notice ? "Ready to install and restart" : "Ready to install",
-                DesktopUpdate.Phase.Failed => "Check failed",
-                _ => null
-            };
+            if (rules.Pairs) return "Usually about 45 min";
+            if (rules.TeamCount==2) return "Usually about 30 min";
+            if (rules.TeamCount==3) return "Usually about an hour";
+            const string longGame="Usually about 75 min, often over 2 hours";
+            return Length(NoLimit,Letters.Body)+Gap+Length(longGame,Letters.Body,Type.Heavy)<=room
+                ? longGame : "~75 min, often over 2h";
         }
 
-        void UpdateNotice(float right,float top)
-        {
-            var check=play.Updates;
-            var box=new Rect(right-388,top,388,158);
-            PanelPlate(box,ink);
-            float x=box.x+20;
-            Block(box.x,top,4,158,amber);
-            Text(Join(GameName+" ",check.Version),x,top+32,26,white,Type.Heavy,max:344);
-            string status=UpdateStatus(check,notice:true) ?? Join("Update available  ·  ",UpdateSize(check.Size));
-            Text(status,x,top+68,19,paper,max:344);
-            Button(new Rect(x,top+98,212,42),"View update",Action.Updates,true);
-            Button(new Rect(x+224,top+98,124,42),"Later",Action.Later);
-        }
+        string BattleLine(MatchRules rules) => rules.Contest.Sandbox ? rules.Contest.Title : rules.Mode==BattleMode.Conquest ?
+            Join(rules.Contest.Title," · ",ConquestTime(rules)) :
+            Join(rules.Contest.Title,", ",rules.Towns ? Phrase("{0} points",rules.TownTarget) : Phrase("{0} minutes",rules.Minutes));
+        string BattleTime(MatchRules rules,int minute) => Join(rules.Contest.Title,", ",minute==0 ? "first minute" :
+            minute==1 ? "1 minute in" : Phrase("{0} minutes in",minute));
 
-        void TitlePage()
+        readonly Dictionary<District,Vale> surveys=new();
+        Vale SurveyOf(District id) => id==play.SelectedDistrict ? play.SelectedLayout :
+            surveys.TryGetValue(id,out var survey) ? survey : surveys[id]=Vale.Load(id);
+
+        // The battle behind a pause, with its time or what the pause means for the others.
+        Rect ThisBattle()
         {
+            var lan=play.Lan;
+            var rules=Game.Rules;
             var layout=Game.Map.Layout;
-            const float masthead=104,divider=10;
-            static float Row(Action item) => item==Action.Deploy ? 90 : 48;
-            static bool Divided(Action item) => item is Action.Guide or Action.Quit;
-            float height=masthead;
-            foreach (var item in MenuLinks) height+=Row(item)+(Divided(item)?divider:0);
-            float x=w*.06f,top=(h-height)*.5f,right=w-x;
-            var link=new Rect(right-392,h-78,392,44);
-            PanelPlate(new Rect(x-24,top-20,510,height+40),ink);
-            Block(x-24,top-20,510,3,amber);
-            Wordmark(x,top+40,74);
-            float y=top+masthead;
-            for (int i=0;i<MenuCount;i++)
+            var line=!lan.Active ? BattleTime(rules,Game.Ticks/(60*Production.TicksPerSecond)) :
+                lan.VoteId!=0 ? Join(VoteQuestion,lan.MyVote==0 ? " Go back to vote." : " You have voted.") :
+                play.Paused ? "Paused for everyone." : "The battle goes on while this menu is open.";
+            var card=new Rect(Edge,h-Edge-CardHeight,CardWidth,CardHeight);
+            Dusk(180,h,SmallPage?640:700,300);
+            PanelPlate(card,desk,false);
+            DistrictChart(Grow(card,-6),layout,rules);
+            Text(layout.Name,card.xMax+Edge,card.y+13,Letters.Head,white,Type.Heavy);
+            Text(line,card.xMax+Edge,card.y+41,Letters.Body,white);
+            float x=card.xMax+Edge,cy=card.y+80;
+            if (rules.Towns) ScoreLine(x,cy,rules,Game.Viewer);
+            else Text(Objective(rules,Game.Map.Layout),x,cy,Letters.Body,white);
+            return card;
+        }
+
+        // Ours first in ice, then everyone we fight.
+        void ScoreLine(float x,float cy,MatchRules rules,int viewer)
+        {
+            const float apart=10;
+            const Letters tall=Letters.Head;
+            int ours=rules.Alliance(viewer);
+            for (int i=-1;i<rules.Parties;i++)
             {
-                var item=MenuLinks[i];
-                if (Divided(item)) y+=divider;
-                MenuLink(x,y,i);
-                y+=Row(item);
+                int party=i<0 ? ours : MatchRules.SideAt(i);
+                if (i>=0 && party==ours) continue;
+                string points=Number(Game.Score(party));
+                float width=Length(points,tall,Type.Heavy);
+                bool last=party!=ours && rules.Parties==2;
+                float after=PartyFlags(rules,party,last ? x+width+apart : x,cy,30);
+                Text(points,last ? x : after+apart,cy,tall,party==ours ? friendlyMark : OpponentTint(party,ours,enemyMark),Type.Heavy);
+                x=after+apart+width+Edge;
             }
-            PanelPlate(new Rect(link.x,link.y-56,link.width,56),ink);
-            Icon(28,link.x+14,link.y-42,28,calm);
-            Text(layout.Name,link.x+52,link.y-28,25,white,Type.Heavy,max:185);
-            Code(Season,right-14,link.y-28,quiet,14,Align.Right);
-            var prefs=play.Prefs;
-            if (prefs.ShareMatches && play.Recording)
-            {
-                bool hot=Hitbox(link,Action.SettingsPage,id:prefs.DiagnosticsPage);
-                ControlFace(link,hot);
-                Text("Databuddy match summaries on",link.x+10,link.center.y,16,hot?white:paper,max:278);
-                Text("Sharing settings",right-8,link.center.y,17,amber,Type.Heavy,Align.Right);
-            }
-            if (play.Updates.OfferPending) UpdateNotice(right,Mathf.Max(36,top));
         }
 
         void MenuPage()
         {
-            if (play.Menu==Panel.Main) { TitlePage(); return; }
-            var layout=Game.Map.Layout;
-            float x=w*.072f,y=(h-526)*.5f;
-            float contentWidth=Mathf.Min(w*.51f,w-2*x-464);
-            PanelPlate(new Rect(x-26,y-20,contentWidth+52,572),ink);
-            HoldfastMark(x,y+17,48);
-            Text(Upper(MatchRules.Title(Game.Rules.Mode)),x+65,y+17,18,amber,Type.Heavy,spacing:4);
-            if (play.Lan.Active) Text(YourArmy(Game.Rules),x+310,y+17,20,paper,Type.Heavy,max:contentWidth-310);
-            Text(play.Lan.Active?(play.Lan.Versus?"LAN VERSUS":"LAN CO-OP"):"PAUSED",x-5,y+100,126,white,Type.Heavy,spacing:2,max:contentWidth);
-            string notice=play.Lan.VoteId!=0 ? Join(VoteQuestion,play.Lan.MyVote==0 ? "   Return to the field to vote." : "   Vote recorded") :
-                play.Paused?"Paused for every player.":"The battle continues while this menu is open.";
-            Text(play.Lan.Active?notice:Objective(Game.Rules,layout),x,y+180,22,paper,max:contentWidth);
-            float top=y+222;
-            for (int i=0;i<MenuCount;i++)
+            CampBackdrop();
+            if (play.Menu==Panel.Main)
             {
-                if (MenuLinks[i]==Action.Leave)
-                {
-                    Block(x,top+2,392,1,steel);
-                    top+=14;
-                }
-                MenuLink(x,top,i);
-                top+=i==0?82:54;
+                if (play.Seeking) SeekProgress();
+                else TitlePage();
+                return;
             }
-            // The inset is a reference while paused and never takes over map input.
-            var plate=new Rect(w-x-414,h-192,414,148);
-            PanelPlate(plate,ink);
-            var map=new Rect(plate.x+12,plate.y+12,155,124);
-            DistrictChart(map,layout,Game.Rules);
-            Border(map,steel);
-            float left=map.xMax+18;
-            Text(layout.Name,left,plate.y+38,27,white,Type.Heavy,max:212);
-            Text(Season,left,plate.y+68,17,quiet,Type.Heavy,max:212);
-            Block(left,plate.y+88,210,1,steel);
-            Icon(23,left,plate.y+103,20,amber);
-            Code(Join(Clock(),"   /   2027"),left+28,plate.y+113,amber,15);
+            Dusk(w-(SmallPage?190:230),h+20,SmallPage?520:560,210,.96f);
+            var card=ThisBattle();
+            var go=new Rect(card.xMax+Edge,card.yMax-PlayHeight,176,PlayHeight);
+            Button(go,play.Lan.Active || play.Paused ? "Back to field" : "Resume",Action.Back,Lit(Action.Back),key:"Enter");
+            Marks();
+            PageTitle(!play.Lan.Active ? "Paused" : play.Lan.Versus ? "Multiplayer versus" : "Multiplayer co-op");
+            if (play.Lan.Active) FriendControls(2*Edge+ControlHeight,DeskWidth);
         }
 
-        static readonly (string topic,int icon,int picture,string title,string first,string second,string third)[] news =
+        void TitlePage()
         {
-            ("Highlights",28,Art(Works.Outpost).picture,"The streets of Red Salt",
+            Wordmark();
+            float row=Points(48,40),gap=Points(8,4),pad=Points(12,8),width=Points(360,268);
+            float right=w-Edge,bottom=h-Edge,x=right-width,half=(width-gap)/2;
+            var open=play.OpenBattle;
+            var rules=open?.Rules ?? play.Setup;
+            var land=open!=null ? SurveyOf(open.Map) : play.SelectedLayout;
+
+            void Link(Rect box,Action action,string sign,string word,string help=null)
+            {
+                bool hot=MenuHit(box,action,MenuLinkId(action),help ?? word,action==Action.Guide ? Shortcut(action) : null);
+                bool lit=Lit(action);
+                Plate(box,hot ? smokeHot : smoke,lit ? friendlyMark : rim);
+                float size=Cell(Signs.Middle),cx=word==null ? box.center.x : box.x+pad+size/2;
+                Sign(sign,new Vector2(cx,box.center.y),Signs.Middle,lit ? friendlyMark : white);
+                if (word!=null)
+                    Text(word,cx+size/2+gap,box.center.y,Letters.Body,white,max:box.width-size-pad*2-gap);
+            }
+
+            float tools=right;
+            if (mainLinks.Contains(Action.Quit))
+            {
+                Link(new Rect(tools-row,Edge,row,row),Action.Quit,"quit",null,"Quit");
+                tools-=row+gap;
+            }
+            Link(new Rect(tools-row,Edge,row,row),Action.Options,"settings",null,"Settings");
+            Version(tools-row-gap);
+            Link(new Rect(x,bottom-row,half,row),Action.Training,"learn","Learn to play","A guided battle");
+            Link(new Rect(right-half,bottom-row,half,row),Action.Guide,"guide","Field guide","The mouse and the marks");
+            bottom-=row+gap;
+            bool lan=mainLinks.Contains(Action.Lan);
+            Link(new Rect(x,bottom-row,lan ? half : width,row),Action.Setup,"flag",open!=null ? "New battle" : Dense ? "Setup" : "Change battle");
+            if (lan) Link(new Rect(right-half,bottom-row,half,row),Action.Lan,"together","Multiplayer");
+            bottom-=row+gap;
+
+            float line=Tall(Letters.Small)+gap,head=Tall(Letters.Head)+gap;
+            float high=2*pad+2*line+head+gap+row;
+            var card=new Rect(x,bottom-high,width,high);
+            if (WarFirst) WarEntry(new Rect(x,card.y-gap-row*1.5f,width,row*1.5f));
+            Plate(card,smoke,rim);
+            float left=x+pad,y=card.y+pad,room=width-2*pad;
+            Text(open!=null ? "BATTLE IN PROGRESS" : WarFirst ? "SINGLE BATTLE" : "NEXT BATTLE",left,y+line/2,Letters.Small,paper);
+            y+=line;
+            if (open!=null)
+            {
+                var time=Minutes(open.Tick/Production.TicksPerSecond);
+                Text(time,right-pad,y+head/2,Letters.Body,paper,align:Align.Right);
+                room-=Length(time,Letters.Body)+gap;
+            }
+            Text(land.Name,left,y+head/2,Letters.Head,white,Type.Heavy,max:room);
+            y+=head;
+            string detail=open!=null && rules.Towns ? Join(rules.Contest.Title," · ",Join(Number(open.Score),
+                rules.Parties>2 ? " to best rival " : " to ",Number(open.OpponentScore))) : BattleLine(rules);
+            Text(detail,left,y+line/2,Letters.Small,paper,max:width-2*pad);
+            var action=open==null ? Action.Deploy : Action.Continue;
+            var go=new Rect(left,bottom-pad-row,width-2*pad,row);
+            bool hot=MenuHit(go,action,help:open==null ? "Play" : "Continue",key:Lit(action) ? "Enter" : null);
+            Plate(go,hot ? white : WarFirst ? smokeHot : friendlyMark,Lit(action) ? white : rim);
+            var goText=WarFirst && !hot ? white : ink;
+            Sign("play",new Vector2(go.x+row/2,go.center.y),Signs.Middle,goText);
+            Text(open==null ? "Play" : "Continue",go.center.x,go.center.y,Letters.Head,goText,align:Align.Center);
+            if (MenuHit(new Rect(x,card.y,width,go.y-card.y),open==null ? Action.Setup : action,
+                help:open==null ? "Change the battle" : "Go on with this battle")) Border(card,rimLit);
+
+            var last=new Rect(Edge,h-Edge-row,half,row);
+            if (play.HasLastBattle) Link(last,Action.WatchBattle,"play","Last battle");
+            var problem=play.ReplayError ?? play.BattleProblem;
+            if (problem!=null)
+            {
+                last.y-=row+gap;
+                last.width=Mathf.Min(x-Edge-gap,Length(problem,Letters.Body)+pad*2);
+                Plate(last,desk,rim);
+                Text(problem,last.x+pad,last.center.y,Letters.Body,white,max:last.width-2*pad);
+            }
+            if (play.Prefs.OffersSummaries) Summaries(last);
+        }
+
+        bool summariesSaid;
+        // Said once, on the very first start, over the battle it is about. Nothing is sent before it was seen.
+        void Summaries(Rect card)
+        {
+            float line=Tall(Letters.Body)+8;
+            var row=new Rect(card.x,card.y-Gap-3*line-12,Mathf.Max(DeskWidth+82,
+                Length("They hold the result, settings, game version, speed and faults.",Letters.Body)+28),3*line+12);
+            PanelPlate(row,desk,false);
+            bool on=play.Prefs.Diagnostics.Value==Preferences.Share,lit=Lit(Action.Summaries);
+            if (MenuHit(row,Action.Summaries) || lit) Paint(row,Fade(friendlyMark,.07f));
+            if (lit) Block(row.x,row.y,2,row.height,friendlyMark);
+            Text("These reports help us fix the game and make it fair.",row.x+14,row.y+6+line*.5f,Letters.Body,white,Type.Heavy);
+            Text("They hold the result, settings, game version, speed and faults.",row.x+14,row.y+6+line*1.5f,Letters.Body,paper);
+            Text("No names. You can change this in Settings, Gameplay.",row.x+14,row.y+6+line*2.5f,Letters.Body,muted);
+            Text(on ? "On" : "Off",row.xMax-68,row.y+6+line*.5f,Letters.Body,white,Type.Heavy,Align.Right);
+            Switch(new Rect(row.x,row.y,row.width-14,12+line),on,Action.Block,0);
+            summariesSaid|=!Veiled;
+        }
+
+        // The first battle begins. True where the title said it and the player left the switch as it stood.
+        internal bool EndSummaries()
+        {
+            if (!summariesSaid) return false;
+            play.Prefs.OffersSummaries=summariesSaid=false;
+            return !play.Prefs.Diagnostics.Chosen;
+        }
+
+        // The words of a menu stand like the orders of the battle: a sign, and its name under it.
+        void Marks()
+        {
+            float right=w-Edge,top=h-Edge-60;
+            for (int i=MenuLinks.Length-1;i>0;i--)
+            {
+                var action=MenuLink(i);
+                var (sign,word)=action switch
+                {
+                    Action.Guide=>("guide","Field guide"),
+                    Action.Options=>("settings","Settings"),
+                    Action.Restart=>("restart","Restart"),
+                    Action.ToggleHud=>("eye","Hide interface"),
+                    Action.Quit=>("quit","Quit"),
+                    Action.Main=>("quit","Save and leave"),
+                    _=>("quit","Leave")
+                };
+                float width=Length(word,Letters.Body);
+                var box=new Rect(right-width-Gap,top-4,width+2*Gap,68);
+                bool hot=MenuHit(box,action,MenuLinkId(action),action==Action.Guide ? "The mouse and the marks" : null,action==Action.Guide ? Shortcut(action) : null),lit=Lit(action);
+                if (hot) Paint(box,raised);
+                if (lit) Block(box.x,box.yMax-2,box.width,2,friendlyMark);
+                var tint=lit ? friendlyMark : white;
+                Sign(sign,new Vector2(box.center.x,top+17),Signs.Middle,tint);
+                Text(word,box.center.x,top+51,Letters.Body,tint,align:Align.Center);
+                right-=width+(SmallPage?28:36);
+            }
+        }
+
+        // The version leads to what is new in it. An update that waits says so in the same place.
+        void Version(float right)
+        {
+            bool waits=UpdateWaits;
+            var action=waits ? Action.Updates : Action.WhatsNew;
+            string text=waits ? "Update" : play.Updates.Installed;
+            float width=Length(text,Letters.Body,Type.Heavy);
+            var box=new Rect(right-width-Gap,Edge,width+2*Gap,ControlHeight);
+            Dusk(w,0,220,110,.6f);
+            bool hot=MenuHit(box,action,help:waits ? Join(GameName+" ",play.Updates.Version," is here") : "What's new"),lit=Lit(action);
+            if (hot) Paint(box,raised);
+            if (lit) Block(box.x,box.yMax-2,box.width,2,friendlyMark);
+            if (waits || play.Updates.NewsPending) Dot(new Vector2(box.x-6,box.center.y),7,friendlyMark);
+            Text(text,right,box.center.y,Letters.Body,waits || lit ? friendlyMark : hot ? white : paper,Type.Heavy,Align.Right);
+        }
+
+        static readonly (string topic,int picture,string title,string first,string second,string third)[] news =
+        {
+            ("Highlights",Blueprint.Of(Works.Outpost).Picture,"The streets of Red Salt",
                 Town.CaptureRule,
-                "Infantry fire in bursts and reload between magazines.",
-                "Extend trenches and connect bunkers to your line."),
-            ("Supply",Insignia(Role.Hauler),Picture(Role.Hauler),"Supply your front line",
+                "Infantry now fire in bursts and have to reload.",
+                "You can make trenches longer and join bunkers to them."),
+            ("Supply",Picture(Role.Hauler),"Supply your front line",
                 "Buy a truck at a forward base to keep it supplied.",
-                $"Runners use trenches and carry up to {Skirmish.RunnerLoad} supplies.",
+                $"Runners use trenches and carry up to {Skirmish.RunnerLoad} ammo.",
                 $"Soldiers refill within {Skirmish.InfantryReach} m of a stocked supply site."),
-            ("Rebels",30,Picture(Profile.FieldBus),"Lead the Rebels",
-                "Play as the rebels in solo or LAN battles.",
-                "Under Support, press 3 for the command bus or Y for the Reaper Drone.",
-                "The bus carries squads. Park it to relay orders."),
-            ("Bases",Glyph(Works.ForwardBase),Art(Works.ForwardBase).picture,"Contested bases",
-                "A combat squad takes an empty base in 20 seconds.",
-                "Outnumber defenders two to one to take it in a minute.",
-                "Drive enemies out of your base to resume recruitment."),
-            ("LAN",27,Art(Works.Relay).picture,"Co-op, teams or free-for-all",
-                "Up to four players can share armies or fight independently.",
-                "The host picks each faction. AI runs unclaimed armies.",
-                "Use F5 to scan again or paste the host's address."),
-            ("Training",29,Picture(Role.Line),"Learn in a battle",
-                "Learn to play guides you through taking a town.",
-                "Follow the gold marks. You give every order.",
-                "Use F1 → Training to practise steps you skipped."),
-            ("Building",Glyph(Works.Trench),Art(Works.Trench).picture,"Draw your trench",
-                "Press T and drag. Your excavator drives over to dig.",
-                "Select infantry and right-click the plan to help.",
-                "Click a work marker to find the crew or check your refund."),
-            ("Recruiting",Insignia(Role.Line),Picture(Role.Line),"Choose your first orders",
-                $"Each bunkhouse adds {Blueprint.Of(Works.Bunkhouse).Slots} unit slots.",
-                $"At {DeliverySchedule.Reserve} spare people, trucks bring extra supplies instead.",
-                "Hover over Delivery for the next load. Click to open HQ."),
-            ("Updates",46,Art(Works.Relay).picture,"Smaller downloads",
-                "The game reuses matching data from your installed copy.",
-                "It chooses the download with the fewest bytes left.",
+            ("Rebels",Picture(Profile.FieldBus),"Play as the Rebels",
+                "You can choose them in solo and LAN battles.",
+                "Support has a command bus and air support for them.",
+                "The bus carries squads. Parked, it speeds up your orders."),
+            ("Bases",Blueprint.Of(Works.ForwardBase).Picture,"Taking and losing bases",
+                $"A combat squad takes an empty base in {Site.CaptureSeconds} seconds.",
+                "With twice as many soldiers as the defenders, it takes a minute.",
+                "You can't recruit while enemies are in your base."),
+            ("LAN",Blueprint.Of(Works.Relay).Picture,"Co-op, split armies or free-for-all",
+                "Up to four players can share an army or each lead their own.",
+                "The host picks the armies. The computer plays the free ones.",
+                "Press F5 to look for games again, or paste the host's address."),
+            ("Training",Bust(Role.Line),"Learn in a battle",
+                "Learn to play has eight short lessons in one battle.",
+                "You take a town, use a house, stop a tank and call supplies.",
+                "You can go back to any lesson in the field guide."),
+            ("Building",Blueprint.Of(Works.Trench).Picture,"Dig a trench where you want it",
+                "Choose Trench and drag a line. Your excavator goes there and digs.",
+                "Right-click the line with infantry and they help.",
+                "Click its sign to find the diggers or to cancel."),
+            ("Recruiting",Bust(Role.Line),"What to recruit first",
+                $"A bunkhouse has {Blueprint.Of(Works.Bunkhouse).Beds} beds, so trucks can bring more recruits.",
+                "When every bed is taken, trucks bring more supplies instead.",
+                "Point at Convoy to see what the next truck brings."),
+            ("Updates",Blueprint.Of(Works.Relay).Picture,"Smaller downloads",
+                "An update only downloads what has changed.",
+                "The game picks the smallest download by itself.",
                 "Choose Install and restart when you're ready."),
-            ("Transport",Insignia(Role.IFV),Picture(Role.IFV),"Move squads by vehicle",
+            ("Transport",Picture(Role.IFV),"Move squads by vehicle",
                 "Right-click a friendly vehicle to stop it and board.",
-                "Wait for the squad to board, then drive to cover.",
-                "Choose Unload or press Shift+U to get everyone out.")
+                "Select a squad inside to tell it where to go once it is out.",
+                "Choose Unload to get everyone out.")
         };
 
         internal int NewsIndex { get; private set; }
@@ -517,50 +650,47 @@ namespace Siltline
 
         internal void SelectNews(int index)
         {
-            if ((uint)index>=news.Length || index==NewsIndex) return;
-            NewsIndex=index;
+            if ((uint)index<news.Length) NewsIndex=index;
         }
 
         internal void MoveNews(int step) => SelectNews((NewsIndex+step+news.Length)%news.Length);
 
-        void ReleasePanel()
+        static readonly string[] releaseTabs={"What's new","Updates"};
+        static readonly Action[] releaseActions={Action.WhatsNew,Action.Updates};
+        static readonly int[] noIds=new int[2];
+
+        void ReleasePage()
         {
             bool notes=play.Menu==Panel.WhatsNew;
-            float width=Mathf.Min(1056,w-144);
-            var page=new Rect((w-width)/2,(h-474)/2,width,474);
-            float x=page.x,y=page.y,footer=page.yMax-52;
-            PanelPlate(new Rect(x-32,y-28,width+64,page.height+56),ink);
-            HoldfastMark(x,y+23,48);
-            Text(notes?"What's new":"Updates",x+66,y+23,44,white,Type.Heavy);
-            Code(Join("INSTALLED   v",play.Updates.Installed),x+width,y+24,quiet,16,Align.Right);
-            Block(x,y+70,width,1,steel);
-            Block(x,footer-24,width,1,steel);
-            Button(new Rect(x,footer,155,52),play.Installer.Busy?"Cancel   [Esc]":"Back   [Esc]",Action.Back);
-            if (!notes) { UpdatePage(page,footer); return; }
+            CampBackdrop();
+            var item=news[NewsIndex];
+            float inner=DeskWidth-2*DeskPad,line=ControlHeight-4;
+            float body=notes ? 88+Lines(0,0,default)+news.Length/2*line+DeskPad : UpdateHeight;
+            var desk=Desk(Gap+TabHeight+body);
+            var tabs=new Rect(desk.x,desk.y+Gap,desk.width,TabHeight);
+            Tabs(tabs,releaseTabs,releaseActions,noIds,notes?0:1,play.Installer.Busy?1:0);
+            float x=desk.x+DeskPad,y=tabs.yMax+DeskPad;
+            PageTitle(Join(GameName+" ",play.Updates.Installed));
+            if (!notes) { UpdatePage(new Rect(x,y,inner,desk.yMax-DeskPad-y)); return; }
 
-            float pitch=310f/news.Length;
+            Portrait(NewsPicture,desk.xMax-DeskPad-56,y,56,NewsPicture==Picture(Profile.FieldBus)
+                ? Faction.FreeTowns : BriefingRules.FactionFor(BriefingSide));
+            Text(item.title,x,y+28,Letters.Head,white,Type.Heavy,max:inner-56-DeskPad);
+            y+=70+Lines(x,y+70,paper);
+            Block(desk.x,y,desk.width,Hairline,fieldRule);
             for (int i=0;i<news.Length;i++)
             {
-                var box=new Rect(x,y+84+i*pitch,226,pitch-3);
-                bool active=i==NewsIndex;
-                bool hot=Hitbox(box,Action.NewsTopic,id:i);
-                if (active) ActionBand(box,hot);
-                else if (hot) ControlFace(box,true);
-                Icon(news[i].icon,x+15,box.center.y-12,24,active?ink:amber);
-                Text(news[i].topic,x+51,box.center.y,21,active?ink:hot?white:paper,Type.Heavy);
+                var box=new Rect(desk.x+Gap+i%2*(DeskWidth*.5f-Gap),y+Gap+i/2*line,DeskWidth*.5f-Gap,line);
+                Topic(box,news[i].topic,i==NewsIndex,Action.NewsTopic,i);
             }
 
-            var item=news[NewsIndex];
-            float left=x+262,span=width-262;
-            Portrait(NewsPicture,x+width-96,y+71,96);
-            Text(item.title,left,y+121,36,white,Type.Heavy,max:span-101);
-            for (int i=0;i<3;i++)
+            float Lines(float left,float top,Color32 tint)
             {
-                float cy=y+206+i*70;
-                Block(left,cy-35,span,1,steel);
-                Text(i==0?item.first:i==1?item.second:item.third,left,cy,22,paper,max:span);
+                float height=0;
+                foreach (string sentence in new[]{item.first,item.second,item.third})
+                    height+=Paragraph(sentence,left,top+height,inner,Letters.Body,tint)+10;
+                return height+2;
             }
-            Code("ARROWS   /   CHANGE TOPIC      ENTER   /   BACK",x+width,footer+26,quiet,15,Align.Right);
         }
 
         string UpdateSize(float bytes)
@@ -568,13 +698,12 @@ namespace Siltline
             if (bytes<1000) return Phrase("{0} B",Mathf.RoundToInt(bytes));
             if (bytes<1e6f) return Phrase("{0} KB",Mathf.RoundToInt(bytes/1000));
             int tenths=Mathf.RoundToInt(bytes/1e5f);
-            return Join(Number(tenths/10),".",Number(tenths%10)," MB");
+            return tenths>=1000 ? Phrase("{0} MB",tenths/10) : Join(Number(tenths/10),".",Number(tenths%10)," MB");
         }
 
-        float nextEstimate;
-        string updateSpeed,updateEta;
-
-        void UpdatePage(Rect page,float footer)
+        // An update and the way to it: what waits, how far it has come, and one button.
+        const float UpdateHeight=330;
+        void UpdatePage(Rect page)
         {
             var check=play.Updates;
             var installer=play.Installer;
@@ -585,1003 +714,454 @@ namespace Siltline
             bool ready=state==DesktopUpdate.Phase.Ready;
             var (received,progress,percent)=check.Progress;
             bool paused=available && received>0;
-            if (installer.Busy)
-            {
-                progress=installer.Progress;
-                percent=(int)(100*progress);
-            }
+            if (installer.Busy) percent=(int)(100*(progress=installer.Progress));
             bool transfer=download || paused || installer.Busy;
             bool verifying=check.Verifying;
             int retry=check.RetrySeconds;
-            float x=page.x,y=page.y;
-            string status=installer.Busy ? installer.Status : retry>0 ? Phrase("Retrying automatically in {0}s",retry) :
+            float x=page.x,y=page.y,width=page.width;
+            string status=installer.Busy ? installer.Status : retry>0 ? Join("Retrying in ",TimeLabel.Seconds(retry)) :
                 verifying ? "Verifying update" : paused ? "Download paused" : state switch
             {
                 DesktopUpdate.Phase.Checking => "Checking for updates",
                 DesktopUpdate.Phase.Current => "You're up to date",
                 DesktopUpdate.Phase.Available => Join(GameName+" ",check.Version," is available"),
-                DesktopUpdate.Phase.Downloading => Join("Downloading "+GameName+" ",check.Version),
-                DesktopUpdate.Phase.Ready => Join(GameName+" ",check.Version," is ready to install"),
-                DesktopUpdate.Phase.Failed => "Update unavailable",
-                _ => SavedOptions.Check ? "Updates are off in test mode" : "In-game updates unavailable"
+                DesktopUpdate.Phase.Downloading => Join("Downloading ",check.Version),
+                DesktopUpdate.Phase.Ready => Join(GameName+" ",check.Version," is ready"),
+                DesktopUpdate.Phase.Failed => "The update didn't work",
+                _ => SavedOptions.Check ? "This test version has no updates" : "This version can't update itself"
             };
-            Text(status,x,y+112,30,white,Type.Heavy,max:transfer?page.width-110:page.width);
-            if (transfer) Code(Phrase("{0}%",percent),page.xMax,y+112,amber,24,Align.Right);
-            string note=installer.Restarting ? GameName+" will reopen automatically." :
-                installer.Busy ? "Your game stays open while the update is prepared." :
-                ready ? "The game will close and reopen. Your previous version is kept as a backup." :
-                transfer ? UpdateAmount(received,check.Size) :
-                verifying ? "Checking the saved download against this release." :
-                available && check.SavedBytes>0 ? Join(UpdateSize(check.Size)," download. Saves ",UpdateSize(check.SavedBytes)," compared with the ZIP.") :
-                available ? Join(UpdateSize(check.Size)," from GitHub. Install when you're ready.") :
-                disabled ? "Choose View releases to check for a newer version." :
-                state==DesktopUpdate.Phase.Failed ? "You can read What's new offline or go back to the main menu." :
-                "The game checks for new desktop releases when you open it.";
+            Text(status,x,y+14,Letters.Head,white,Type.Heavy,max:transfer?width-70:width);
+            if (transfer) Text(Phrase("{0}%",percent),page.xMax,y+14,Letters.Head,friendlyMark,Type.Heavy,Align.Right);
             float rate=check.BytesPerSecond;
-            bool estimate=download && !verifying && retry==0 && rate>0 && received<check.Size;
-            Text(note,x,y+151,20,paper,max:estimate?page.width-450:page.width);
+            string left=null;
+            if (download && !verifying && retry==0 && rate>0 && received<check.Size)
+            {
+                float seconds=(check.Size-received)/rate;
+                left=seconds<60 ? Join("About ",TimeLabel.Seconds(Mathf.CeilToInt(seconds))," left") :
+                    Phrase("About {0} min left",Mathf.RoundToInt(seconds/60));
+            }
+            string note=installer.Restarting ? GameName+" will reopen by itself." :
+                installer.Busy ? "Your game stays open while the update is prepared." :
+                ready ? "The game closes and reopens. Your previous version is kept as a backup." :
+                transfer ? left==null ? UpdateAmount(received,check.Size) : Join(UpdateAmount(received,check.Size),". ",left,".") :
+                verifying ? "Checking the saved download." :
+                available && check.SavedBytes>0 ? Join(UpdateSize(check.Size)," to download instead of ",UpdateSize(check.Size+check.SavedBytes),".") :
+                available ? Join(UpdateSize(check.Size)," to download. Install when you're ready.") :
+                disabled ? "Download the full game for your computer and extract it to a new folder." :
+                state==DesktopUpdate.Phase.Failed ? null : "The game looks for new versions when you open it.";
+            y+=38;
+            if (transfer || ready)
+            {
+                Block(x,y,width,3,Fade(white,.24f));
+                Block(x,y,width*progress,3,friendlyMark);
+                y+=18;
+            }
+            y+=Paragraph(note,x,y,width,Letters.Body,paper);
+            // The version that saved a battle is the only one that can go on with it.
+            if (play.BattleAtRisk is BattleResume risk)
+                y+=Paragraph(Join("Updating ends your open battle in ",Vale.Title(risk.Map),risk.Minute>0 ? Phrase(", minute {0}.",risk.Minute) : "."),x,y+Gap,width,Letters.Body,white)+Gap;
             // A rollback and a failed check can coexist, even with no connection.
-            Text(installer.Error,x,y+184,19,amber,max:page.width);
-            Text(check.Error,x,y+(installer.Error==null?184:214),19,amber,max:page.width);
-            if (estimate)
+            y+=Paragraph(installer.Error,x,y,width,Letters.Body,white);
+            Paragraph(check.Error,x,y,width,Letters.Body,white);
+
+            var go=new Rect(x,page.yMax-PlayHeight,width,PlayHeight);
+            var row=new Rect(x,go.y-14-ControlHeight,width,ControlHeight);
+            if (installer.Busy) { Button(go,"Cancel",Action.Back,key:"Esc"); return; }
+            if (!disabled)
             {
-                if (updateSpeed==null || Time.unscaledTime>=nextEstimate)
-                {
-                    nextEstimate=Time.unscaledTime+.5f;
-                    updateSpeed=Join(UpdateSize(rate),"/s");
-                    float seconds=(check.Size-received)/rate;
-                    updateEta=seconds<60 ? Phrase("About {0}s left",Mathf.CeilToInt(seconds)) :
-                        Phrase("About {0} min left",Mathf.RoundToInt(seconds/60));
-                }
-                Text(updateSpeed,page.xMax-280,y+151,19,paper,Type.Mono,Align.Right,max:155);
-                Text(updateEta,page.xMax,y+151,19,quiet,align:Align.Right,max:260);
+                Text("Download updates automatically",x,row.center.y,Letters.Body,muted);
+                Switch(row,installer.Auto,Action.AutoDownload,0);
             }
-            else updateSpeed=null;
-            Block(x,y+246,page.width,3,steel);
-            if (available || download || ready) Block(x,y+246,page.width*progress,3,amber);
-            Text(disabled?"Manual updates":installer.Busy?"Install and restart":"Download updates automatically",x,y+298,22,white,Type.Heavy);
-            string detail=disabled ? "Download the full game for your platform and extract it to a new folder." :
-                installer.Busy ? "Your previous version is kept as a backup." : download ? "The download continues when you leave this page." : "Installation always waits for you.";
-            if (!installer.Busy && transfer && check.SavedBytes>0) detail=Join(detail,"   ",UpdateSize(check.SavedBytes)," saved.");
-            Text(detail,x,y+335,19,quiet,max:disabled?page.width:page.width-160);
-            if (!installer.Busy)
-            {
-                if (!disabled) Option(new Rect(page.xMax-141,y+286,141,46),installer.Auto?"On":"Off",Action.AutoDownload,installer.Auto,0);
-                Button(new Rect(x+167,footer,180,52),"What's new [N]",Action.WhatsNew);
-                Button(new Rect(x+359,footer,166,52),"View releases",Action.ReleasePage);
-                if (!disabled && state!=DesktopUpdate.Phase.Checking)
-                    Button(new Rect(page.xMax-332,footer,332,52),ready?"Install and restart   [Enter]":
-                        available ? (paused?"Resume download   [Enter]":"Download   [Enter]") :
-                        download?"Pause download":"Check again   [Enter]",Action.GetUpdate,!download,(int)state);
-            }
+            bool act=!disabled && state!=DesktopUpdate.Phase.Checking;
+            float releases=act ? 150 : width;
+            Button(new Rect(x,go.y,releases,PlayHeight),"View releases",Action.ReleasePage);
+            if (act) Button(new Rect(x+releases+Gap,go.y,width-releases-Gap,PlayHeight),ready?"Install and restart":
+                available ? paused?"Resume download":"Download" : download?"Pause download":"Check again",
+                Action.GetUpdate,!download,(int)state,download?null:"Enter");
         }
 
-        // Park in the list without choosing a replacement host. -1 edits the address, 0 hosts.
-        const int ListChoice=-2;
-        int lanChoice,lanFirstRow,lanShownFirstRow;
-        (string address,LanOffer offer) lanHost;
-        readonly (string address,LanOffer offer)[] lanRows=new (string,LanOffer)[3];
-        bool LanCanStart => play.Lan.Hosting && play.Lan.Stage==LanStage.Ready && play.Lan.StartBlocker==null;
-        // Revisions are positive. The sign distinguishes Ready from Not ready on the same revision.
-        internal int LanReadyId => play.Lan.Seats[play.Lan.LocalSeat].Ready ? -play.Lan.Revision : play.Lan.Revision;
+        string UpdateAmount(long received,long size) => Join(UpdateSize(received)," of ",UpdateSize(size));
 
-        // Poll runs before input. Resolve the host that was drawn, even if its row moved.
-        int FindLanHost((string address,LanOffer offer) shown)
+        // On or off at the end of a line. The whole line can be pressed.
+        void Switch(Rect row,bool on,Action action,int id)
         {
-            var lan=play.Lan;
-            int index=System.Array.IndexOf(lan.Found,shown.address);
-            if (index<0) return -1;
-            var offer=lan.Offer(index);
-            return offer.Name==shown.offer.Name && offer.Protocol==shown.offer.Protocol ? index : -1;
+            bool hot=action!=Action.Block && Hitbox(row,action,id:id);
+            var track=new Rect(row.xMax-44,row.center.y-11,44,22);
+            Dot(new Vector2(track.x+11,track.center.y),22,on?friendlyMark:hot?keyline:steel);
+            Dot(new Vector2(track.xMax-11,track.center.y),22,on?friendlyMark:hot?keyline:steel);
+            Block(track.x+11,track.y,22,22,on?friendlyMark:hot?keyline:steel);
+            Dot(new Vector2(on?track.xMax-11:track.x+11,track.center.y),16,on?ink:white);
         }
 
-        int ResolveLanRow(int id)
+        // The flags of everybody in a party, side by side. Gives back where they end.
+        float PartyFlags(MatchRules rules,int party,float x,float centerY,float width)
         {
-            int row=id-lanShownFirstRow;
-            if ((uint)row>=lanRows.Length) return -1;
-            var shown=lanRows[row];
-            int index=FindLanHost(shown);
-            if (index<0) return -1;
-            // A previously full lobby or live battle must not silently turn into a new join.
-            var offer=play.Lan.Offer(index);
-            if (offer.Battle!=shown.offer.Battle || shown.offer.Open==0 && offer.Open>0) return -1;
-            return index;
-        }
-
-        internal int DisplayedLanHost(int id)
-        {
-            // A rejected click must not leave Enter aimed at Host or an old address.
-            int index=ResolveLanRow(id);
-            lanChoice=index<0 ? ListChoice : id+1;
-            if (index>=0) lanHost=lanRows[id-lanShownFirstRow];
-            return index;
-        }
-
-        internal void FocusLanAddress() => lanChoice=-1;
-
-        void RefreshLanHost()
-        {
-            if (lanChoice<=0) return;
-            int index=FindLanHost(lanHost);
-            if (index<0) { lanChoice=ListChoice; return; }
-            // Keep the selected host on the same row when earlier games disappear.
-            lanFirstRow=Mathf.Max(0,lanFirstRow+index+1-lanChoice);
-            lanChoice=index+1;
-        }
-
-        void NavigateLan(int step)
-        {
-            var lan=play.Lan;
-            if (lan.Stage==LanStage.Browse)
-            {
-                if (step!=0)
-                {
-                    RefreshLanHost();
-                    int count=lan.Found.Length;
-                    if (lanChoice==ListChoice)
-                        lanChoice=count==0 ? -1 : Mathf.Min(count,lanFirstRow+(step>0?1:lanRows.Length));
-                    else
-                    {
-                        lanChoice+=step;
-                        if (lanChoice>count) lanChoice=-1;
-                        if (lanChoice < -1) lanChoice=count;
-                    }
-                    if (lanChoice>0) lanHost=(lan.Found[lanChoice-1],lan.Offer(lanChoice-1));
-                }
-                else if (lanChoice>0) play.Act(Action.LanChoose,lanChoice-1);
-                else if (lanChoice==0) play.Act(Action.LanHost);
-                else if (lanChoice==-1) play.Act(Action.LanJoin);
-            }
-            else if (step==0 && LanCanStart) play.Act(Action.LanStart);
-            else if (step==0 && lan.Guest && lan.Stage==LanStage.Ready && HasPanelControl(Action.LanReady,LanReadyId))
-                play.Act(Action.LanReady,LanReadyId);
-            else if (step==0 && lan.Stage==LanStage.Failed && HasPanelControl(Action.LanRetry,0))
-                play.Act(Action.LanRetry);
-        }
-
-        string LanSummary(LanSession lan)
-        {
-            var rules=lan.Rules;
-            string goal=rules.Towns ? Phrase(" / {0} points",rules.TownTarget) :
-                rules.Deadline>0 ? Phrase(" / {0} min",rules.Minutes) : " / No time limit";
-            string ai=rules.AiMask==0 ? "" : lan.Versus ? Join(" / ",difficulties[(int)rules.Rival]," AI") : " AI";
-            return Join(lan.Summary,ai,goal,Phrase(" / {0} supplies per army",rules.Supplies));
-        }
-
-        string displayedLanAddress;
-        float addressCopiedUntil;
-        internal void CopyLanAddress()
-        {
-            // The host can switch networks between drawing the button and handling the click.
-            if (displayedLanAddress==null || displayedLanAddress!=play.Lan.ShareAddress) return;
-            GUIUtility.systemCopyBuffer=displayedLanAddress;
-            addressCopiedUntil=Time.unscaledTime+2;
-        }
-
-        void LanLobby()
-        {
-            var lan=play.Lan;
-            bool browse=lan.Stage==LanStage.Browse,failed=lan.Stage==LanStage.Failed;
-            bool lobby=lan.Lobby;
-            string address=lan.ShareAddress;
-            if (address!=displayedLanAddress)
-            {
-                displayedLanAddress=address;
-                addressCopiedUntil=0;
-            }
-            // Keep Back under the pointer through connection, failure and retry.
-            var r=new Rect(w/2-500,h/2-264,1000,528);
-            float x=r.x,y=r.y;
-            PanelPlate(new Rect(x-30,y-28,r.width+60,r.height+56),ink);
-            string title=browse ? "Local multiplayer" : failed ? "Connection failed" :
-                lobby ? lan.Hosting ? "Your lobby" : "Game lobby" :
-                lan.Stage==LanStage.Connecting ? "Connecting to host" : "Joining battle";
-            HoldfastMark(x,y+24,46);
-            Text(title,x+58,y+24,42,white,Type.Heavy);
-            if (lobby)
-            {
-                bool localOnly=address==null;
-                Text(localOnly?"This computer only":Join("Host   ",address),r.xMax-(localOnly?0:174),y+24,20,amber,Type.Mono,Align.Right,max:335);
-                if (!localOnly) Button(new Rect(r.xMax-156,y+2,156,44),Time.unscaledTime<addressCopiedUntil?"Copied":"Copy address",Action.LanCopy);
-            }
-            else Code(Join("DESKTOP   /   v",play.Updates.Installed),r.xMax,y+24,quiet,16,Align.Right);
-            Block(x,y+66,r.width,1,steel);
-            Block(x,r.yMax-65,r.width,1,steel);
-            Button(new Rect(x,r.yMax-48,154,48),"Back   [Esc]",Action.Back);
-            if (browse) { LanBrowse(r); return; }
-            if (lobby) { LanSeats(r); return; }
-            float center=r.center.y;
-            if (failed)
-            {
-                LanFailure(lan.Status,x,center-52,r.width);
-                Text(lan.CanRetry ? "Reconnect to this address or find another game on your network." :
-                    "Find a different game or go back to the main menu to check for updates.",
-                    x,center+52,20,quiet,max:r.width);
-                if (lan.CanRetry) Button(new Rect(x+178,r.yMax-48,206,48),"Find other games",Action.LanScan);
-                Button(new Rect(r.xMax-288,r.yMax-48,288,48),lan.CanRetry?"Reconnect   [Enter]":"Find games   [Enter]",Action.LanRetry,true);
-            }
-            else
-            {
-                Text(lan.Stage==LanStage.Connecting?"Waiting for a response":lan.Status,x,center-52,26,paper,Type.Heavy,max:r.width);
-                Block(x,center+52,r.width,3,steel);
-                Block(x+(play.MenuMotion?Mathf.PingPong(Time.unscaledTime*.55f,1):0)*(r.width-180),center+52,180,3,amber);
-            }
-            if (!failed || lan.CanRetry)
-                Text(Join("Host   ",lan.HostAddress),x,center,20,amber,Type.Mono);
-        }
-
-        void LanSeats(Rect r)
-        {
-            var lan=play.Lan;
-            var rules=lan.Rules;
-            float x=r.x,y=r.y;
-            var map=new Rect(x,y+79,94,75);
-            PreviewSurvey(map,paper,play.SelectedDistrict);
-            Border(map,steel);
-            Text(LanSummary(lan),x+112,y+90,20,paper,max:r.width-112);
-            if (lan.Hosting)
-            {
-                Option(new Rect(x+112,y+112,108,42),"Co-op",Action.LanPreset,lan.Preset==0,0);
-                Option(new Rect(x+228,y+112,144,42),"Split teams",Action.LanPreset,lan.Preset==1,1);
-                Option(new Rect(x+380,y+112,154,42),"Free-for-all",Action.LanPreset,lan.Preset==2,2);
-                Text("Armies",x+558,y+133,20,paper,Type.Heavy);
-                for (int count=2;count<=4;count++)
-                    Option(new Rect(x+664+(count-2)*114,y+112,108,42),Number(count),Action.LanTeams,rules.TeamCount==count,count);
-            }
-            else
-            {
-                Text(YourArmy(rules),x+112,y+133,22,white,Type.Heavy,max:420);
-                Text(Phrase("{0} armies   /   Click your team to switch.",rules.TeamCount),r.xMax,y+133,19,paper,align:Align.Right,max:445);
-            }
-
-            Code("PLAYER",x+12,y+177,quiet,14);
-            Code(lan.Hosting?"TEAM  /  SWITCH":"TEAM",x+206,y+177,quiet,14);
-            Code("STATUS",x+320,y+177,quiet,14);
-            Block(x+546,y+168,1,244,steel);
-            for (int i=0;i<lan.Seats.Count;i++)
-            {
-                var seat=lan.Seats[i];
-                var row=new Rect(x,y+193+i*56,534,51);
-                bool mine=i==lan.LocalSeat;
-                Paint(row,Fade(slate,mine?.95f:.38f));
-                if (mine) Block(x,row.y,3,row.height,amber);
-                Text(seat.Connected?seat.Name:"Open seat",x+12,row.center.y-(seat.Connected?9:0),19,
-                    seat.Connected?white:quiet,Type.Heavy,max:178);
-                if (!seat.Connected) continue;
-                string role=seat.Host?"HOST":Join(Number(seat.PingMs)," MS");
-                Code(Join("P",Number(i+1),mine?" / YOU / ":" / ",role),x+12,row.center.y+12,quiet,13);
-                string team=MatchRules.TeamName(seat.Side);
-                if (lan.Hosting || mine)
-                    Button(new Rect(x+199,row.y+5,106,41),Join(team,"   >"),Action.LanSide,id:i);
-                else Text(team,x+206,row.center.y,19,paper,Type.Heavy);
-                bool ready=seat.Host || seat.Ready;
-                Dot(new Vector2(x+322,row.center.y),9,ready?calm:amber);
-                Text(ready?"Ready":"Waiting",x+335,row.center.y,18,ready?calm:paper,Type.Heavy);
-                if (lan.Hosting && !seat.Host)
-                    Button(new Rect(x+424,row.y+5,102,41),"Remove",Action.LanKick,id:i);
-            }
-            Code("ARMY",x+568,y+177,quiet,14);
-            Code(lan.Hosting?"FACTION  /  CLICK TO CHANGE":"FACTION",x+646,y+177,quiet,14);
-            Code("CONTROL",x+885,y+177,quiet,14);
             for (int i=0;i<rules.TeamCount;i++)
             {
                 int side=MatchRules.SideAt(i);
-                var faction=rules.FactionFor(side);
-                var row=new Rect(x+558,y+193+i*56,442,51);
-                bool mine=side==lan.LocalSide;
-                Paint(row,Fade(slate,mine?.95f:.38f));
-                Text(MatchRules.TeamName(side),x+568,row.center.y,19,mine?amber:white,Type.Heavy);
-                var choice=new Rect(x+642,row.y+5,229,41);
-                if (lan.Hosting) ControlFace(choice,Hitbox(choice,Action.LanFaction,id:side));
-                ArmyFlag(faction,choice.x+10,choice.center.y,32);
-                string label=MatchRules.FactionName(faction);
-                Text(label,choice.x+52,choice.center.y,18,paper,Type.Heavy,max:choice.width-62);
-                if (lan.Hosting) Text(">",choice.xMax-16,choice.center.y,18,paper,Type.Heavy,Align.Center);
-                string players="";
-                for (int j=0;j<lan.Seats.Count;j++)
-                    if (lan.Seats[j].Connected && lan.Seats[j].Side==side)
-                        players=Join(players,players.Length==0?"P":"  P",Number(j+1));
-                bool ai=rules.IsAI(side);
-                Debug.Assert(ai==(players.Length==0),"An army must have either players or AI in the lobby.");
-                Text(ai?"AI":players,x+885,row.center.y,17,ai?ice:paper,Type.Heavy,max:107);
+                if (rules.Hostile(side,party)) continue;
+                ArmyFlag(rules.FactionFor(side),x,centerY,width);
+                x+=width+FlagGap;
             }
-            Text(lan.Stage==LanStage.Waiting ? "Pick a preset now or switch teams as guests join." :
-                "Players on the same team share one army.",x,y+437,18,quiet,max:534);
-            Text(rules.Deadline>0 ? "3–4 armies switch the mode to Town Control." : "AI commands armies without players.",
-                x+558,y+437,18,quiet,max:442);
-            if (lan.Hosting)
-            {
-                Button(new Rect(r.x+170,r.yMax-48,180,48),"Settings",Action.LanSettings);
-                Text(lan.StartBlocker ?? "Everyone is ready.",x+368,r.yMax-24,18,paper,max:LanCanStart?338:632);
-                if (LanCanStart) Button(new Rect(r.xMax-280,r.yMax-48,280,48),"Start battle    [Enter]",Action.LanStart,true);
-            }
-            else if (lan.Stage==LanStage.Ready)
-            {
-                bool ready=lan.Seats[lan.LocalSeat].Ready;
-                Text(lan.Status,x+176,r.yMax-24,19,paper,max:524);
-                Button(new Rect(r.xMax-280,r.yMax-48,280,48),ready?"Not ready    [Enter]":"Ready    [Enter]",Action.LanReady,!ready,LanReadyId);
-            }
+            return x-FlagGap;
         }
 
-        string lanFailure,lanFirst,lanSecond;
-        void LanFailure(string status,float x,float y,float width)
-        {
-            if (status!=lanFailure)
-            {
-                lanFailure=lanFirst=status;
-                lanSecond=null;
-                if (Length(status,21)>width)
-                {
-                    int split=status.LastIndexOf(' ',status.Length/2);
-                    if (split>0)
-                    {
-                        lanFirst=status.Substring(0,split);
-                        lanSecond=status.Substring(split+1);
-                    }
-                }
-            }
-            Text(lanFirst,x,lanSecond==null?y:y-14,21,paper,max:width);
-            Text(lanSecond,x,y+14,21,paper,max:width);
-        }
-
-        internal void LanPage(int step)
-        {
-            int next=Mathf.Max(0,lanShownFirstRow+step*lanRows.Length);
-            var lan=play.Lan;
-            if (next==lanShownFirstRow || next>=lan.Found.Length) return;
-            lanFirstRow=next;
-            if (lanChoice<0) return;
-            lanChoice=next+1;
-            lanHost=(lan.Found[next],lan.Offer(next));
-        }
-
-        void LanBrowse(Rect r)
-        {
-            RefreshLanHost();
-            System.Array.Clear(lanRows,0,lanRows.Length);
-            var lan=play.Lan;
-            float x=r.x,y=r.y,split=x+626,right=split+26;
-            const float span=600;
-            int count=lan.Found.Length,rows=lanRows.Length;
-            if (count<=rows) lanFirstRow=0;
-            else if (lanChoice>0) lanFirstRow=Mathf.Clamp(lanFirstRow,lanChoice-rows,lanChoice-1);
-            else if (lanFirstRow>=count) lanFirstRow=(count-1)/rows*rows;
-            lanShownFirstRow=lanFirstRow;
-            Text("Nearby games",x,y+109,27,white,Type.Heavy);
-            Button(new Rect(x+span-190,y+86,190,46),"Scan again   [F5]",Action.LanScan);
-            if (count==0)
-            {
-                Shade(new Rect(x,y+148,span,200),slate,ink,true);
-                string message=!lan.Discovering ? "Discovery is unavailable" : lan.Scanning ? "Looking for games" : "No games found yet";
-                Dot(new Vector2(x+30,y+209),12,lan.Scanning?amber:quiet);
-                Text(message,x+50,y+208,23,white,Type.Heavy);
-                Text("Ask one player to host on the same Wi-Fi or Ethernet network.",x+24,y+255,19,paper,max:span-48);
-                Text("You can also join directly with the host's address.",x+24,y+284,19,paper,max:span-48);
-            }
-            for (int i=lanFirstRow;i<Mathf.Min(count,lanFirstRow+rows);i++)
-            {
-                var row=new Rect(x,y+148+(i-lanFirstRow)*70,span,62);
-                var offer=lan.Offer(i);
-                lanRows[i-lanFirstRow]=(lan.Found[i],offer);
-                bool selected=lanChoice==i+1;
-                bool hot=Hitbox(row,Action.LanChoose,id:i);
-                ControlFace(row,hot,selected);
-                var tint=selected?ground:paper;
-                Text(string.IsNullOrEmpty(offer.Name)?"Local game":offer.Name,x+18,row.y+19,21,tint,Type.Heavy,max:330);
-                Code(lan.Found[i],x+18,row.y+44,selected?ink:quiet,15);
-                string status=!offer.Compatible?"Other version":offer.Battle?(lan.CanRejoin(lan.Found[i])?"Rejoin":"In battle"):offer.Open==0?"Full":
-                    Join(Number(offer.Open),offer.Open==1?" seat   /   Join":" seats   /   Join");
-                Text(status,row.xMax-20,row.center.y,19,selected?ground:offer.Compatible?amber:quiet,Type.Heavy,Align.Right,max:220);
-            }
-            Debug.Assert(lanChoice<=0 || (ResolveLanRow(lanChoice-1)==lanChoice-1 && FindLanHost(lanHost)==lanChoice-1),
-                "Enter must resolve the same game as the selected row.");
-            if (count>rows)
-            {
-                Code(Join(Number(lanFirstRow+1),"-",Pair(Mathf.Min(count,lanFirstRow+rows),count)),x,y+388,quiet,15);
-                if (lanFirstRow>0) Button(new Rect(x+342,y+367,124,42),"Previous",Action.LanPage,id:-1);
-                if (lanFirstRow+rows<count) Button(new Rect(x+476,y+367,124,42),"Next",Action.LanPage,id:1);
-            }
-            Text(lanChoice==ListChoice ? (count>0 ? "Use Up or Down to select a game, or F5 to scan again." :
-                "Press F5 to scan again or type the host's address.") :
-                lan.Discovering ? "Games appear automatically. Use the arrows and Enter or click a game." :
-                "Try Scan again or join by address.",x,y+431,18,lanChoice==ListChoice?amber:quiet,max:span);
-            Block(split,y+88,1,350,steel);
-            Text("Host a game",right,y+109,27,white,Type.Heavy);
-            Text("Set up 2–4 armies for players and AI.",right,y+149,18,paper,max:r.xMax-right);
-            LanChoice(new Rect(right,y+175,r.xMax-right,52),"Set up game",Action.LanHost,lanChoice==0);
-            Block(right,y+252,r.xMax-right,1,steel);
-            Text("Join by address",right,y+287,24,white,Type.Heavy);
-            var field=new Rect(right,y+316,r.xMax-right,50);
-            bool empty=lan.Address.Length==0,editing=lanChoice==-1;
-            bool over=Hitbox(field,Action.LanAddress);
-            Paint(field,ink);
-            Border(field,editing || over?focusGold:keyline);
-            Text(empty?"Type host IPv4":lan.Address,right+14,field.center.y,20,empty?quiet:white,Type.Mono);
-            float caret=right+9+(empty?0:Length(lan.Address,20,Type.Mono)+8);
-            if (editing && (!play.MenuMotion || Mathf.Repeat(Time.unscaledTime,1)<.65f))
-                Block(caret,field.y+13,2,24,amber);
-            Button(new Rect(field.xMax-88,field.y+4,84,42),empty?"Paste":"Clear",empty?Action.LanPaste:Action.LanClear);
-            if (!empty) LanChoice(new Rect(right,y+382,field.width,50),lan.CanRejoin(lan.Address)?"Rejoin":"Join",Action.LanJoin,editing);
-            else Text("The host can copy it from the lobby.",right,y+407,18,quiet,max:field.width);
-            Text(lan.Status,r.xMax,r.yMax-24,19,quiet,align:Align.Right,max:r.width-176);
-        }
-
-        void LanChoice(Rect box,string label,Action action,bool focused)
-        {
-            bool hot=Hitbox(box,action);
-            if (focused) ActionBand(box,hot);
-            else ControlFace(box,hot);
-            Text(label,box.x+18,box.center.y,20,focused?ink:paper,Type.Heavy);
-            if (focused) Code("ENTER",box.xMax-46,box.center.y,ink,13,Align.Right);
-        }
-
-        void ArmyFlag(Faction faction,float x,float centerY,float width)
+        void ArmyFlag(Faction faction,float x,float centerY,float width,float strength=1)
         {
             int n=(int)faction;
-            var src=new Rect(1708+n%2*176,832+n/2*176,n==0?152:150,n==0?80:100);
-            float height=width*src.height/src.width;
+            // Every flag is drawn three by two. The American one is longer and gives up the ends of its stripes.
+            var src=new Rect(1708+n%2*176,832+n/2*176,n==0?120:150,n==0?80:100);
+            float height=width*2/3;
             var flag=new Rect(x,centerY-height*.5f,width,height);
-            Block(x-1,flag.y-1,width+2,height+2,ink);
-            Paint(flag,white,src);
+            Block(x-1,flag.y-1,width+2,height+2,Fade(ink,strength));
+            Paint(flag,Fade(white,strength),src);
         }
 
-        bool FactionChoice(Rect box,Faction faction)
+        // What an army does best, what it pays for that, and one thing to know once the battle runs.
+        (string strength,string weakness,string tip) ArmyFacts(Faction faction)
         {
-            bool selected=play.Setup.AlderFaction==faction;
-            bool hot=ChoiceFace(box,Action.ChooseFaction,(int)faction,selected);
-            float cy=box.center.y;
-            ArmyFlag(faction,box.x+10,cy,30);
-            Text(MatchRules.FactionName(faction),box.x+47,cy,CompactMenu?25:21,selected?calm:paper,
-                selected?Type.Heavy:Type.Book,max:box.width-69);
-            if (selected)
+            string tank=Profile.Roster[(int)Role.Tank].OrderName(faction);
+            var rockets=Profile.Roster[(int)Role.Katyusha];
+            return faction switch
             {
-                var p=new Vector2(box.xMax-13,cy);
-                Stroke(p+new Vector2(-7,0),p+new Vector2(-2,5),3,calm);
-                Stroke(p+new Vector2(-3,5),p+new Vector2(7,-6),3,calm);
-            }
-            return hot;
+                Faction.Union => (Join(tank," tanks shoot down incoming missiles"),"Its tanks cost more than anyone else's",
+                    "Your crews build faster near supplies."),
+                Faction.Frontier => (Join(rockets.OrderName(faction)," launchers fire ",Number(rockets.MissionRounds)," rockets in one salvo"),
+                    Join(tank," tanks reverse very slowly"),"Your loaded trucks give first aid and radio when parked off the road."),
+                Faction.FreeTowns => ("The cheapest rifle squads and tanks",Join("Old ",tank," tanks with thinner armor"),
+                    "Your command bus carries three squads of volunteers."),
+                Faction.China => ("Mortars and howitzers on wheels","No rocket artillery",
+                    Phrase("Your lookouts cost {0} fewer supplies.",Skirmish.FieldJob.Of(FieldOp.Observation).Price(Faction.Union)-Skirmish.FieldJob.Of(FieldOp.Observation).Price(faction)))
+            };
+        }
+
+        const float ManHeight=168, ManLine=136;
+        // A soldier of the army stands on a line over its flag and name.
+        void Soldier(Rect cell,Faction faction,string name,bool on,bool hot)
+        {
+            Plate(cell,hot?smokeHot:smoke,on?rimLit:rim);
+            TeamArt(Profile.Find(Role.Line),new Rect(cell.x+4,cell.y+4,cell.width-8,ManLine-8),faction);
+            Text(name,cell.center.x,cell.yMax-15,Letters.Body,on?white:paper,Type.Heavy,Align.Center,max:cell.width-4);
         }
 
         static readonly string[] difficulties=System.Enum.GetNames(typeof(Difficulty));
-        static readonly string[] rivalHelp=new string[difficulties.Length];
-        static readonly BattleMode[] setupModes={BattleMode.TownControl,BattleMode.Conquest,BattleMode.Holdout,BattleMode.Breakthrough};
-        static readonly string[] setupTitles=System.Array.ConvertAll(setupModes,MatchRules.Title);
-        static readonly int[] durationOptions={5,10,15,20,30,45,60,MatchRules.MaxMinutes};
+        // All of them, the usual one first.
+        static readonly BattleMode[] setupModes=((BattleMode[])System.Enum.GetValues(typeof(BattleMode))).OrderBy(mode=>mode!=BattleMode.TownControl).ToArray();
+        static readonly int[] modeIds=System.Array.ConvertAll(setupModes,mode=>(int)mode);
+        static readonly string[] modeNames=System.Array.ConvertAll(setupModes,MatchRules.Title);
+        static readonly Action[] pickMode={Action.ChangeMode}, noAction={Action.Block};
+        (int preset,int selected) durationKey;
+        int[] durationOptions;
+        int[] DurationOptions(MatchRules rules)
+        {
+            var key=(preset:MatchRules.DefaultMinutes(rules.Mode),selected:rules.Minutes);
+            if (key==durationKey) return durationOptions;
+            // A saved or hosted battle can still use a previous preset.
+            var minutes=new SortedSet<int> { 5,10,20,30,45,60,90,120,180,240,key.preset,key.selected };
+            durationOptions=new int[minutes.Count];
+            minutes.CopyTo(durationOptions);
+            durationKey=key;
+            return durationOptions;
+        }
         static readonly int[] goalOptions={Town.Short,Town.Medium,Town.Standard,Town.Long};
-        static readonly int[] stockOptions={100,200,300,500,MatchRules.MaxSupplies};
+        static readonly int[] armyCounts={2,3,4};
+        static readonly int[] soloCounts={2,3,4,FieldGame.TwoPairs};
+        static readonly string[] soloFormats={"1 vs 1","3-way","4-way","2 vs 2"};
+        static readonly Action[] pickArmies={Action.SoloArmies};
+        static readonly int[] stockOptions={100,200,300,MatchRules.DefaultSupplies(BattleMode.TownControl),500,1000,2000,5000,10000};
+
+        // In words, since nobody weighs forty-six hundredths.
+        static string Share(float part)
+        {
+            var (share,name)=(1f,"the same");
+            foreach (var next in new[]{(.25f,"about a quarter of"),(1/3f,"about a third of"),(.5f,"about half"),(2/3f,"about two thirds of"),(.75f,"about three quarters of")})
+                if (Mathf.Abs(next.Item1-part)<Mathf.Abs(share-part)) (share,name)=next;
+            return name;
+        }
+
+        // What the computer plays with, said before the battle and not after it.
+        static readonly string[] fairness=new string[System.Enum.GetValues(typeof(Difficulty)).Length];
+        string FairLine(Difficulty rival) => fairness[(int)rival]??=string.Concat(
+            "Each computer sees only what its soldiers report. On ",difficulties[(int)rival]," it gets ",
+            MatchRules.SupplyFraction(rival)==1 ? "the same units and supplies as you." : Share(MatchRules.SupplyFraction(rival))+" your units and supplies.");
 
         void BattleSetup()
         {
-            const float span=588, mapWidth=468, gap=48;
-            float x=w*.5f-(span+gap+mapWidth)/2,y=h*.5f-306;
-            var rules=play.Setup;
-            var layout=play.SelectedLayout;
-            bool multi=rules.TeamCount>2;
-            float label=MenuTextSize, body=CompactMenu?23:18;
-            PanelPlate(Grow(new Rect(x,y,span+gap+mapWidth,612),18),ink);
-            Block(x+span+gap/2,y,1,612,steel);
-            HoldfastMark(x,y+26,44);
-            Text(play.Lan.Lobby?"Game settings":play.Lan.Hosting?"Host game":"New battle",x+56,y+26,40,white,Type.Heavy);
-            Text(play.Lan.Hosting?"Faction at FOB Alder":"Your faction",x,y+79,label,ice,Type.Heavy);
-            if (play.Lan.Hosting)
-                Text(BriefingSide==1 ? "Set teams and factions in the lobby." : YourArmy(rules),
-                    x+span,y+79,body,quiet,align:Align.Right,max:span-244);
-            var previewFaction=rules.AlderFaction;
-            float factionPitch=(span+6)/MatchRules.FactionCount;
-            for (int i=0;i<MatchRules.FactionCount;i++)
-                if (FactionChoice(new Rect(x+i*factionPitch,y+98,factionPitch-6,50),(Faction)i)) previewFaction=(Faction)i;
-            string benefit=previewFaction switch
+            var lan=play.Lan;
+            var rules=lan.Lobby?lan.Rules:play.Setup;
+            CampBackdrop();
+            if (!lan.Lobby) { SoloDesk(rules); return; }
+            int count=rules.TeamCount;
+            float modeWidth=(modeNames.Length+2)*Gap;
+            foreach (string name in modeNames) modeWidth+=Length(name,Letters.Body,Type.Heavy);
+            float across=Mathf.Max(DeskWidth*SetupScale,modeWidth);
+            float space=w-2*Edge-across-Gap;
+            float width=Mathf.Min(count==2 ? 220 : 160,(space-(count-1)*Gap-(rules.Pairs?32:0))/count);
+            float x=Edge;
+            for (int i=0;i<count;i++,x+=width+Gap)
             {
-                Faction.Union => "Faster building near supplies. Converted depots add a slot.",
-                Faction.Frontier => "Park loaded trucks off road for first aid and radio links.",
-                Faction.China => "Mobile mortars and howitzers support advancing squads.",
-                _ => "Volunteers and a command bus that carries three squads."
-            };
-            Text(benefit,x,y+169,body,paper,max:span);
-            Text("Game mode",x,y+209,label,ice,Type.Heavy);
-            var map=new Rect(x+span+gap,y+64,mapWidth,mapWidth*.8f);
-            var preview=multi ? new Rect(map.x+16,map.y,map.width-32,(map.width-32)*.8f) : map;
-            DistrictChart(preview,layout,rules);
-            Border(preview,steel);
-            float mapTab=(map.width-6)/2;
-            Option(new Rect(map.x,y,mapTab,52),Vale.Title(District.RedSalt),Action.District,layout.Id==District.RedSalt,(int)District.RedSalt);
-            Option(new Rect(map.xMax-mapTab,y,mapTab,52),Vale.Title(District.Foundry),Action.District,layout.Id==District.Foundry,(int)District.Foundry);
-            Block(map.x,y+484,map.width,1,steel);
-            Text("First orders",map.x,y+510,label,ice,Type.Heavy);
-            Text(FirstOrder(rules,layout),map.x,y+540,body,paper,max:map.width);
-            Text(ModeTip(rules),map.x,y+568,body,paper,max:map.width);
-            Text(layout.Id==District.Foundry ? "Apartment courts, parkland and freight yards" :
-                "Desert ridges, open roads and market streets",map.x,y+600,body,quiet,max:map.width);
-            float modePitch=(span+6)/setupModes.Length;
+                if (rules.Pairs && i==2) { Text("vs",x+12,h-Edge-15,Letters.Body,white,align:Align.Center); x+=32; }
+                LobbyArmy(new Rect(x,h-Edge-ManHeight,width,ManHeight),MatchRules.SideAt(rules.Pairs ? i/2+i%2*2 : i));
+            }
+            BattleDesk(rules,lan.Hosting,across);
+            float title=PageTitle("Lobby");
+            if (lan.InviteNotice==null) ShareAddress(title+Edge);
+            else FriendControls(2*Edge+ControlHeight,Mathf.Min(space,DeskWidth));
+        }
+
+        void DeploymentMap(Rect panel,Vale land,MatchRules rules,bool choose)
+        {
+            Plate(panel,smoke,rim);
+            float row=Points(44,36);
+            var box=Grow(panel,-Gap);
+            if (choose)
+            {
+                float pitch=box.width/Land.All.Length;
+                for (int i=0;i<Land.All.Length;i++)
+                {
+                    var entry=Land.All[i];
+                    bool current=entry.Id==land.Id;
+                    var tab=new Rect(box.x+i*pitch,box.y,pitch,row);
+                    if (MenuHit(tab,Action.District,(int)entry.Id)) Paint(tab,fieldHover);
+                    if (current) Block(tab.x,tab.yMax-2,pitch,2,friendlyMark);
+                    Text(entry.Title,tab.center.x,tab.center.y,Letters.Body,current?white:plain,align:Align.Center,max:pitch-4);
+                }
+                box.yMin+=row+4;
+            }
+            box.yMax-=row;
+            DistrictChart(box,land,rules,dim:true);
+            float y=box.yMax+row/2;
+            Sign("hq",new Vector2(box.x+16,y),Signs.Small,friendlyMark);
+            Text(rules.Pairs?"Allied bases":"Your base",box.x+36,y,Letters.Small,paper);
+            Sign("hq",new Vector2(box.center.x+12,y),Signs.Small,enemyMark);
+            Text(rules.Parties>2 || rules.Pairs?"Enemy bases":"Enemy base",box.center.x+32,y,Letters.Small,paper);
+        }
+
+        void SoloDesk(MatchRules rules)
+        {
+            var land=play.SelectedLayout;
+            float gap=Points(8,4),pad=Points(12,8);
+            float width=Mathf.Min(w*.62f,Points(540,476)),height=Mathf.Min(h-2*Edge,Points(576,374));
+            var panel=new Rect(w-Edge-width,h-Edge-height,width,height);
+            float mapWidth=Mathf.Min(panel.x-Edge-gap,Points(464,348));
+            float entry=Points(56,40);
+            float mapHeight=Mathf.Min(h-2*Edge-Points(56,48)-entry-gap,mapWidth*.8f+Points(108,84));
+            PageTitle("New battle");
+            WarEntry(new Rect(Edge,h-Edge-mapHeight-gap-entry,mapWidth,entry));
+            DeploymentMap(new Rect(Edge,h-Edge-mapHeight,mapWidth,mapHeight),land,rules,true);
+            Plate(panel,smoke,rim);
+            var content=Grow(panel,-pad);
+            float y=content.y;
+            Rect Row(float share)
+            {
+                var row=new Rect(content.x,y,content.width,content.height*share);
+                y=row.yMax;
+                return row;
+            }
+            var modes=Row(.09f);
+            float words=0;
+            foreach (string name in modeNames) words+=Length(name,Letters.Small,Type.Heavy);
+            float x=modes.x,spare=(modes.width-words)/modeNames.Length;
             for (int i=0;i<setupModes.Length;i++)
             {
-                var mode=setupModes[i];
-                if (!MatchRules.Supports(mode,rules.TeamCount)) continue;
-                Option(new Rect(x+modePitch*i,y+228,modePitch-6,48),setupTitles[i],Action.ChangeMode,rules.Mode==mode,(int)mode);
+                float length=Length(modeNames[i],Letters.Small,Type.Heavy);
+                var tab=new Rect(x,y-modes.height,length+spare,modes.height);
+                x=tab.xMax;
+                bool on=rules.Mode==setupModes[i],enabled=MatchRules.Supports(setupModes[i],rules.TeamCount);
+                if (MenuHit(tab,enabled ? Action.ChangeMode : Action.Block,modeIds[i],enabled?null:"Choose two armies first")) Paint(tab,fieldHover);
+                if (on) Block(tab.x,tab.yMax-2,tab.width,2,friendlyMark);
+                Text(modeNames[i],tab.center.x,tab.center.y,Letters.Small,on?white:enabled?paper:muted,Type.Heavy,Align.Center,max:tab.width-4);
             }
-            if (multi) Text("Timed modes need two armies.",x+2*modePitch+8,y+252,body,quiet,max:span-2*modePitch-8);
-            Text(Objective(rules,layout),x,y+298,label,white,Type.Heavy,max:span);
-            Text(ObjectiveDetail(rules,layout),x,y+326,body,paper,max:span);
-            Block(x,y+349,span,1,steel);
-            if (rules.Deadline>0)
-                Choices(y+361,"Minutes",Action.Duration,rules.Minutes,durationOptions);
-            else if (rules.Towns)
-                Choices(y+361,"Point goal",Action.TownGoal,rules.TownTarget,goalOptions);
+            var task=Row(.095f);
+            Sign("flag",new Vector2(task.x+16,task.center.y),Signs.Small,friendlyMark);
+            var goal=halves.Fit(this,Goal(rules,land),task.width-44,Letters.Small);
+            float split=string.IsNullOrEmpty(goal.second) ? 0 : Tall(Letters.Small)*.56f;
+            Text(goal.first,task.x+36,task.center.y-split,Letters.Small,white,max:task.width-44);
+            if (split>0) Text(goal.second,task.x+36,task.center.y+split,Letters.Small,white,max:task.width-44);
+            Hitbox(task,Action.Block,ObjectiveDetail(rules,land));
+            var format=Row(.09f);
+            Text("ARMIES",format.x,format.center.y,Letters.Small,plain);
+            format.xMin+=Length("ARMIES",Letters.Small)+gap;
+            if (MatchRules.Supports(rules.Mode,3))
+                Tabs(format,soloFormats,pickArmies,soloCounts,rules.Pairs ? 3 : rules.TeamCount-2);
+            else Text("1 vs 1",format.xMax,format.center.y,Letters.Body,paper,align:Align.Right);
+            var seats=Row(.215f);
+            float step=(seats.width+gap)/rules.TeamCount;
+            for (int i=0;i<rules.TeamCount;i++)
+                SoloSeat(new Rect(seats.x+i*step,seats.y+4,step-gap,seats.height-4),rules,rules.Pairs?i/2+i%2*2:i);
+            var opening=Row(.066f);
+            Text("OPENING",opening.x,opening.center.y,Letters.Small,plain);
+            StartChoices(Row(.141f));
+            var note=Row(.063f);
+            string advice=play.OpenBattle==null ? startHints[(int)play.StartChoice] :
+                Join("Deploying ends your open battle in ",Vale.Title(play.OpenBattle.Map),".");
+            Text(advice,note.x,note.center.y,Letters.Small,paper,max:note.width);
+            var settings=Row(.126f);
+            Block(settings.x,settings.y,settings.width,Hairline,fieldRule);
+            float third=settings.width/3;
+            Rect Setting(int i)=>new(settings.x+i*third,settings.y,third,settings.height);
+            if (rules.Deadline>0) PickValue(Setting(0),"Minutes",Number(rules.Minutes),Action.Duration,DurationOptions(rules),rules.Minutes);
+            else if (rules.Towns) PickValue(Setting(0),"Goal",Join(Number(rules.TownTarget)," pts"),Action.TownGoal,goalOptions,rules.TownPreset,rules.LastGoal);
+            else PickValue(Setting(0),"Time",NoLimit,Action.Block,null,0,rules.Contest.Sandbox?"Until you stop":ConquestTime(rules));
+            if (rules.Contest.Sandbox) PickValue(Setting(1),"Placement","Free",Action.Block,null,0);
+            else if (play.StartChoice==BattleStart.LastStand) PickValue(Setting(1),"Supplies","0",Action.Block,null,0);
+            else PickValue(Setting(1),"Supplies",Number(rules.Supplies),Action.Stock,stockOptions,rules.Supplies);
+            PickValue(Setting(2),"Difficulty",difficulties[(int)rules.Rival],Action.Rival,levelsOfPlay,(int)rules.Rival,FairLine(rules.Rival));
+            var go=Row(.114f);
+            go.yMin+=4;
+            if (MyArmy.Solo(rules))
+            {
+                float widthArmy=(go.width-gap)/2;
+                Button(new Rect(go.x,go.y,widthArmy,go.height),"My army",Action.OpenArmy);
+                go.xMin+=widthArmy+gap;
+            }
+            Button(go,rules.Contest.Sandbox?"Open playground":"Deploy",Action.Deploy,true,key:"Enter");
+            Sign("deploy",new Vector2(go.x+go.height/2,go.center.y),Signs.Middle,primaryKey.action==Action.Deploy?ink:white);
+        }
+
+        static readonly int[] levelsOfPlay=Enumerable.Range(0,difficulties.Length).ToArray();
+        void PickValue(Rect box,string name,string value,Action action,int[] choices,int selected,string help=null)
+        {
+            Text(Upper(name),box.center.x,box.y+box.height*.23f,Letters.Small,plain,align:Align.Center);
+            Text(value,box.center.x,box.y+box.height*.57f,Letters.Body,white,Type.Heavy,Align.Center,max:box.width-8);
+            if (choices==null) { Hitbox(box,Action.Block,help); return; }
+            float step=(box.width-8)/choices.Length;
+            for (int i=0;i<choices.Length;i++)
+            {
+                var cell=new Rect(box.x+4+i*step,box.y,step,box.height);
+                int id=choices[i];
+                string option=action==Action.Rival ? difficulties[id] : Number(action==Action.TownGoal ? Town.GoalFor(id,play.Setup.Parties) : id);
+                bool hot=MenuHit(cell,action,id,help==null ? option : Join(option," · ",help));
+                Dot(new Vector2(cell.center.x,cell.y+box.height*.86f),id==selected ? 10 : hot ? 8 : 5,id==selected?friendlyMark:hot?white:muted);
+            }
+        }
+
+        void SoloSeat(Rect box,MatchRules rules,int seat)
+        {
+            int side=MatchRules.SideAt(seat);
+            bool mine=seat==0,ally=!rules.Hostile(1,side);
+            int choice=mine ? (int)rules.AlderFaction : play.ComputerNation(seat);
+            bool any=choice==FieldGame.AnyOpponent;
+            Plate(box,tileFace,rim);
+            float pitch=box.width/(MatchRules.FactionCount+(mine?0:1)),height=box.height*.32f;
+            var team=box;
+            team.yMax-=height;
+            string name=any ? "Random" : MatchRules.FactionName((Faction)choice);
+            bool narrow=rules.TeamCount>2;
+            float left=team.x+4;
+            if (!any)
+            {
+                float size=Mathf.Min(team.width*(narrow?.45f:.44f),team.height*1.55f);
+                TeamArt(Profile.Find(Role.Line),new Rect(left,team.y+2,size,team.height-4),(Faction)choice);
+                left+=size+4;
+            }
+            float room=team.xMax-left-4;
+            Text(mine?"YOU":ally?"ALLY":narrow?"ENEMY":"COMPUTER",left,team.y+team.height*.31f,Letters.Small,ally?friendlyMark:enemyMark,max:room);
+            Text(name,left,team.y+team.height*.7f,narrow?Letters.Small:Letters.Body,white,Type.Heavy,max:room);
+            for (int i=0;i<MatchRules.FactionCount+(mine?0:1);i++)
+            {
+                var flag=new Rect(box.x+i*pitch,team.yMax,pitch,height);
+                int id=i==MatchRules.FactionCount ? FieldGame.AnyOpponent : i;
+                var action=mine ? Action.ChooseFaction : Action.ChooseOpponent;
+                string help="Random army";
+                if (id>=0)
+                {
+                    var facts=ArmyFacts((Faction)id);
+                    help=Join(MatchRules.FactionName((Faction)id)," · ",Join(facts.strength," · ",facts.weakness));
+                }
+                bool hot=MenuHit(flag,action,mine?id:FieldGame.ComputerFlag(seat,id),help);
+                if (hot) Paint(flag,fieldHover);
+                if (choice==id) Block(flag.x,flag.yMax-2,pitch,2,friendlyMark);
+                if (id<0) Sign("question",flag.center,Signs.Small,white);
+                else
+                {
+                    float wide=Mathf.Min(pitch-4,(height-6)*1.5f);
+                    ArmyFlag((Faction)id,flag.center.x-wide/2,flag.center.y,wide,choice==id || hot?1:.7f);
+                }
+            }
+        }
+
+        // Where, how and against whom, on one plate over the button that starts it.
+        void BattleDesk(MatchRules rules,bool edit,float across)
+        {
+            var lan=play.Lan;
+            var layout=play.SelectedLayout;
+            float inner=across-2*DeskPad;
+            string goal=Goal(rules,layout),detail=ObjectiveDetail(rules,layout);
+            // One line says what to do and one how. A long goal takes both.
+            bool wide=Length(goal,Letters.Body,Type.Heavy)>inner;
+            string foot=LobbyStatus;
+            float said=Paragraph(foot,0,0,inner,Letters.Body,default);
+            int rows=rules.AiMask==0 ? 4 : 5;
+            float pitch=Mathf.Max(25,ParagraphPitch(Letters.Body));
+            float copy=wide ? Paragraph(goal,0,0,inner,Letters.Body,default) : pitch+Paragraph(detail,0,0,inner,Letters.Body,default);
+            float aim=Mathf.Max(71,copy+2*Gap);
+            float under=TabHeight+aim+rows*ControlHeight+10, end=12+said+14+PlayHeight+DeskPad;
+            // The name has its own strip. The chart over it keeps the shape of the land and gives way where the page is low.
+            float step=(across-Gap)/Land.All.Length,strip=Points(28,20);
+            float chart=Mathf.Min((step-Gap)*.8f,h-2*Edge-2*Gap-under-end-strip),map=chart+strip;
+            var desk=Desk(2*Gap+map+under+end,across);
+            float x=desk.x+DeskPad,y=desk.y+Gap;
+
+            for (int i=0;i<Land.All.Length;i++)
+            {
+                var land=SurveyOf(Land.All[i].Id);
+                var tile=new Rect(desk.x+Gap+i*step,y,step-Gap,map);
+                bool on=layout.Id==land.Id,hot=edit && Hitbox(tile,Action.District,id:(int)land.Id);
+                Paint(tile,tileFace);
+                DistrictChart(new Rect(tile.center.x-chart/1.6f,y,chart/.8f,chart),land,rules,dim:!on && !hot,towns:Signs.Small);
+                Text(land.Name,tile.center.x,tile.yMax-strip*.5f,Letters.Body,on || hot?white:paper,on?Type.Heavy:Type.Book,Align.Center);
+                if (on) Border(tile,friendlyMark,2);
+                else if (hot) Border(tile,Fade(white,.7f));
+            }
+            y+=map+Gap;
+
+            if (ChoosingSeat) SeatChoices(new Rect(x,y,inner,under));
             else
             {
-                Text("Time limit",x,y+383,label,paper);
-                Text("Unlimited",x+span,y+383,label,quiet,align:Align.Right);
-            }
-            Choices(y+414,"Supplies per side",Action.Stock,rules.Supplies,stockOptions);
-            Choices(y+467,"Difficulty",Action.Rival,(int)rules.Rival);
-            Text(play.Lan.Hosting ? "Difficulty applies to all AI armies, including after a disconnect." :
-                (rivalHelp[(int)rules.Rival]??=$"Rival reviews plans every {rules.ReviewInterval/20f:0.#}s and responds after {rules.StaffDelay/20}s."),
-                x,y+532,body,quiet,max:span);
-            Button(new Rect(x,y+556,162,56),"Back   [Esc]",Action.Back);
-            Button(new Rect(x+174,y+556,span-174,56),play.Lan.Lobby?"Apply settings    [Enter]":
-                play.Lan.Hosting?"Host game    [Enter]":"Deploy    [Enter]",Action.Deploy,true);
-
-            void Choices(float top,string title,Action action,int value,int[] options=null)
-            {
-                Text(title,x,top+22,label,paper);
-                int count=options?.Length ?? difficulties.Length;
-                const float indent=192;
-                float pitch=(span-indent+6)/count;
-                for (int i=0;i<count;i++)
+                int off=edit ? 0 : (1<<setupModes.Length)-1;
+                for (int i=0;i<setupModes.Length;i++)
+                    if (!MatchRules.Supports(setupModes[i],rules.TeamCount) || Skirmish.Contest.Of(setupModes[i]).Sandbox) off|=1<<i;
+                Tabs(new Rect(desk.x,y,desk.width,TabHeight),modeNames,edit?pickMode:noAction,modeIds,System.Array.IndexOf(setupModes,rules.Mode),off);
+                y+=TabHeight;
+                float start=y+Mathf.Min(14,aim-copy-Gap);
+                if (wide) Paragraph(goal,x,start,inner,Letters.Body,white);
+                else
                 {
-                    int id=options==null?i:options[i];
-                    Option(new Rect(x+indent+i*pitch,top,pitch-6,44),options==null?difficulties[i]:Number(id),action,value==id,id);
+                    Text(goal,x,start+pitch*.5f,Letters.Body,white,Type.Heavy);
+                    Paragraph(detail,x,start+pitch,inner,Letters.Body,muted);
                 }
+                y+=aim;
+                Rect Row() { var row=new Rect(x,y,inner,ControlHeight); y+=ControlHeight; return row; }
+                Action Set(Action action) => edit ? action : Action.Block;
+                StepRow(Row(),"Armies",Number(rules.TeamCount),armyCounts,rules.TeamCount,Set(Action.LanTeams));
+                if (rules.Deadline>0) StepRow(Row(),"Minutes",Number(rules.Minutes),DurationOptions(rules),rules.Minutes,Set(Action.Duration));
+                else if (rules.Towns) StepRow(Row(),"Points",Number(rules.TownTarget),goalOptions,rules.TownPreset,Set(Action.TownGoal));
+                else
+                {
+                    string estimate=rules.Contest.Sandbox ? "Until you stop" : ConquestTime(rules,inner);
+                    Debug.Assert(Length(NoLimit,Letters.Body)+Gap+Length(estimate,Letters.Body,Type.Heavy)<=inner,"Conquest estimate overlaps the time label");
+                    StepRow(Row(),NoLimit,estimate,0,0,Action.Block);
+                }
+                StepRow(Row(),"Supplies",Number(rules.Supplies),stockOptions,rules.Supplies,Set(Action.Stock));
+                if (rules.AiMask!=0) StepRow(Row(),"Difficulty",difficulties[(int)rules.Rival],difficulties.Length,(int)rules.Rival,Set(Action.Rival));
+                SeatingRow(Row());
             }
+
+            var line=new Rect(desk.x,desk.yMax-end,desk.width,end);
+            Paint(line,Fade(new Color32(10,21,27,255),.5f));
+            Block(line.x,line.y,line.width,Hairline,fieldRule);
+            var go=new Rect(x,desk.yMax-DeskPad-PlayHeight,inner,PlayHeight);
+            Paragraph(foot,x,line.y+12,inner,Letters.Body,lan.Hosting && !LanCanStart ? white : paper);
+            LobbyAction(go);
         }
 
-        bool ChoiceFace(Rect box,Action action,int id,bool selected)
+        bool ChoiceFace(Rect box,Action action,int id,bool selected,string help=null)
         {
-            bool hot=Hitbox(box,action,id:id);
-            Paint(box,hot?raised:selected?Fade(calm,.14f):slate);
-            if (selected) Block(box.x,box.yMax-4,box.width,4,calm);
+            bool hot=action!=Action.Block && Hitbox(box,action,help,id);
+            Paint(box,hot?raised:selected?Fade(white,.13f):Fade(white,.05f));
+            if (selected) Block(box.x,box.yMax-3,box.width,3,white);
             return hot;
-        }
-
-        void Option(Rect box,string text,Action action,bool selected,int id)
-        {
-            bool hot=ChoiceFace(box,action,id,selected);
-            Text(text,box.center.x,box.center.y,MenuTextSize,hot?white:selected?calm:paper,
-                selected?Type.Heavy:Type.Book,Align.Center,max:box.width-8);
-        }
-
-        void MenuTopic(Rect item,string text,Action action,int id,bool active)
-        {
-            bool hot=ChoiceFace(item,action,id,active);
-            Text(text,item.x+14,item.center.y,MenuTextSize,hot?white:active?calm:paper,
-                active?Type.Heavy:Type.Book,max:item.width-28);
-        }
-
-        void Settings(Rect r)
-        {
-            var prefs=play.Prefs;
-            float y=r.y;
-            const float label=232, gap=4;
-            float rail=CompactMenu?228:190,rowsHeight=r.height-188,body=CompactMenu?23:18;
-            float x=r.x+rail+34, controls=x+label, span=r.xMax-controls;
-            float top=y+70,railPitch=rowsHeight/prefs.Pages.Length;
-            string category=prefs.Pages[prefs.Page].name;
-            HoldfastMark(r.x,y+23,40);
-            Text("Settings",r.x+50,y+23,40,white,Type.Heavy,max:rail-50);
-            Text(category,x,y+23,30,white,Type.Heavy);
-            Code(prefs.Page==0?$"{Screen.width} x {Screen.height}   /   {Screen.currentResolution.refreshRateRatio.value:0.##} Hz":"SAVED AUTOMATICALLY",r.xMax-190,y+25,quiet,CompactMenu?20:14,Align.Right);
-            Block(x-17,top,1,rowsHeight-gap,steel);
-            for (int i=0;i<prefs.Pages.Length;i++)
-            {
-                var item=new Rect(r.x,top+i*railPitch,rail,railPitch-gap);
-                MenuTopic(item,prefs.Pages[i].name,Action.SettingsPage,i,prefs.Page==i);
-            }
-
-            bool graphics=prefs.Rows==prefs.Graphics;
-            // Follow the category rows unless a denser page needs the full height.
-            float pitch=Mathf.Min(railPitch,rowsHeight/(prefs.Rows.Length+(graphics?1:0)));
-            float height=pitch-gap;
-            string help=graphics?"Presets change graphics quality. Adjust any value to customize.":
-                "Up and Down change categories. Hover over a setting for details.";
-            if (graphics)
-            {
-                int active=prefs.CurrentPreset;
-                Text(active<0?"Preset   /   Custom":"Preset",x,top+height/2,MenuTextSize,ice,Type.Heavy,max:label-12);
-                float slot=(span+6)/Preferences.PresetNames.Length;
-                for (int i=0;i<Preferences.PresetNames.Length;i++)
-                    Option(new Rect(controls+i*slot,top,slot-6,height),Preferences.PresetNames[i],Action.Preset,active==i,i);
-                top+=pitch;
-            }
-            for (int row=0;row<prefs.Rows.Length;row++)
-            {
-                var item=prefs.Rows[row];
-                float at=top+row*pitch,cy=at+height/2;
-                bool over=new Rect(x,at,r.xMax-x,pitch).Contains(mouse);
-                bool savedFog=item==prefs.FogOfWar && Game.Rules.Versus;
-                if (over) help=savedFog ? "Fog stays on in versus. This setting applies to solo and co-op games." : item.Help;
-                Text(savedFog ? "Solo and co-op fog" : item.Name,x,cy,MenuTextSize,over?calm:paper,max:label-12);
-                if (prefs.MixerSlider(item))
-                {
-                    float left=controls+64,track=span-164;
-                    Block(left,cy-2,track,4,steel);
-                    Block(left,cy-2,track*item.Factor,4,calm);
-                    for (int i=0;i<5;i++)
-                    {
-                        float cx=left+track*i/4;
-                        bool hot=Hitbox(new Rect(cx-track/8,at,track/4,height),Action.SetPreference,id:row*10+i);
-                        Dot(new Vector2(cx,cy),i==item.Selected?18:8,hot?white:i<=item.Selected?calm:steel);
-                    }
-                    Text(item.Labels[item.Selected],r.xMax,cy,MenuTextSize,paper,align:Align.Right);
-                    continue;
-                }
-                string inactive=null;
-                if (item==prefs.Refresh && prefs.Window.Value!=2)
-                {
-                    inactive=$"Desktop   /   {Screen.currentResolution.refreshRateRatio.value:0.##} Hz";
-                    if (over) help=Preferences.ExclusiveSupported ? "Choose Exclusive under Window mode to change the refresh rate." :
-                        "Change the refresh rate in your system display settings. Frame rate limits are separate.";
-                }
-                else if ((item==prefs.Size || item==prefs.Refresh) && item.Labels.Length==1)
-                    inactive=item==prefs.Size?"Auto   /   No other resolutions available":"Auto   /   No other rates for this resolution";
-                else if (!prefs.Post.Enabled && (item==prefs.Bloom || item==prefs.Exposure || item==prefs.Contrast))
-                    inactive=Join("Saved   ",item.Labels[item.Selected],"   /   Post-processing off");
-                if (inactive!=null)
-                {
-                    Text(inactive,controls+span/2,cy,MenuTextSize,quiet,align:Align.Center,max:span);
-                    continue;
-                }
-                if (item==prefs.Size || item==prefs.Refresh)
-                {
-                    Action cycle=item==prefs.Size?Action.CycleResolution:Action.CycleRefresh;
-                    Button(new Rect(controls,at,64,height),"<",cycle,id:-1);
-                    Button(new Rect(r.xMax-64,at,64,height),">",cycle,id:1);
-                    Text(item.Labels[item.Selected],controls+span/2,cy,MenuTextSize,calm,Type.Heavy,Align.Center);
-                    continue;
-                }
-                float width=(span+6)/item.Labels.Length;
-                int selected=item.Selected;
-                for (int i=0;i<item.Labels.Length;i++)
-                    Option(new Rect(controls+i*width,at,width-6,height),item.Labels[i],Action.SetPreference,selected==i,row*10+i);
-            }
-            float footer=r.yMax-92;
-            if (prefs.Page==prefs.DiagnosticsPage)
-            {
-                Text("Local keeps logs here for 14 days. Off stops recording.",x,footer-106,body,paper,max:r.xMax-x);
-                Text(!MatchSharing.Allowed ? "Your browser privacy settings block Databuddy." :
-                    "Share sends results and performance totals to Databuddy. No names, IDs or logs.",x,footer-80,body,paper,max:r.xMax-x);
-                Text("Reset Gameplay keeps your diagnostics choice.",x,footer-54,body,quiet,max:r.xMax-x);
-            }
-            if (System.Array.IndexOf(prefs.Rows,prefs.Mute)>=0 && (prefs.Mute.Enabled || !prefs.Volume.Enabled))
-                Text(prefs.Mute.Enabled?"All sounds muted":"Master volume at 0%",r.x+rail/2,footer,body,ice,Type.Heavy,Align.Center,max:rail);
-            Shade(new Rect(x,footer-20,r.xMax-x,40),slate,ink);
-            Text(help,x+12,footer,body,paper,max:r.xMax-x-24);
-            Block(r.x,footer+25,r.width,1,steel);
-            Button(new Rect(r.x,footer+36,rail,48),"Back    [Esc]",Action.Back);
-            Button(new Rect(r.xMax-274,footer+36,274,48),Join("Reset ",category),Action.Defaults);
-        }
-
-        void AfterAction()
-        {
-            bool win=Game.Winner==Game.Viewer;
-            bool lan=play.Lan.Active;
-            int armies=Game.Rules.TeamCount;
-            var r=new Rect(w/2-468,h/2-211,936,527);
-            PanelPlate(new Rect(r.x,r.y-105,r.width,632),ink);
-            Block(r.x,r.y-105,r.width,4,win?calm:accent);
-            Code($"{Upper(MatchRules.Title(Game.Rules.Mode))}   /   {Game.Ticks/1200:00}:{Game.Ticks/20%60:00} ELAPSED",r.x+35,r.y-78,amber,16);
-            Text(lan?YourArmy(Game.Rules):play.Training.BattleResult,r.xMax-30,r.y-78,20,calm,Type.Heavy,Align.Right);
-            Text(win?"VICTORY":"DEFEAT",r.x+32,r.y-5,96,win?paper:accent,Type.Heavy,spacing:2);
-            string ending=Game.Rules.Mode switch
-            {
-                BattleMode.TownControl=>$"{MatchRules.TeamName(Game.Winner)} won with {Game.Score(Game.Winner)} points.",
-                BattleMode.Holdout=>$"{Game.Evacuated} of 2 groups reached Alder from {Game.Wells.Name}.",
-                BattleMode.Breakthrough=>Game.Result==Ending.ThornTaken ? $"Alder crossed {Game.EastGate.Name} with a route open." :
-                    !Game.RouteOpen ? "Alder had no open route at the deadline." : $"Thorn stopped the crossing at {Game.EastGate.Name}.",
-                _=>MatchRules.TeamName(Game.Winner)+" is the last army in command."
-            };
-            Text(ending,r.x+498,r.y-3,23,paper,Type.Heavy,max:406);
-            float column=(r.width-286)/armies;
-            float top=r.y+102;
-            void Row(int index,string name)
-            {
-                float y=top+index*31;
-                if (index%2==0) Block(r.x+28,y-15,r.width-56,30,slate);
-                Text(name,r.x+42,y,17,quiet);
-            }
-            bool towns=Game.Rules.Towns;
-            bool evacuation=Game.Rules.Mode==BattleMode.Holdout;
-            if (towns) Row(0,"Points");
-            if (towns || evacuation) Row(1,towns?"Towns held":"Groups evacuated");
-            Row(2,"Bases left");
-            Row(3,"Killed");
-            Row(4,"Wounded");
-            Row(5,"Wounded in transit");
-            Row(6,"Bodies recovered");
-            Row(7,"Vehicles lost");
-            Row(8,"Supply convoys received");
-
-            for (int i=0;i<armies;i++)
-            {
-                int side=MatchRules.SideAt((MatchRules.IndexOf(Game.Viewer)+i)%armies);
-                var desk=Game.Desk(side);
-                int wounded=0,lost=0,recovered=0,transit=0,held=0;
-                foreach (var town in Game.Towns) if (town.Owner==side) ++held;
-                foreach (var group in desk.Units)
-                {
-                    if (!group.Stats.Human) { lost+=group.Dead; continue; }
-                    if (!group.Safe) wounded+=group.Wounded;
-                    foreach (ref readonly var patient in group.Reports)
-                        if (patient.Condition==Condition.Unable && patient.Duty==Duty.Evacuated) ++transit;
-                    for (int j=0;j<group.Fallen.Count;j++) if (group.Fallen[j].Recovered) ++recovered;
-                }
-                float x=r.x+258+column*(i+.5f);
-                var tint=BriefingTint(side);
-                Text(i==0?Join(MatchRules.TeamName(side)," (you)"):MatchRules.TeamName(side),
-                    x,top-39,20,tint,Type.Heavy,Align.Center,max:column-12);
-                void Value(int row,int value) => Code(Number(value),x,top+31*row,paper,17,Align.Center);
-                if (towns) { Value(0,Game.Score(side)); Value(1,held); }
-                else if (evacuation && side==1) Value(1,Game.Evacuated);
-                else if (evacuation) Text("–",x,top+31,16,quiet,align:Align.Center);
-                Value(2,Game.Of(side).Bases);
-                Value(3,desk.Fatalities);
-                Value(4,wounded);
-                Value(5,transit);
-                Value(6,recovered);
-                Value(7,lost);
-                Value(8,Game.Of(side).Inbound.Deliveries);
-            }
-            // Town changes and crossings are broadcast to every army. Use
-            // recorded times only, even when the rolling history is short.
-            int changes=0;
-            foreach (var item in Game.OwnDesk.Log)
-            {
-                if (!item.Text.Contains(" held by ") && !item.Text.Contains(" reclaimed ") &&
-                    !item.Text.Contains(" reached Alder") && !item.Text.Contains(" squads across") &&
-                    !item.Text.EndsWith(" taken",System.StringComparison.Ordinal) &&
-                    !item.Text.EndsWith(" retaken",System.StringComparison.Ordinal) &&
-                    !item.Text.StartsWith("Headquarters lost",System.StringComparison.Ordinal)) continue;
-                float y=r.y+390+changes*25;
-                Code(Clock(item.At),r.x+42,y,focusGold,14);
-                Text(item.Text,r.x+125,y,17,paper,max:r.width-167);
-                if (++changes==2) break;
-            }
-            if (lan)
-            {
-                Button(new Rect(r.center.x-128,r.yMax-76,256,46),"Main menu    [Enter]",Action.Main,true);
-                return;
-            }
-            Button(new Rect(r.center.x-337,r.yMax-76,204,46),"Main menu",Action.Main);
-            Button(new Rect(r.center.x-119,r.yMax-76,204,46),"New battle",Action.Setup);
-            Button(new Rect(r.center.x+99,r.yMax-76,238,46),"Rematch    [Enter]",Action.Confirm,true);
-        }
-
-        // The desktop index and compact topic pages share the same group order.
-        static readonly (string group,(string keys,string action)[] rows)[] controls =
-        {
-            ("Camera",new[] {
-                ("WASD / Arrows","Pan the view"),
-                ("Shift","Pan faster with keys"),
-                ("Middle-drag","Drag the ground to pan"),
-                ("Alt+Drag","Pan with the left button"),
-                ("Wheel / = / -","Zoom in or out"),
-                ("Num+ / Num-","Zoom with the keypad"),
-                ("Q / E","Rotate the view"),
-                ("Home / O","Your base / cycle rival bases"),
-                ("F / I","Return to squad / follow a soldier"),
-                ("Backtick","Show the whole district"),
-            }),
-            ("Map, radio and Reaper Drone",new[] {
-                ("U","Scout patrol / Shift+click to hover"),
-                ("Y","Call or view the Reaper Drone"),
-                ("Tab / F","Reaper, next contact / track"),
-                ("I / Enter","Reaper Drone, infrared / strike"),
-                ("M","Map / choose Supply for stores"),
-                ("L","Open or close Radio"),
-                ("N","Visit the next urgent report"),
-                ("Shift+N","Return to your previous view"),
-            }),
-            ("Battle clock",new[] {
-                ("Space","Pause or resume / vote in LAN"),
-                ("[ / ]","Slow down / speed up"),
-                (".","1x / saved fast speed"),
-            }),
-
-            ("Select units",new[] {
-                ("Click / Drag","Select one / draw a box"),
-                ("Shift+Click","Toggle a unit"),
-                ("Shift+Drag","Add units in a box"),
-                ("Double-click","Same role in view"),
-                ("Ctrl+1-9","Save or clear group · Cmd on Mac"),
-                ("Shift+Ctrl+1-9","Add selected units to group"),
-                ("1-9","Recall group / unit · twice to frame"),
-                ("Tab","Select mobile units free of duties"),
-                ("J / C","Locate stray / regroup infantry"),
-            }),
-            ("Give orders",new[] {
-                ("Right-click","Move, board, enter cover or target"),
-                ("K / Shift+K","Field orders / toggle stealth"),
-                ("Shift+U","Stop and unload passengers"),
-                ("Right-drag","Set arrival direction"),
-                ("P then Click","Force target on a visible enemy"),
-                ("/","Toggle hold fire"),
-                ("Shift+P","Clear target and fire at will"),
-                ("Ctrl+Click","Right-click if enabled"),
-                ("Cmd+Click","Order on Mac if enabled"),
-                ("Shift+Right-click","Run to a destination"),
-                ("Alt+Right-click","Fortify / fire · Shift for smoke"),
-                ("X / Shift+X","Hold / fall back from contact"),
-                ("G","Set or clear a rally point"),
-            }),
-            ("Buildings and work",new[] {
-                ("Click","Send inside, fortify or adapt"),
-                ("V","View the other floor"),
-                ("Delete / Backspace","Cancel job at pointer"),
-            }),
-
-            ("Build and recruit",new[] {
-                ("Z","Build / cycle Base and Defence"),
-                ("Z then 3",$"Bunkhouse for {Blueprint.Of(Works.Bunkhouse).Slots} more slots"),
-                ("R","Infantry, Vehicles, Support, close"),
-                ("1-9","Choose a numbered card"),
-                ("Right-click","Cancel matching recruit order"),
-                ("T","Drag a trench or click both ends"),
-                ("B / H","Forward base / medbay"),
-            }),
-            ("During placement",new[] {
-                ("Q / E / Drag","Turn a building"),
-                ("R","Turn a building 90 degrees"),
-                ("C","Use the suggested clear site"),
-                ("V","Hold for free building placement"),
-                ("V / Backspace","As drawn, pin / undo a point"),
-                ("Shift","Repeat / chain trench ends"),
-                ("Esc / Right-click","Cancel placement"),
-            }),
-            ("Menus",new[] {
-                ("Esc","Cancel, back or open Menu"),
-                ("F1 / F2","Field guide / toggle HUD"),
-                ("Arrows / Tab","Navigate / next guide page"),
-                ("Enter","Select, deploy or rematch"),
-                ("Num Enter","Same as Enter in menus"),
-                ("Right-click","Back in menus"),
-                ("F5","Scan again for LAN games"),
-                ("N","What's new in Updates"),
-            }),
-        };
-
-        internal int GuideTopic { get; private set; }
-
-        internal void ResetGuideTopic()
-        {
-            if (play.AtTitle || play.ControlSettings) GuideTopic=0;
-            else if (play.InAir || ExpandedMap || Dispatches) GuideTopic=1;
-            else if (play.Mode==Tool.Build) GuideTopic=7;
-            else if (play.House!=null) GuideTopic=5;
-            else if (OpenPanel is Action.Build or Action.Recruit or Action.Support) GuideTopic=6;
-            else GuideTopic=play.First==null?3:4;
-        }
-
-        internal void SelectGuideTopic(int index)
-        {
-            if (CompactMenu && play.Menu==Panel.Guide && play.GuidePage==1 && (uint)index<controls.Length)
-                GuideTopic=index;
-        }
-
-        internal void MoveGuideTopic(int step) => SelectGuideTopic((GuideTopic+step+controls.Length)%controls.Length);
-
-        void GuideControls(Rect box)
-        {
-            if (CompactMenu)
-            {
-                const float rail=332;
-                float pitch=box.height/controls.Length;
-                for (int i=0;i<controls.Length;i++)
-                {
-                    var item=new Rect(box.x,box.y+i*pitch,rail,pitch-4);
-                    MenuTopic(item,controls[i].group,Action.GuideTopic,i,i==GuideTopic);
-                }
-                float row=Mathf.Min(56,box.height/controls[GuideTopic].rows.Length);
-                GuideKeys(GuideTopic,box.x+rail+28,box.y,box.width-rail-28,row,26,28);
-                return;
-            }
-            const int columns=3,groups=3;
-            const float gap=28,heading=28,sectionGap=10;
-            float width=(box.width-(columns-1)*gap)/columns;
-            for (int col=0;col<columns;col++)
-            {
-                float x=box.x+col*(width+gap),top=box.y;
-                if (col>0) Block(x-gap/2,top,1,box.height,steel);
-                int first=col*groups,count=0;
-                for (int i=first;i<first+groups;i++) count+=controls[i].rows.Length;
-                float pitch=(box.height-groups*heading-(groups-1)*sectionGap)/count;
-                for (int i=first;i<first+groups;i++)
-                {
-                    var (group,rows)=controls[i];
-                    Text(group,x,top+11,20,ice,Type.Heavy,max:width);
-                    top+=heading;
-                    GuideKeys(i,x,top,width,pitch,14,17);
-                    top+=rows.Length*pitch+sectionGap;
-                }
-            }
-        }
-
-        void GuideKeys(int topic,float x,float top,float width,float pitch,float keySize,float textSize)
-        {
-            var rows=controls[topic].rows;
-            float inset=CompactMenu?14:6;
-            float keyWidth=CompactMenu?244:72;
-            foreach (var row in rows)
-                keyWidth=Mathf.Max(keyWidth,Length(row.keys,keySize,Type.Mono,.22f)+2*inset);
-            float left=x+keyWidth+inset+4;
-            foreach (var (keys,action) in rows)
-            {
-                float cy=top+pitch/2;
-                Block(x,top+1,keyWidth,pitch-2,slate);
-                Code(keys,x+inset,cy,calm,keySize);
-                Text(action,left,cy,textSize,paper,max:x+width-left);
-                top+=pitch;
-            }
-        }
-
-        void GuideEssentials(Rect box)
-        {
-            var layout=PreviewingBattle?play.SelectedLayout:Game.Map.Layout;
-            var rules=PreviewingBattle?play.Setup:Game.Rules;
-            float x=box.x,y=box.y;
-            const float width=400;
-            Text(layout.Name,x,y+16,29,white,Type.Heavy,max:215);
-            Text(MatchRules.Title(rules.Mode),x+width,y+17,22,ice,Type.Heavy,Align.Right,max:175);
-            Text(Join(Town.District(layout)[2].name," is at the centre of ",layout.Name,"."),x,y+43,18,ice,max:width);
-            // Keep the last legend row at the same height with two or four armies.
-            float mapWidth=rules.TeamCount>2 ? 375 : 395;
-            var map=new Rect(x+(width-mapWidth)*.5f,y+62,mapWidth,mapWidth*.8f);
-            DistrictChart(map,layout,rules);
-            Border(map,steel);
-            Text(Objective(rules,layout),x,y+427,22,white,Type.Heavy,max:width);
-            Text(ObjectiveDetail(rules,layout),x,y+456,18,paper,max:width);
-            Text(ModeTip(rules),x,y+481,18,paper,max:width);
-
-            float left=x+width+46,span=box.xMax-left;
-            Block(left-23,y,1,box.height,steel);
-            float top=y;
-            void Tip(string title,string detail,string extra=null)
-            {
-                if (top>y) Block(left,top-5,span,1,steel);
-                Text(title,left,top+10,20,ice,Type.Heavy,max:span);
-                Text(detail,left,top+34,18,paper,max:span);
-                if (extra!=null) Text(extra,left,top+56,18,paper,max:span);
-                top+=extra==null?56:78;
-            }
-            Tip("Look around","Pan with WASD, zoom with the wheel and turn with Q/E. Home shows your base.");
-            Tip("Give an order","Click a squad or drag a box. Right-click to move. Portraits only inspect.",
-                FirstOrder(rules,layout));
-            Tip("Keep a base supplied","Click a forward base and choose "+AddSupplyTruck+" for repeat deliveries.",
-                "Use Send truck for one you own. Click Delivery to upgrade the convoy at HQ.");
-            Tip("Build","Press Z, choose a card and click a green site. Check the cost and time.",
-                "An excavator builds. Right-click a job with infantry to help.");
-            Tip("Draw a trench","Press T and drag. As drawn follows your hand. Try Straight or Zigzag.",
-                "V pins a point in As drawn. Undo point removes it. Release on green.");
-            Tip("Map and radio","M opens Map. L opens Radio. N visits urgent reports. Shift+N returns.");
-            Tip("Clock and menus",play.Lan.Active ? "Space calls a vote. The host can resume or change speed directly." :
-                "Space pauses or resumes. Give orders while paused. [ and ] set speed.",
-                "Esc cancels or opens Menu. F1 opens this guide. F2 restores the HUD.");
-        }
-
-        void Guide(Rect r)
-        {
-            float x=r.x,y=r.y;
-            int page=play.GuidePage;
-            HoldfastMark(x,y+23,40);
-            Text("Field guide",x+50,y+23,40,white,Type.Heavy,max:145);
-            Option(new Rect(x+210,y,158,46),"Essentials",Action.GuidePage,page==0,0);
-            Option(new Rect(x+374,y,158,46),"Controls",Action.GuidePage,page==1,1);
-            Option(new Rect(x+538,y,158,46),"Training",Action.GuidePage,page==2,2);
-            bool topics=CompactMenu && page==1;
-            float middle=(x+696+r.xMax-166)/2;
-            Code(topics?"Up / Down for topics":"Left / Right or Tab",middle,y+23,quiet,CompactMenu?22:14,Align.Center);
-            var box=new Rect(x,y+77,r.width,r.height-77);
-            if (page==2) TrainingPage(box);
-            else if (page==1) GuideControls(box);
-            else GuideEssentials(box);
         }
     }
 }

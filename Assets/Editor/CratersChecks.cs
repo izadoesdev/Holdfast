@@ -1,5 +1,5 @@
-using System;
 using UnityEngine;
+using static Siltline.CheckStage;
 
 namespace Siltline.Editor
 {
@@ -7,7 +7,7 @@ namespace Siltline.Editor
     {
         internal static void Run(Vale vale)
         {
-            var game=new Skirmish(CheckTerrain.Flat(),new MatchRules(BattleMode.Conquest,versus:true));
+            var game=CheckTerrain.Flat().Duel();
             var map=game.Map;
             var at=vale.Size.Center+new Vector2(-128,-128);
             var outer=at+Vector2.right*18;
@@ -61,10 +61,16 @@ namespace Siltline.Editor
             Require(map.Craters.Holes.Count==1,"Repeated impact duplicated the crater");
 
             game.StageCheck(1,Role.Sniper,outer);
-            game.StepCraters();
+            game.CraterWatch.Step();
             Require(!map.ClearSight(left,.08f,right,.08f,survey:survey),
                 "Discovering the rim did not update the same observer's survey");
             float floor=map.GroundHeight(at);
+            // A tilted pick through the same patch must stop on the newly reported floor.
+            var floorPoint=at.World(floor);
+            var slant=new Vector3(.45f,-1,.2f);
+            var opened=ShotPath.Pick(map,floorPoint-slant*3,floorPoint+slant);
+            Require(opened.Ground && (opened.Point-floorPoint).sqrMagnitude<.0001f,
+                "The visible shell hole still intercepted the pointer at the old height");
             Require(FieldEffects.Displaced(map,tread,0,print:true),"A tyre track floated over the new hole");
             for (int i=0;i<4;i++) tread[i].y=map.GroundHeight(tread[i].Ground())+.016f;
             Require(!FieldEffects.Displaced(map,tread,0,print:true),"Fresh tyre marks lost their crater surface");
@@ -87,10 +93,12 @@ namespace Siltline.Editor
             var seen=Fingerprint();
             game.Viewer=-1;
             map.ViewedCraters=game.ObservedCraters;
-            Require(seen==Fingerprint() && map.GroundHeight(at)==uncut && game.ObservedCraters.Holes.Count==0,
+            var hidden=ShotPath.Pick(map,floorPoint-slant*3,floorPoint+slant);
+            Require(seen==Fingerprint() && map.GroundHeight(at)==uncut && game.ObservedCraters.Holes.Count==0 &&
+                hidden.Ground && Mathf.Abs(hidden.Point.y-uncut)<.005f,
                 "Changing seats disclosed a hole or changed the battle");
             game.Rival.Air=new Sortie { Station=at,End=Sortie.Duration };
-            game.StepCraters();
+            game.CraterWatch.Step();
             game.Rival.Air=default;
             Require(map.GroundHeight(at)==floor && map.Craters.Shelters(at) &&
                 map.Sheltered(at,out var trench) && !trench,"Aerial survey missed the cover");
@@ -99,7 +107,8 @@ namespace Siltline.Editor
             scout.Step(map,1);
             Require(scout.Duty==Duty.SeekingShelter && map.Craters.Shelters(scout.Destination),
                 "Pressure did not send a soldier into a newly opened crater");
-            for (int tick=2;tick<=100;tick++) scout.Step(map,tick);
+            // One near miss doesn't hold him there. Judge the hole once he lies in it.
+            for (int tick=2;tick<=100 && !(scout.Sheltered && !scout.Walking);tick++) scout.Step(map,tick);
             Require(scout.Sheltered && !scout.InTrench && Person.Screens(map,scout.Position,outer) &&
                 game.FragmentCover(scout,null,outer.World(0))==Skirmish.BlastPath.Lip &&
                 game.FragmentCover(scout,null,at.World(0))==Skirmish.BlastPath.SameBay,
@@ -113,7 +122,7 @@ namespace Siltline.Editor
             game.Crater(at.World(map.CollisionFloor(at)),BlastCharge.Hellfire);
             Require(map.GroundHeight(at)==floor,"A hidden second impact updated an old survey");
             game.Rival.Air=new Sortie { Station=at,End=Sortie.Duration };
-            game.StepCraters();
+            game.CraterWatch.Step();
             Require(map.GroundHeight(at)<floor && map.GroundHeight(at)>Battlefield.BoardLevel,
                 "Larger blast failed to deepen the bowl within safe bounds");
             map.Excavate(at-Vector2.up*4,at+Vector2.up*4);
@@ -123,14 +132,10 @@ namespace Siltline.Editor
             uint Fingerprint()
             {
                 var hash=Skirmish.LanHash.Start;
-                game.HashCraters(ref hash);
+                game.CraterWatch.State(ref hash);
                 return hash.Value;
             }
         }
 
-        static void Require(bool ok,string message)
-        {
-            if (!ok) throw new InvalidOperationException(message);
-        }
     }
 }

@@ -8,7 +8,8 @@ namespace Siltline.Editor
     {
         const int Trials=10, Seconds=90, Distance=42;
 
-        // Idle defenders should see pressure at West Wells during the first pickup.
+        // Idle defenders should see pressure at West Wells during the first pickup: a squad that was sent there comes
+        // in on foot, and an operation follows before the pickup closes.
         internal static string Pacing()
         {
             var results=new StringBuilder();
@@ -17,49 +18,57 @@ namespace Siltline.Editor
                 var rules=new MatchRules(BattleMode.Holdout,minutes:5,thornFaction:rival);
                 var game=new Skirmish(Vale.Load(),rules,17);
                 int first=-1;
-                while (game.Winner==0 && game.EvacuationRun==1 && first<0)
+                while (game.Winner==0 && game.EvacuationRun==1 && (first<0 || game.Resident.Operations.Count==0))
                 {
                     game.Tick();
                     foreach (var team in game.Sections(-1))
-                        if (team.Stats.Human && team.Leader.Mobile && game.Wells.Contains(team.Position))
+                        if (first<0 && team.Stats.Human && team.Leader.Mobile && game.Wells.Contains(team.Position) &&
+                            team.Accepted.Kind is Intent.Move or Intent.Garrison && game.Wells.Contains(team.Destination))
                             first=game.Ticks;
                 }
-                if (first<0 || game.Resident.Operations.Count==0)
-                    throw new InvalidOperationException($"{rival} first pickup went unopposed at West Wells");
-                results.Append($" {rival} first attackers entered West Wells at {first*Skirmish.Step:F1}s.");
+                if (first<0) throw new InvalidOperationException($"{rival} sent nobody into West Wells during the first pickup");
+                if (game.Resident.Operations.Count==0)
+                    throw new InvalidOperationException($"{rival} opened no operation during the first pickup");
+                results.Append($" {rival} first attackers entered West Wells at {first*Skirmish.Step:F1}s, first operation at "+
+                    $"{game.Resident.Operations[0].Start*Skirmish.Step:F1}s.");
             }
             return results.ToString();
         }
 
-        static Vale Flat(Vale vale)
+        // Trials differ only in their dice. A battery fights for the army that fields it.
+        static Skirmish Trial(Vale flat,int trial,Role? battery=null)
         {
-            var flat=Vale.Load(vale.Id);
-            flat.props=Array.Empty<Vale.Prop>();
-            Array.Clear(flat.levels,0,flat.levels.Length);
-            return flat;
+            var game=battery is Role gun ? new Skirmish(flat,new MatchRules(BattleMode.TownControl,versus:true,alderFaction:Profile.BatteryFaction(gun))) :
+                new Skirmish(flat);
+            game.StageEncounter(trial*1021);
+            return game;
         }
 
         internal static string Run(Vale vale)
         {
-            var flat=Flat(vale);
+            var flat=CheckTerrain.Flat(vale.Id);
             var report=new StringBuilder($"Balance {Trials} trials/row, gap={Distance}, {Seconds}s + flight, p50/p90 ticks (NA=unreached)");
             foreach (var (role,opponent) in new[]{
                 (Role.Tank,Role.Tank),(Role.AntiArmor,Role.Tank),(Role.IFV,Role.Tank),
                 (Role.Line,Role.Line),(Role.Tank,Role.Line)})
             foreach (int side in new[]{1,-1})
             {
-                string label=$"{role} side={side} vs {opponent}";
+                bool shell=role==Role.Tank && opponent==Role.Line;
+                string label=$"{role}{(shell ? " shell" : "")} side={side} vs {opponent}";
                 int shots=0,hits=0,dry=0,unresolved=0,bursts=0,harmless=0;
                 var first=new int[Trials];
                 var down=new int[Trials];
                 for (int i=0;i<Trials;i++)
                 {
-                    var game=new Skirmish(flat);
-                    game.StageEncounter(i*1021);
+                    var game=Trial(flat,i);
                     // Stay outside both starting garrisons' fields of fire.
                     var source=game.StageCheck(side,role,Spot(side));
                     var target=game.StageCheck(-side,opponent,Spot(side,Distance));
-                    foreach (var p in target.People) p.NextRound=int.MaxValue;
+                    // Silent people can still get out of the way, a crew of a launch and a squad of a tank. The fixed target has a Hold order.
+                    target.Accepted.Kind=Intent.Hold;
+                    foreach (var p in target.People) CheckStage.Silence(p);
+                    // That row times the tank's shell. Its machine guns would cover for a weak one.
+                    if (shell) CheckStage.Silence(source.Leader,main:false);
                     void Fault(string reason) => throw new InvalidOperationException(
                         $"Balance {label} trial={i} tick={game.Ticks} at {source.Position} vs {target.Position}: {reason}");
                     if (Mathf.Abs(Vector2.Distance(source.Position,target.Position)-Distance)>1)
@@ -68,15 +77,20 @@ namespace Siltline.Editor
                     var start=target.Position;
                     int cutoff=Seconds*Production.TicksPerSecond, lastImpact=0;
                     first[i]=down[i]=int.MaxValue;
+                    // What one miss in a million of this tick's bullets would exceed.
+                    float widest=0;
+                    game.SmallArmsSample+=(_,pattern,_)=>widest=Mathf.Max(widest,pattern.Miss(1-1e-6f,0).magnitude);
                     while (game.Ticks<cutoff || game.Ticks<lastImpact)
                     {
                         if (game.Winner!=0) Fault("battle ended early");
+                        widest=0;
                         game.Tick();
                         if (opponent==Role.Tank && (target.Position-start).sqrMagnitude>1)
                             Fault("fixed target moved");
                         if (game.AllGrenades.Count!=0 || target.Surrendered || target.Safe)
                             Fault("unexpected grenade or target withdrawal");
-                        foreach (var shot in game.Shots)
+                        // The company's own picture hides where a round landed on someone it can't see.
+                        foreach (var shot in game.AllShots)
                         {
                             // Hit records direct contact at launch. Count the
                             // effect of HE, including misses, on its landing tick.
@@ -86,7 +100,13 @@ namespace Siltline.Editor
                                 if (!Array.Exists(target.People,p=>p.InjuryTick==game.Ticks)) ++harmless;
                             }
                             if (shot.Tick!=game.Ticks) continue;
-                            if (shot.Side!=side || !Near(source,shot.Muzzle) || !Near(target,shot.Impact))
+                            // A shell or rocket at a tank may not fall short of it by more than that limit. A bullet flies on over
+                            // or into the ground, so its own spread says how far from the tank it may pass.
+                            bool missed=opponent==Role.Tank && shot.Strike is Strike.Ground or Strike.Pass;
+                            bool aimed=missed && Laws.Small(shot.Weapon) ? Gap(game,target.Leader,shot)<=widest :
+                                missed && shot.Strike==Strike.Ground ? Near(target,shot.Impact) : Toward(target,shot);
+                            bool ours=side==1 ? shot.Shooter==source.Id : Array.Exists(source.People,p=>p.Key==shot.Shooter);
+                            if (shot.Side!=side || !ours || !Near(source,shot.Muzzle) || !aimed)
                                 Fault($"unrelated shot or return fire from side {shot.Side} at {shot.Muzzle} to {shot.Impact}");
                             first[i]=Math.Min(first[i],game.Ticks);
                             shots++;
@@ -102,40 +122,72 @@ namespace Siltline.Editor
                         }
                         // Stop new launches, then finish every pending hit AND miss.
                         if (game.Ticks==cutoff)
-                            foreach (var p in source.People) p.NextRound=int.MaxValue;
+                            foreach (var p in source.People) CheckStage.Silence(p);
                     }
                     if (first[i]==int.MaxValue) Fault("no first shot");
                     if (down[i]==int.MaxValue)
                     {
                         unresolved++;
-                        if (source.Stats.PersonalStores>0 && Array.TrueForAll(source.People,
-                            p=>(role==Role.AntiArmor && !p.Launcher) || p.Ammo==0)) dry++;
+                        if (source.Stats.StoresFor(source.Equipment)>0 && Array.TrueForAll(source.People,
+                            p=>(role==Role.AntiArmor && !p.Launcher) || p.Rounds()==0)) dry++;
                     }
                 }
                 report.Append($" | {label} shots={shots} hits={hits} first={Times(first)} down={Times(down)} unresolved={unresolved} dry={dry}");
                 if (bursts>0) report.Append($" HE without injury={harmless}/{bursts}");
+                // Nobody in the open at this range should outlast a tank's gun. The rows above are sorted by now.
+                if (bursts>0 && down[(Trials-1)/2]>22*Production.TicksPerSecond)
+                    throw new InvalidOperationException($"{label} needs too long: {report}");
+            }
+            return report.AppendLine().Append(BlastCover(flat)).ToString();
+        }
+
+        // A first round digs the hole that the next one has to reach into. One soldier lies on its floor, or on
+        // the floor of a trench, while a tank round bursts on the open ground beside them.
+        static string BlastCover(Vale flat)
+        {
+            var report=new StringBuilder($"Soldiers hurt below ground by one tank round, out of {2*Trials}:");
+            foreach (var (trench,gap,least,most) in new[]{(false,2f,Trials,2*Trials),(false,9f,0,1),(true,3f,0,Trials/2)})
+            {
+                int hurt=0;
+                for (int trial=0;trial<2*Trials;trial++)
+                {
+                    var game=Trial(flat,trial);
+                    var at=Spot(1);
+                    if (trench) game.Map.Excavate(at-Vector2.up*6,at+Vector2.up*6);
+                    else game.Crater(at.World(game.Map.CollisionFloor(at)),BlastCharge.Tank);
+                    var soldier=game.StageCheck(-1,Role.Line,at).Leader;
+                    soldier.Position=soldier.Goal=soldier.Previous=at;
+                    game.Tick();
+                    soldier.Stance=Stance.Prone;
+                    game.Detonate(soldier.Position+Vector2.right*gap,BlastCharge.Tank);
+                    if (soldier.Health!=Condition.Fit) ++hurt;
+                }
+                report.Append($" {(trench?"trench":"shell hole")} at {gap}m {hurt}");
+                if (hurt<least || hurt>most) throw new InvalidOperationException(report.ToString());
             }
             return report.ToString();
         }
 
         // Same starting ground and roll stream. Let each slot pick a target
         // and fire for itself, with no commander ordering a new destination.
+        // Nobody opens fire past the farthest weapon in the team.
         internal static string InfantryContact(Vale vale)
         {
-            var flat=Flat(vale);
+            var flat=CheckTerrain.Flat(vale.Id);
             var log=new StringBuilder("Infantry contact, 5 seconds per case, first shot in ticks, zero means silent");
             foreach (var role in new[]{Role.Line,Role.Guard,Role.AntiArmor,Role.Sniper,Role.Medic,Role.Drone,Role.Mortar,
                 Role.Engineer,Role.Scout})
             foreach (int gap in new[]{5,30,65,120,145,185})
             foreach (var mode in new[]{"front","rear","exchange","hold"})
             {
-                var game=new Skirmish(flat);
-                game.StageEncounter(0);
+                var game=Trial(flat,0);
                 var team=game.StageCheck(1,role,Spot(1));
                 var other=game.StageCheck(-1,Role.Line,Spot(1,gap));
                 if (mode=="rear") foreach (var p in team.People) p.Facing=Vector2.left;
                 team.HoldFire=mode=="hold";
                 other.HoldFire=mode=="front" || mode=="rear";
+                float reach=0;
+                foreach (var p in team.People) reach=Mathf.Max(reach,Person.RangeAgainstInfantry(p.Member.Sidearm.Family,p.Gunner));
                 int first=0,rounds=0,returnFire=0,shooters=0,pinned=0;
                 for (int tick=1;tick<=5*Production.TicksPerSecond;tick++)
                 {
@@ -155,7 +207,7 @@ namespace Siltline.Editor
                 }
                 if (mode=="hold" && rounds!=0 || other.HoldFire && returnFire!=0 ||
                     mode=="front" && role is Role.Line or Role.Engineer or Role.Scout && gap<=30 && rounds==0 ||
-                    mode=="front" && role==Role.Scout && gap>=65 && rounds>0)
+                    other.HoldFire && gap>reach && rounds>0)
                     throw new InvalidOperationException($"Fire control in {role} {gap} {mode}, sent {rounds}, received {returnFire}");
                 int mobile=Array.FindAll(team.People,p=>p.Mobile).Length;
                 log.AppendLine().Append($"CONTACT {role} {gap} {mode} first={first} slots={shooters} rounds={rounds} opposing={returnFire} pinned={pinned} mobile={mobile}");
@@ -177,10 +229,159 @@ namespace Siltline.Editor
             return log.ToString();
         }
 
+        static (int rounds,int received,int stopped,int people,int lost,int downed) CoverFight(
+            Vale flat,int side,Role role,Role foe,string cover,float gap,int trial)
+        {
+            var game=Trial(flat,trial);
+            // Cycle through the same 60 bank positions on both sides, keeping the longer series on the map.
+            int across=trial%60*3;
+            var at=Spot(side,0,across);
+            if (cover=="trench") for (int i=-6;i<6;i++) game.Map.Excavate(at+Vector2.up*i,at+Vector2.up*(i+1),side);
+            if (cover=="sandbags") game.Map.Fence(Works.Sandbags,at+new Vector2(side*.8f,-6),at+new Vector2(side*.8f,6));
+            var team=game.StageCheck(side,role,at);
+            var other=game.StageCheck(-side,foe,Spot(side,gap,across));
+            foreach (var p in team.People) p.Position=p.Goal=p.Previous=at+Vector2.up*(1.45f*(p.Slot-(team.People.Length-1)*.5f));
+            int rounds=0,received=0,stopped=0;
+            for (int tick=0;tick<30*Production.TicksPerSecond;tick++)
+            {
+                game.Tick();
+                foreach (var shot in game.AllShots)
+                {
+                    if (shot.Tick!=game.Ticks) continue;
+                    if (shot.Side!=side) { ++received; continue; }
+                    ++rounds;
+                    if ((shot.Impact-shot.Muzzle).sqrMagnitude<9) ++stopped;
+                }
+            }
+            return (rounds,received,stopped,team.People.Length,Array.FindAll(team.People,p=>!p.Mobile).Length,
+                Array.FindAll(other.People,p=>!p.Mobile).Length);
+        }
+
+        internal static string OwnCover(Vale vale)
+        {
+            var flat=CheckTerrain.Flat(vale.Id);
+            var report=new StringBuilder("Behind their own cover against a squad in the open, 30 seconds:");
+            // Equal rifles must win from cover. The marksmen still lose in the open up close.
+            foreach (var (role,foe,cover,gap) in new[]{(Role.Line,Role.Line,"trench",30),(Role.Line,Role.Line,"sandbags",30),
+                (Role.Sniper,Role.Guard,"no cover",42)})
+            {
+                int rounds=0,stopped=0,people=0,lost=0,downed=0;
+                for (int trial=0;trial<Trials;trial++)
+                foreach (int side in new[]{1,-1})
+                {
+                    var fight=CoverFight(flat,side,role,foe,cover,gap,trial);
+                    rounds+=fight.rounds;
+                    stopped+=fight.stopped;
+                    people+=fight.people;
+                    lost+=fight.lost;
+                    downed+=fight.downed;
+                }
+                report.Append($" {role} v {foe} {cover} {gap}m fired {rounds}, stopped by their own cover {stopped}, lost {lost}/{people}, put down {downed}.");
+                if (cover=="no cover" ? lost*2<people : stopped*100>rounds || downed==0 || lost*4>downed)
+                    throw new InvalidOperationException(report.ToString());
+            }
+
+            // At 120 m a marksman can fire cleanly for many starts without putting anyone down.
+            foreach (int side in new[]{1,-1})
+                report.Append(PairedCover(flat,side,Role.Sniper,Role.Guard,64));
+            return report.ToString();
+        }
+
+        // The gun crew rarely loses anyone, so each seat needs a longer series.
+        internal static string GunCover(Vale vale,int side) =>
+            PairedCover(CheckTerrain.Flat(vale.Id),side,Role.Guard,Role.Sniper,181);
+
+        // ShotPath screens incoming fire without catching the squad's own rounds. Change only the bags.
+        static string PairedCover(Vale flat,int side,Role role,Role foe,int starts)
+        {
+            int rounds=0,received=0,stopped=0,downed=0;
+            string report=Margin($"{role} side {side} at 120m, saved",starts,trial=>
+            {
+                var bags=CoverFight(flat,side,role,foe,"sandbags",120,trial);
+                var open=CoverFight(flat,side,role,foe,"no cover",120,trial);
+                if (bags.rounds==0) throw new InvalidOperationException($"{role} side {side} trial {trial} never fired");
+                rounds+=bags.rounds;
+                // A crew that is quick enough ends some fights before anything comes back. Those count as nobody saved.
+                received+=bags.received;
+                stopped+=bags.stopped;
+                downed+=bags.downed;
+                return open.lost-bags.lost;
+            });
+            report+=$" stopped {stopped}/{rounds}, put down {downed}.";
+            if (received==0 || stopped*100>rounds || downed==0) throw new InvalidOperationException(report);
+            return report;
+        }
+
+        internal static string LongRangeCover(Vale vale)
+        {
+            var flat=CheckTerrain.Flat(vale.Id);
+            // Laws.Variance gives the scoped rifle its advantage at the machine gun's range limit.
+            // The four-to-one exchange is one observation per mirrored start, including return fire. The number of starts was
+            // settled before anybody looked at the result. A farm plays the parts side by side.
+            const int parts=32, each=50;
+            double sum=0,squares=0;
+            int sent=0,received=0,blocked=0,played=0;
+            for (int part=0;part<parts;part++)
+            {
+                var got=LongRangeStarts(flat,each,part);
+                sum+=got.sum;
+                squares+=got.squares;
+                sent+=got.sent;
+                received+=got.received;
+                blocked+=got.blocked;
+                if (got.sent>0) ++played;
+            }
+            // A process that plays one part for the others has no verdict of its own.
+            if (played==1) return $"one part of {parts}";
+            string tally=$" stopped {blocked}/{sent}, received {received}.";
+            string report=Margin($"Marksmen at {Person.GunRange}m, down minus four times lost",parts*each,sum,squares,tally);
+            if (received==0 || blocked*100>sent) throw new InvalidOperationException(report);
+            return report;
+        }
+
+        static (int sum,int squares,int sent,int received,int blocked) LongRangeStarts(Vale flat,int starts,int seed)
+        {
+            (int sum,int squares,int sent,int received,int blocked) all=default;
+            for (int trial=seed*starts;trial<(seed+1)*starts;trial++)
+            {
+                int margin=0;
+                foreach (int side in new[]{1,-1})
+                {
+                    var fight=CoverFight(flat,side,Role.Sniper,Role.Guard,"sandbags",Person.GunRange,trial);
+                    all.sent+=fight.rounds;
+                    all.received+=fight.received;
+                    all.blocked+=fight.stopped;
+                    margin+=fight.downed-4*fight.lost;
+                }
+                all.sum+=margin;
+                all.squares+=margin*margin;
+            }
+            return all;
+        }
+
+        static string Margin(string label,int starts,Func<int,int> sample)
+        {
+            double sum=0,squares=0;
+            for (int trial=0;trial<starts;trial++)
+            {
+                int value=sample(trial);
+                sum+=value;
+                squares+=value*value;
+            }
+            return Margin(label,starts,sum,squares);
+        }
+
+        static string Margin(string label,int starts,double sum,double squares,string tally="")
+        {
+            double mean=sum/starts, error=Math.Sqrt(Math.Max(0,squares/starts-mean*mean)/(starts-1));
+            string report=$" {label} {mean:F3} ± {error:F3} over {starts} starts."+tally;
+            if (mean<=3*error) throw new InvalidOperationException(report);
+            return report;
+        }
+
         static void FireDiscipline(Vale flat)
         {
-            var game=new Skirmish(flat);
-            game.StageEncounter(0);
+            var game=Trial(flat,0);
             var team=game.StageCheck(1,Role.Line,Spot(1));
             var observer=team.Leader;
             var first=game.StageCheck(-1,Role.Line,Spot(1,40,30)).Leader;
@@ -205,8 +406,9 @@ namespace Siltline.Editor
             if (PrefersShooter(tick)) throw new InvalidOperationException("New threat interrupted a burst");
             observer.Burst=0;
             team.DirectFire(tick,new Sighting(first,tick,observer.ReportName));
-            if (observer.TargetScore(shooter,2500,tick)!=float.MaxValue)
-                throw new InvalidOperationException("Retaliation overrode a marked target");
+            float fallback=observer.TargetScore(shooter,2500,tick);
+            if (fallback==float.MaxValue || observer.TargetScore(first,2500,tick)>=fallback)
+                throw new InvalidOperationException("The marked target must come first and its attacker remain a fallback");
             team.DirectFire(tick,hold:true);
             if (observer.Target!=null || observer.TargetScore(shooter,2500,tick)!=float.MaxValue)
                 throw new InvalidOperationException("Retaliation overrode hold fire");
@@ -230,15 +432,19 @@ namespace Siltline.Editor
             foreach (int side in new[]{1,-1})
             for (int trial=0;trial<Trials;trial++)
             {
-                var game=new Skirmish(flat);
-                game.StageEncounter(trial*1021);
+                var game=Trial(flat,trial);
                 var team=game.StageCheck(side,Role.Line,Spot(side));
                 var observer=team.Leader;
-                foreach (var p in team.People) p.NextRound=int.MaxValue;
+                foreach (var p in team.People) p.NextRound=CheckStage.Never;
                 var first=game.StageCheck(-side,Role.Line,Spot(side,40,30*flank));
                 first.HoldFire=true;
-                for (int t=0;t<Production.TicksPerSecond;t++) game.Tick();
-                var second=game.StageCheck(-side,Role.Line,Spot(side,4*gap/5,-3*gap/5*flank));
+                game.AdvanceTicks(Production.TicksPerSecond);
+                var post=Spot(side,4*gap/5,-3*gap/5*flank);
+                // Somebody still on his way down can lose the contact for one look, and one who is still walking to his place has his
+                // back to the other bearing.
+                game.AdvanceUntil(2*Production.TicksPerSecond,()=>observer.Target?.Team==first &&
+                    new Look(observer,game.Ticks).Sees(game.Map,post,observer.Team.Stats.Eye));
+                var second=game.StageCheck(-side,Role.Line,post);
                 var shooter=second.Leader;
                 if (observer.Target?.Team!=first || !new Look(observer,game.Ticks).Sees(game.Map,shooter))
                     throw new InvalidOperationException($"Missing rifle contact at {gap} m on side {side}");
@@ -251,7 +457,7 @@ namespace Siltline.Editor
                 if (continuing)
                 {
                     // Only this rifleman can follow up. Let the normal aim, burst and reload rules run.
-                    foreach (var p in second.People) if (p!=shooter) p.NextRound=int.MaxValue;
+                    foreach (var p in second.People) if (p!=shooter) p.NextRound=CheckStage.Never;
                     second.DirectFire(game.Ticks,new Sighting(observer,game.Ticks,shooter.ReportName));
                 }
                 else second.HoldFire=true;
@@ -261,11 +467,13 @@ namespace Siltline.Editor
                 float fresh=(shooter.Aperture-observer.Aperture).sqrMagnitude;
                 if (observer.TargetScore(shooter,fresh,game.Ticks)<observer.TargetScore(current,held,game.Ticks)) ++prefers;
                 if (trial==0) geometry+=$" side{side}={Mathf.Sqrt(held):F2}/{Mathf.Sqrt(fresh):F2}m";
-                // At range the next burst can come several seconds later. Give the
-                // observer a full second to scan after the shot being measured.
+                // Allow the search for either contact, then two seconds to fire and time to settle.
                 const int secondTicks=Production.TicksPerSecond;
+                int Search(Person eye,Person target) =>
+                    Mathf.Max(secondTicks,Laws.SearchTicks(eye,target,target.Aperture-eye.Aperture,game.Ticks));
+                int answer=Mathf.Max(Search(observer,current),Search(observer,shooter))+2*secondTicks+observer.ProneAimTicks;
                 if (!continuing) observer.NextRound=game.Ticks+secondTicks;
-                int remaining=(continuing ? 6 : 3)*secondTicks;
+                int remaining=answer+(continuing ? Search(shooter,observer)+2*secondTicks : 0);
                 bool fired=false, waiting=continuing;
                 var previous=first;
                 while (remaining-- > 0 && !fired && observer.Mobile)
@@ -286,14 +494,14 @@ namespace Siltline.Editor
                             {
                                 waiting=false;
                                 observer.NextRound=game.Ticks+secondTicks;
-                                remaining=3*secondTicks;
+                                remaining=answer;
                             }
                             continue;
                         }
                         if (shot.Side!=side || shot.Slot!=observer.Slot || !Near(team,shot.Muzzle))
                             throw new InvalidOperationException("Unrelated shot during rifle response");
-                        if (Near(first,shot.Impact)) ++stayed;
-                        else if (Near(second,shot.Impact))
+                        if (Toward(first,shot)) ++stayed;
+                        else if (Toward(second,shot))
                         {
                             ++switched;
                             if (side>0) ++positive;
@@ -334,8 +542,15 @@ namespace Siltline.Editor
         // Both sides can shoot. Keep trades and timeouts separate from outright wins.
         internal static string Counters(Vale vale)
         {
-            var flat=Flat(vale);
+            var flat=CheckTerrain.Flat(vale.Id);
             var report=new StringBuilder($"Open ground, {2*Trials} mirrored trials per row, 30s, win/trade/loss/unresolved");
+            // Each army pays its own national price, and every row is fought from both sides.
+            var armies=new Skirmish(flat);
+            string Price(Role role,int count)
+            {
+                int ours=count*armies.Company.UnitCost(role), theirs=count*armies.Rival.UnitCost(role);
+                return ours==theirs ? $"{ours}" : $"{ours}|{theirs}";
+            }
             foreach (var (role,foe,gap,cross) in new[]{
                 (Role.AntiArmor,Role.Tank,42,false),(Role.AntiArmor,Role.Tank,42,true),
                 (Role.AntiArmor,Role.Tank,70,true),(Role.AntiArmor,Role.IFV,42,false),
@@ -349,8 +564,7 @@ namespace Siltline.Editor
                 for (int trial=0;trial<Trials;trial++)
                 foreach (int side in new[]{1,-1})
                 {
-                    var game=new Skirmish(flat);
-                    game.StageEncounter(trial*1021);
+                    var game=Trial(flat,trial);
                     var team=game.StageCheck(side,role,Spot(side));
                     var target=game.StageCheck(-side,foe,Spot(side,gap));
                     if (cross && !pair) target.Leader.Facing=Vector2.up*side;
@@ -380,7 +594,7 @@ namespace Siltline.Editor
                 var unit=Profile.Roster[(int)role];
                 var enemy=Profile.Roster[(int)foe];
                 int n=pair?2:1;
-                report.AppendLine().Append($"{n} {role} {n*unit.Cost}/{n*unit.Personnel} vs {foe} {enemy.Cost}/{enemy.Personnel} at {gap}m {(pair?"crossfire":cross?"side":"front")}: {wins}/{trades}/{losses}/{unresolved}, fired {exchanges}, down {ownDown}/{enemyDown}");
+                report.AppendLine().Append($"{n} {role} {Price(role,n)}/{n*unit.Personnel} vs {foe} {Price(foe,1)}/{enemy.Personnel} at {gap}m {(pair?"crossfire":cross?"side":"front")}: {wins}/{trades}/{losses}/{unresolved}, fired {exchanges}, down {ownDown}/{enemyDown}");
             }
             return report.ToString();
         }
@@ -430,27 +644,25 @@ namespace Siltline.Editor
         // same block, at its outer rally point. Neither reports for the gun.
         internal static string Batteries(Vale vale)
         {
-            var flat=Flat(vale);
-            var report=new StringBuilder($"Salt Market, 320 m, one unobserved salvo, {2*Trials} trials per row");
+            var flat=CheckTerrain.Flat(vale.Id);
+            var report=new StringBuilder($"Salt Market, 320 m (TOS-1A 160 m), one unobserved salvo, {2*Trials} trials per row");
             foreach (var battery in Profile.Batteries)
             foreach (bool trench in new[]{false,true})
             {
                 var role=battery.Family;
-                var faction=Profile.BatteryFaction(role);
                 int held=0,relief=0,bothLost=0,fit=0,outerFit=0;
                 for (int trial=0;trial<Trials;trial++)
                 foreach (int direction in new[]{1,-1})
                 {
-                    var game=new Skirmish(flat,new MatchRules(BattleMode.TownControl,versus:true,alderFaction:faction));
-                    game.StageEncounter(trial*1021);
+                    var game=Trial(flat,trial,role);
                     var town=game.Towns[2];
                     int block=trial%Town.BlockCount;
                     var target=town.BlockCenter(block);
-                    var gun=game.StageCheck(1,role,target+Vector2.right*(320*direction));
+                    var gun=game.StageCheck(1,role,target+Vector2.right*((role==Role.TOS1A ? 160 : 320)*direction));
                     if (trench) game.Map.Excavate(target-MarketAxis*9,target+MarketAxis*9);
                     var center=MarketLine(game,target);
                     var flank=MarketLine(game,town.OuterPost(block));
-                    for (int i=0;i<4;i++) game.Tick();
+                    game.AdvanceTicks(4);
                     int start=Count(center),reserve=Count(flank);
                     if (start!=6 || reserve!=6)
                         throw new InvalidOperationException($"{town.BlockName(block)} defenders at {target} and {town.OuterPost(block)}: {start}/{reserve}");
@@ -467,6 +679,94 @@ namespace Siltline.Editor
                 report.AppendLine().Append($"{role} {(trench?"trench":"open")}: able to hold center {held}, outer {relief}, both lost {bothLost}, fit {fit}/{outerFit}");
                 if (bothLost==2*Trials) throw new InvalidOperationException(report.ToString());
             }
+            return report.AppendLine().Append(BatteryRoles(flat)).AppendLine().Append(Registration(flat)).ToString();
+        }
+
+        // Every battery needs a job it does better than the other three. One salvo each, on the same six squads.
+        static string BatteryRoles(Vale flat)
+        {
+            var crossing=new Vector2[]{new(-16,-20),new(16,-20),new(-8,0),new(8,0),new(-16,20),new(16,20)};
+            var road=new Vector2[]{new(0,-40),new(0,-24),new(0,-8),new(0,8),new(0,24),new(0,40)};
+            var report=new StringBuilder($"Hurt by one salvo at 320 m, out of {Trials*36}, round a crossing / along a road / dug in");
+            (int open,int road,int dug) Salvo(Role role)
+            {
+                int Hurt(Vector2[] layout,bool trench)
+                {
+                    int hurt=0;
+                    for (int trial=0;trial<Trials;trial++)
+                    {
+                        var game=Trial(flat,trial,role);
+                        var town=game.Towns[2];
+                        var gun=game.StageCheck(1,role,town.Center+Vector2.right*(trial%2==0 ? 320 : -320));
+                        var squads=Array.ConvertAll(layout,offset=>game.StageCheck(-1,Role.Line,town.Center+offset));
+                        for (int i=0;i<squads.Length;i++)
+                        {
+                            squads[i].HoldFire=true;
+                            if (!trench) continue;
+                            var at=town.Center+layout[i];
+                            game.Map.Excavate(at-Vector2.up*5,at+Vector2.up*5);
+                            foreach (var p in squads[i].People) p.Position=p.Goal=p.Previous=at+Vector2.up*(1.5f*p.Slot-3.75f);
+                        }
+                        game.AdvanceTicks(4);
+                        Bombard(game,town,1,(gun,town.Center));
+                        foreach (var squad in squads) hurt+=Array.FindAll(squad.People,p=>p.Health!=Condition.Fit).Length;
+                    }
+                    return hurt;
+                }
+                var result=(Hurt(crossing,false),Hurt(road,false),Hurt(crossing,true));
+                report.Append($" | {role} {result.Item1}/{result.Item2}/{result.Item3}");
+                return result;
+            }
+            var badger=Salvo(Role.Badger);
+            var sokol=Salvo(Role.Sokol);
+            var branik=Salvo(Role.Branik);
+            var katyusha=Salvo(Role.Katyusha);
+            static float PerStore(Role role,int hurt) => (float)hurt/(Profile.Roster[(int)role].MissionRounds*Profile.Roster[(int)role].RoundCost);
+            if (katyusha.open*4<5*Math.Max(sokol.open,Math.Max(badger.open,branik.open)) || katyusha.dug*3>katyusha.open)
+                throw new InvalidOperationException($"Sixteen rockets have to saturate open ground and waste themselves on trenches: {report}");
+            if (branik.road<=badger.road || branik.road<=sokol.road)
+                throw new InvalidOperationException($"Two rocket pairs across a road have to beat a gun's salvo there: {report}");
+            if (sokol.open*4<=badger.open*3)
+                throw new InvalidOperationException($"Three 122 mm shells cannot do less than three 81 mm bombs: {report}");
+            if (PerStore(Role.Badger,badger.open)<=Mathf.Max(PerStore(Role.Sokol,sokol.open),
+                Mathf.Max(PerStore(Role.Branik,branik.open),PerStore(Role.Katyusha,katyusha.open))))
+                throw new InvalidOperationException($"The light carrier has to make the most of its stores: {report}");
+            return report.ToString();
+        }
+
+        // Watched from the air, a gun's second salvo on the same mark uses what the first one taught its crew.
+        static string Registration(Vale flat)
+        {
+            var report=new StringBuilder($"Mean miss of a watched gun's first and second salvo over {Trials} trials");
+            foreach (var role in new[]{Role.Badger,Role.Sokol})
+            {
+                var miss=new float[2];
+                int rounds=Profile.Roster[(int)role].MissionRounds;
+                for (int trial=0;trial<Trials;trial++)
+                {
+                    var game=Trial(flat,trial,role);
+                    var mark=game.Towns[2].Center;
+                    var gun=game.StageCheck(1,role,mark+Vector2.right*320);
+                    var group=game.Groups[gun.Id];
+                    for (int ordered=0,landed=0;landed<2*rounds;)
+                    {
+                        if (game.Ticks>3*Minute) throw new InvalidOperationException($"{role} landed {landed} of {2*rounds} rounds");
+                        // Order the second salvo as soon as the gun falls silent, with the last rounds still in the air.
+                        if (ordered<2 && game.Ticks>=4 && gun.Mission==null && !gun.SendingMission(group))
+                        {
+                            if (game.FireMission(group,mark) is string error) throw new InvalidOperationException($"{role}: {error}");
+                            ++ordered;
+                        }
+                        game.Company.Air=new Sortie { Station=mark,End=game.Ticks+Sortie.Duration };
+                        game.Tick();
+                        foreach (var shell in game.Shells)
+                            if (shell.Explosion==game.Ticks) miss[landed++/rounds]+=Vector2.Distance(shell.Landing.Ground(),mark);
+                    }
+                }
+                float before=miss[0]/(Trials*rounds), after=miss[1]/(Trials*rounds);
+                report.Append($" | {role} {before:F1} m, {after:F1} m");
+                if (after>.7f*before) throw new InvalidOperationException($"{role} forgot its spotter's correction: {report}");
+            }
             return report.ToString();
         }
 
@@ -475,19 +775,17 @@ namespace Siltline.Editor
         internal static string BatteryPressure(Vale vale)
         {
             const int second=Production.TicksPerSecond;
-            var flat=Flat(vale);
+            var flat=CheckTerrain.Flat(vale.Id);
             var report=new StringBuilder($"Salt Market, three salvos 15 s apart, four rifle squads, {2*Town.BlockCount} trials per row");
             foreach (var battery in Profile.Batteries)
             foreach (bool spread in new[]{false,true})
             {
                 var role=battery.Family;
-                var faction=Profile.BatteryFaction(role);
                 int held=0,denied=0;
                 for (int block=0;block<Town.BlockCount;block++)
                 foreach (int direction in new[]{1,-1})
                 {
-                    var game=new Skirmish(flat,new MatchRules(BattleMode.TownControl,versus:true,alderFaction:faction));
-                    game.StageEncounter(block*1021);
+                    var game=Trial(flat,block,role);
                     var town=game.Towns[2];
                     int next=(block+1)%Town.BlockCount;
                     foreach (int index in new[]{block,next})
@@ -499,7 +797,7 @@ namespace Siltline.Editor
                     var orders=new (Section gun,Vector2 target)[3];
                     for (int i=0;i<orders.Length;i++)
                     {
-                        var gun=game.StageCheck(1,role,town.Center+new Vector2(320*direction,15*(i-1)));
+                        var gun=game.StageCheck(1,role,town.Center+new Vector2((role==Role.TOS1A ? 160 : 320)*direction,15*(i-1)));
                         orders[i]=(gun,town.BlockCenter(i%2==0 ? block : next));
                     }
                     while (game.Ticks<(Town.Seconds+2)*second) game.Tick();
@@ -518,7 +816,7 @@ namespace Siltline.Editor
 
         internal static string Targeting(Vale vale)
         {
-            var flat=Flat(vale);
+            var flat=CheckTerrain.Flat(vale.Id);
             var report=new StringBuilder($"Targeting {Trials} trials/row, p50/p90 (NA=unreached), switch in ticks within {ResponseSeconds}s of first shot");
             foreach (int side in new[]{1,-1})
             {
@@ -538,13 +836,12 @@ namespace Siltline.Editor
 
         // Mirror the same clear patch about the centre of the map. The line
         // is 100 m away and well separated from every vehicle impact.
-        static Vector2 Spot(int side,int ahead=0,int across=0) =>
+        static Vector2 Spot(int side,float ahead=0,int across=0) =>
             new(FieldSize.Standard.Width/2+.5f+side*(ahead-50),FieldSize.Standard.Height/2+.5f+side*across);
 
         static Skirmish Encounter(Vale flat,int trial,int side,out Person observer)
         {
-            var game=new Skirmish(flat);
-            game.StageEncounter(trial*1021);
+            var game=Trial(flat,trial);
             observer=game.StageCheck(side,Role.IFV,Spot(side)).Leader;
             return game;
         }
@@ -611,9 +908,9 @@ namespace Siltline.Editor
             {
                 var game=Encounter(flat,i,side,out var observer);
                 // No casualties or return fire to force a legitimate switch.
-                observer.NextRound=int.MaxValue;
+                observer.HoldShots();
                 foreach (int offset in new[]{-10,10})
-                    game.StageCheck(-side,Role.AFV,Spot(side,90,offset)).Leader.NextRound=int.MaxValue;
+                    game.StageCheck(-side,Role.AFV,Spot(side,90,offset)).Leader.HoldShots();
                 Person previous=null;
                 for (int t=0;t<Minute;t++)
                 {
@@ -637,18 +934,19 @@ namespace Siltline.Editor
                 var game=Encounter(flat,i,side,out _);
                 foreach (int offset in new[]{-10,10}) game.StageCheck(side,Role.IFV,Spot(side,0,offset));
                 var hull=game.StageCheck(-side,Role.AFV,Spot(side,60)).Leader;
-                hull.NextRound=int.MaxValue;
+                hull.HoldShots();
+                // Shots at men climbing out beside it would count as shots at the hull.
+                hull.Team.CrewOut=true;
                 game.StageCheck(-side,Role.Line,Spot(side,80,60));
                 ulong hash=14695981039346656037;
                 void Mix(int value) => hash=unchecked((hash^(uint)value)*1099511628211);
                 int after=0,pending=0;
                 for (int t=0;t<Minute;t++)
                 {
+                    // CombatStep chooses all shots before applying this tick's impacts.
+                    bool mobile=hull.Mobile;
+                    int remaining=hull.Team.Durability-hull.Injuries;
                     game.Tick();
-                    int remaining=Profile.Durability(hull.Team.Role)-hull.Injuries;
-                    // Shots are retained in launch order. Only the three IFVs
-                    // fire at this hull, each hit worth one. Landings resolve
-                    // before new launches, including on the destruction tick.
                     foreach (var shot in game.Shots)
                     {
                         if (shot.Tick==game.Ticks)
@@ -659,13 +957,13 @@ namespace Siltline.Editor
                         if (shot.Side!=side || !Near(hull.Team,shot.Impact)) continue;
                         if (shot.Tick==game.Ticks)
                         {
-                            if (!hull.Mobile) ++after;
+                            if (!mobile) ++after;
                             else if (remaining<=0) ++pending;
                         }
-                        if (shot.Hit && shot.LandingTick>game.Ticks) --remaining;
+                        if (shot.LandingTick>=game.Ticks) remaining-=shot.ArmorDamage;
                     }
                 }
-                if (after>1) throw new InvalidOperationException($"Targeting side={side} trial={i} fired {after} rounds at a disabled vehicle");
+                if (after!=0) throw new InvalidOperationException($"Targeting side={side} trial={i} fired {after} rounds at a disabled vehicle");
                 return (hash,after,pending,!hull.Mobile);
             }
             for (int i=0;i<Trials;i++)
@@ -717,6 +1015,25 @@ namespace Siltline.Editor
                 if (hidden[i]>0) ++hits;
             }
             return $"Fog side={side} hitHidden={hits} hiddenTicks={Times(hidden)} reacquire={Times(recovery)}";
+        }
+
+        // Whom a round was meant for. A low miss lands short: follow its bearing on. A high one flies far past and
+        // has to cross the squad on its way. The lateral limit is the same as for a hit.
+        static bool Toward(Section team,in Shot shot)
+        {
+            if (shot.Hit || shot.Strike is not (Strike.Pass or Strike.Ground)) return Near(team,shot.Impact);
+            Vector2 from=shot.Muzzle.Ground(), end=shot.Impact.Ground();
+            if (shot.Strike==Strike.Ground) end=from+(end-from).normalized*1000;
+            return Near(team,Battlefield.NearestOnLine(team.Position,from,end).World(0));
+        }
+
+        // How far from the point aimed at a bullet's line passes a hull.
+        static float Gap(Skirmish game,Person hull,in Shot shot)
+        {
+            var aim=hull.Position.World(hull.SightGround(game.Map,hull.Position)+Skirmish.AimHeight(game.Map,hull,game.Ticks,out _));
+            var along=(shot.Impact-shot.Muzzle).normalized;
+            float reach=(hull.Position-shot.Muzzle.Ground()).magnitude/Mathf.Max(.001f,along.Ground().magnitude);
+            return (shot.Muzzle+along*reach-aim).magnitude;
         }
 
         static bool Near(Section team,Vector3 point)

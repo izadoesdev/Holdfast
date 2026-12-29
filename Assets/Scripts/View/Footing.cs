@@ -19,31 +19,18 @@ namespace Siltline
         int count;
         bool moved, faded;
         readonly Mesh mesh;
-        readonly Material material;
         public float Contrast { get; private set; }
 
         readonly FieldSize district;
 
-        public Footing(Transform parent,FieldSize size)
+        public Footing(Transform parent,FieldSize size,Material shade)
         {
             district=size;
-            var node = new GameObject("Vehicle footing", typeof(MeshFilter), typeof(MeshRenderer));
-            node.transform.SetParent(parent, false);
-            mesh = new Mesh { name = "Vehicle footing", indexFormat = IndexFormat.UInt32 };
-            mesh.MarkDynamic();
-            node.GetComponent<MeshFilter>().sharedMesh = mesh;
-            var renderer = node.GetComponent<MeshRenderer>();
-            material = new Material(Resources.Load<Shader>("Field/Orders")) { name = "Vehicle footing" };
-            renderer.sharedMaterial = material;
-            renderer.shadowCastingMode = ShadowCastingMode.Off;
-            renderer.receiveShadows = false;
+            mesh = FieldEffects.Layer("Vehicle footing", parent, shade, shaded: false);
+            mesh.indexFormat = IndexFormat.UInt32;
         }
 
-        public void Dispose()
-        {
-            Object.Destroy(mesh);
-            Object.Destroy(material);
-        }
+        public void Dispose() => Object.Destroy(mesh);
 
         public void Begin()
         {
@@ -71,6 +58,7 @@ namespace Siltline
             Patch(map,origin+along*rig.Hull.center.z,across,along,
                 new Vector2(width*.52f,rig.Hull.extents.z*.76f),width*.48f+.28f,.45f*strength);
 
+            if (rig.RunningGear && !rig.RunningGear.gameObject.activeSelf) return;
             if (rig.Hubs.Length > 0)
             {
                 // The shoes form one continuous run per side, even where
@@ -106,16 +94,37 @@ namespace Siltline
             return hub+Vector3.Cross(axle,run)*radius;
         }
 
-        // The hub travels along the suspension, not vertically. Keep the
-        // actual contact point even when the wheel reaches its travel stop.
+        // Request travel before clamping it. The shared body must take up any
+        // compression the individual wheel cannot absorb.
         internal static float SeatTyre(Battlefield map, Vector3 hub, Vector3 axle, Vector3 normal,
-            Vector3 up, float radius, out Vector3 contact, out Vector3 run,float tread=0)
+            Vector3 up, float radius, out Vector3 contact, out Vector3 run,float tread=0,bool rough=false)
         {
             var halfTread=axle.Ground()*tread;
             contact = TyreContact(map,hub,axle,normal,radius,out run,halfTread);
             var radial = Vector3.Cross(run,axle);
             float gap = Surface(map,contact.Ground(),halfTread)-contact.y;
-            float stroke = Mathf.Clamp(gap*radial.y/Vector3.Dot(up,radial),-WheelBed.TyreStroke,WheelBed.TyreStroke);
+            float stroke = gap*radial.y/Vector3.Dot(up,radial);
+            if (rough)
+            {
+                // A tyre bears on the near lip before its centre reaches it.
+                // Probe the rolling circle on both sides of the first tangent.
+                var along=run;
+                float travel=Mathf.Clamp(stroke,-WheelBed.TyreStroke,WheelBed.TyreStroke);
+                var centre=hub+up*travel;
+                float high=float.NegativeInfinity;
+                for (int i=-5;i<=5;i++)
+                {
+                    var tangent=(along+radial*(i*.23f)).normalized;
+                    var bottom=centre+Vector3.Cross(axle,tangent)*radius;
+                    float rise=Surface(map,bottom.Ground(),halfTread)-bottom.y;
+                    if (rise<=high) continue;
+                    high=rise;
+                    run=tangent;
+                    contact=bottom;
+                }
+                stroke=travel+high/up.y;
+                contact-=up*travel;
+            }
             contact += up*stroke;
             return stroke;
         }

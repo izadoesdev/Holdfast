@@ -3,7 +3,6 @@ from math import cos, sin, pi
 from random import Random
 
 import numpy as np
-from PIL import Image, ImageDraw
 
 TILE = 256
 SWATCHES = {
@@ -26,6 +25,16 @@ SWATCHES = {
 }
 
 
+def linear(c):
+    """Light from a picture's sRGB value, 0 to 1."""
+    return np.where(c<=.04045,c/12.92,((np.maximum(c,0)+.055)/1.055)**2.4)
+
+
+def encoded(c):
+    """The sRGB value of an amount of light, 0 to 1."""
+    return np.where(c<=.0031308,c*12.92,1.055*np.maximum(c,1e-9)**(1/2.4)-.055)
+
+
 def rgb(code):
     return np.array(list(bytes.fromhex(code)), dtype="f")
 
@@ -44,10 +53,22 @@ def noise(rng, w, h, cells, y_cells=None):
 
 
 def image(pixels):
+    from PIL import Image
     return Image.fromarray(pixels.clip(0,255).astype("uint8"))
 
 
+def finish(name, height, cloud, rough, metal):
+    """Linear occlusion, roughness and metal. Use the same pits and weathering as the paint."""
+    from scipy.ndimage import gaussian_filter
+    if name in ("glass","visor"):
+        rough = .16
+    recess = np.maximum(0,gaussian_filter(height,3)-height)
+    return 255*np.stack((1-.81*recess,rough+.07*cloud+.09*recess,
+                         metal*np.clip(1.38-.9*cloud,0,1)),axis=2)
+
+
 def foliage(name, base, rnd):
+    from PIL import Image, ImageDraw
     p = Image.new("RGBA", (256,256), tuple(map(int,base))+(0,))
     d = ImageDraw.Draw(p)
     evergreen = name.startswith("pine")
@@ -89,6 +110,7 @@ SEAMS = {"solar":30,"plate":220,"crate":54,"plank":61,"roof":14,"vent":14,"cargo
 
 
 def stencils(p, name, rnd):
+    from PIL import ImageDraw
     d = ImageDraw.Draw(p)
     bone, dark = "#bab89f", "#2c312b"
     if name == "aid":
@@ -131,6 +153,7 @@ def stencils(p, name, rnd):
 
 
 def paint_kit(folder):
+    from PIL import Image
     folder.mkdir(parents=True,exist_ok=True)
     sheet = Image.new("RGBA",(2048,2048))
     normal = Image.new("RGB",(2048,2048))
@@ -198,11 +221,4 @@ def paint_kit(folder):
         direction /= np.linalg.norm(direction,axis=2,keepdims=True)
         normal.paste(image(127.5+127.5*direction),where)
     sheet.save(folder/"kit.png")
-    normal.save(folder.parent/"Wear.png")
-    for name,shift in (("Rival",(22,-6,-11)),("Neutral",(12,9,3))):
-        pixels = np.array(sheet,dtype="f")
-        for tile in ("armor","camo","olive","team","field","web","band","hull","flag","badge"):
-            i = list(SWATCHES).index(tile)
-            x0, y0 = (i%8)*256,(i//8)*256
-            pixels[y0:y0+256,x0:x0+256,:3] += np.array(shift)*(1.95 if tile in ("band","flag") else 1)
-        image(pixels).save(folder.parent/(name+".png"))
+    normal.save(folder/"Wear.png")

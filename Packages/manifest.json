@@ -9,6 +9,7 @@
     "com.unity.modules.audio": "1.0.0",
     "com.unity.modules.imgui": "1.0.0",
     "com.unity.modules.jsonserialize": "1.0.0",
+    "com.unity.modules.metalfx": "1.0.0",
     "com.unity.modules.vectorgraphics": "1.0.0",
     "com.unity.pipeline": "1.1.0"
   }

@@ -1,0 +1,169 @@
+Boots	Desert	0	B	Wipe your feet.
+Boots	Desert	750	A	We're in a desert.
+Boots	Desert	1780	B	I just swept.
+Clean	Board	0	A	Feet are clean.
+Clean	Board	845	B	I saw.
+Deep	Dig	0	A	Deep enough?
+Deep	Dig	865	B	How tall are you?
+Sit	Stand	0	A	I sit down, they tell me to walk.
+Sit	Stand	3485	B	Then sit.
+Again	Stand	0	B	Can you sit down again?
+Again	Stand	1545	A	No, thank you.
+Coffee	Halt	0	A	Any coffee left?
+Coffee	Halt	1025	B	Yours? No.
+Sock	March	0	B	Still got that stone in your boot?
+Sock	March	1805	A	...Other boot now.
+Watch	March	0	A	Your watch works?
+Watch	March	1065	B	It did, when you last asked.
+Home	March	0	B	My boy took his first steps.
+Home	March	2025	A	Already?
+Home	March	2770	B	Yeah. I saw the video.
+Bread	Halt	0	B	You want some bread?
+Bread	Halt	880	A	Mm, I'm all right.
+Bread	Halt	2525	B	Here. Take half.
+Night	ProneNight	0	B	Are you asleep?
+Night	ProneNight	905	A	I was.
+Close	Close	0	B	You all right?
+Close	Close	765	A	Wait. Give me a second.
+Way	Board	0	A	You know the way?
+Way	Board	910	B	I thought you knew.
+Rub	March	0	B	Still sore under that strap?
+Rub	March	1380	A	Right under the plaster, yeah.
+Tick	March	0	A	What's that little click when you walk?
+Tick	March	1785	B	My spoon. Give me a moment.
+Pace	March	0	B	A bit slower, eh?
+Pace	March	920	A	Sorry, I thought you were beside me.
+Orange	Halt	0	A	Is that an orange I smell?
+Orange	Halt	1645	B	Just the peel. Here, smell my hands.
+Hair	Halt	0	B	You've left a bit here at the back.
+Hair	Halt	1770	A	How much did I miss?
+Message	Halt	0	A	Did she get your message in the end?
+Message	Halt	1705	B	Yes. She sent a clip of the dog snoring.
+Pen	Halt	0	B	Have you still got my pen?
+Pen	Halt	1305	A	The blue one? Check your sleeve.
+Seam	Bags	0	A	Wait, that one's torn.
+Seam	Bags	1240	B	Put a second one round it.
+Knot	Bags	0	B	Leave a bit more for the knot.
+Knot	Bags	1570	A	Pour a little back. Here.
+Gloves	Bags	0	A	Do you need my gloves?
+Gloves	Bags	1245	B	Just the left, thanks.
+Knee	Board	0	B	Careful, that's my knee.
+Knee	Board	1740	A	Ah, sorry. I didn't see.
+Window	Board	0	A	Can I open this a little?
+Window	Board	2040	B	Lift it first, then pull.
+Bag	Board	0	B	Give me your bag a moment.
+Bag	Board	1120	A	Easy, there are eggs in there.
+Root	Dig	0	B	That same root again.
+Root	Dig	1205	A	It comes right through to my side.
+Turn	Dig	0	A	Give it here. My turn.
+Turn	Dig	1520	B	Let me get this bit loose first.
+Dirt	Dig	0	B	That's going down my collar.
+Dirt	Dig	1600	A	Sorry, I'll put it over here.
+Ear	Close	0	A	Say it again, on this side.
+Ear	Close	1745	B	I said you can let go now.
+Water	Cover	0	B	Can you open this for me?
+Water	Cover	1210	A	Of course. Hold it at the bottom.
+Lost	Close	0	A	I turned round and couldn't see you.
+Lost	Close	1665	B	I was just behind you. I slipped.
+Stars	Night	0	B	Which was the star you showed me?
+Stars	Night	1705	A	See those three in a line?
+Snore	Night	0	A	Was I snoring last night?
+Snore	Night	1645	B	Only till you turned over.
+Kitchen	Night	0	B	My father's up by now.
+Kitchen	Night	1325	A	Does he still open the cafe himself?
+Treads	PassingTank	0	A	Even my teeth are rattling.
+Wave	PassingTank	0	B	That's my cousin in there.
+Wave	PassingTank	1320	A	Give him a wave.
+Wave	PassingTank	2245	C	He did. You were looking the other way.
+Wash	Wash	0	A	Ugh, dust in my mouth.
+Repeat	AfterRotor	0	B	All I heard was "my sister."
+Repeat	AfterRotor	2050	A	She got it. She starts on Monday.
+Latch	Door	0	A	It won't latch.
+Latch	Door	950	B	Your strap's in the door.
+Shoes	House	0	A	Look at those tiny shoes.
+Sleeve	Medic	0	A	Ah, don't cut the sleeve.
+Sleeve	Medic	1730	B	Just along the seam.
+Talk	Medic	0	B	Shall I keep talking?
+Talk	Medic	1265	A	Yes. Who got the house in the end?
+Back	Return	0	B	There you are.
+Back	Return	825	A	Good to see you.
+Seat	Return	0	B	I saved your place.
+Seat	Return	1360	A	Then move your feet a bit.
+Street	Street	0	B	We can stop whispering now.
+Street	Street	1485	A	I've lost my voice.
+Socks	Delivery	0	A	Oh, clean socks.
+Socks	Delivery	1360	B	Any in my size?
+Socks	Delivery	2540	C	I've put yours aside.
+Flavour	Delivery	0	B	Who wants the peach ones?
+Flavour	Delivery	1080	C	He likes them.
+Flavour	Delivery	1870	A	I said that once.
+Heel	NightMarch	0	A	Sorry, I caught your heel again.
+Heel	NightMarch	2180	B	Walk beside me here.
+QuietSpoon	NightMarch	0	A	I miss the sound of your spoon.
+QuietSpoon	NightMarch	2365	B	Shall I take it out again?
+Belt	Belt	0	A	Come on... there we are.
+Grease	Repair	0	B	My nose is itching like mad.
+Grease	Repair	1505	A	Here, use my sleeve.
+Size	TankRepair	0	B	One size bigger.
+Size	TankRepair	1145	A	That's the one we lost.
+Wire	Wire	0	B	Have you got your foot on it?
+Wire	Wire	1805	A	No, it's... ah. I have.
+Hammer	Hammer	0	A	Stay straight, you little...
+Turf	StartDig	0	B	Which end do you want?
+Turf	StartDig	1325	A	Softer here. I'll take this end.
+Step	Board	0	B	I've got you. Up you come.
+Step	Board	1770	A	Hang on, my foot's stuck.
+Idle	Idle	0	B	Hear that little knock?
+Idle	Idle	1325	A	Now I do.
+Cards	Base	0	C	Who's got the cards?
+Cards	Base	1140	B	In my bag.
+Cards	Base	2205	A	Have they dried out yet?
+Cut	Base	0	A	Can you fix that bit at the back?
+Cut	Base	1550	B	Of course. Hold your ears down.
+Cut	Base	3155	A	Both?
+FTLine	March	0	A	That ball was over the line.
+FTLine	March	1590	B	You drew the line after we played.
+FTOven	LongHalt	0	B	The bakery has its old oven back.
+FTOven	LongHalt	2025	A	Good. I like the crust a little burnt.
+FTPickup	Board	0	A	Isn't this my uncle's pickup?
+FTPickup	Board	1705	B	He still calls it that?
+FTBook	Base	0	A	Do I owe you for the glass?
+FTBook	Base	1625	B	No. Your wife paid me.
+FTBook	Base	4230	A	How much did you tell her?
+FTBell	Street	0	A	I used to ring every bell on this street.
+FTFence	Wire	0	B	Remember my father's fence?
+FTFence	Wire	1625	A	I still have the scar.
+FTWedding	Medic	0	B	You danced with my sister.
+FTWedding	Medic	1505	A	She taught me the steps.
+FTApricot	Night	0	A	So who took the apricots?
+FTApricot	Night	1565	B	Me and your brother.
+FTScore	Return	0	B	How did the boys do?
+FTScore	Return	1230	A	Two nil. Your little one scored both.
+FTTiles	Tile	0	A	Nice work on these tiles.
+FTTiles	Tile	1785	B	Thank you. Don't look under the sink.
+FTTools	Repair	0	B	That's my name on your pliers.
+FTTools	Repair	2005	A	I wondered when you'd see that.
+FTFlour	Bags	0	A	These are from the bakery.
+FTFlour	Bags	1260	B	He wants them back.
+FTJar	Delivery	0	B	This one's for you. From my aunt.
+FTJar	Delivery	2185	A	Remind me to give her the jar.
+FTLake	LongMarch	0	A	We used to walk this far to swim.
+FTLake	LongMarch	2225	B	Then your father drove us back.
+FTHinge	Hammer	0	A	Your gate still dragging?
+FTHinge	Hammer	1675	B	No. Your daughter fixed it.
+FLastLight	Dusk	0	B	There's still a little light.
+FLastLight	Dusk	1365	A	Enough to finish my letter.
+FDistance	StepOff	0	A	All that way on foot?
+FDistance	StepOff	1705	B	Yes. I'll walk with you.
+FRide	WaitingToBoard	0	A	Will we all fit?
+FRide	WaitingToBoard	1045	B	Maybe, with the bags on our knees.
+FGuns	Guns	0	A	Did you hear that one?
+FGuns	Guns	1005	B	Yes. I was almost asleep.
+FWait	Wait	0	B	Put your bag down for a minute.
+FWait	Wait	1645	A	Then help me get it back on.
+FDawn	Dawn	0	B	I can see your face again.
+FDawn	Dawn	1525	A	How do I look?
+FClimb	Climb	0	A	Still uphill?
+FClimb	Climb	905	B	A little further.
+FUnload	Unload	0	B	Your bag's under the seat.
+FUnload	Unload	1460	A	Ah, I'd have left it.

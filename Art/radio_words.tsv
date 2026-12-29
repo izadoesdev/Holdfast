@@ -1,0 +1,535 @@
+voice	slot	value	form	spoken
+US	unit	Squad		Squad {n}
+US	unit	Gunners		Gunners {n}
+US	unit	AT		A-T {n}
+US	unit	Medic		Medic {n}
+US	unit	Crew		Crew {n}
+US	unit	Sniper		Sniper {n}
+US	unit	Mortar		Mortar {n}
+US	unit	Drone		Drone {n}
+US	unit	Abrams		Abrams {n}
+US	unit	Bradley		Bradley {n}
+US	unit	MaxxPro		Max-Pro {n}
+US	unit	Truck		Truck {n}
+US	unit	Ambulance		Ambulance {n}
+US	unit	Digger		Digger {n}
+US	unit	SEALs		Seals {n}
+US	unit	Apache		Apache {n}
+US	unit	BlackHawk		Black Hawk {n}
+US	unit	MortarTrack		Mortar Track {n}
+US	unit	HIMARS		High-Mars {n}
+US	unit	T-90M		T-Ninety-Mike {n}
+US	unit	T-62		T-Sixty-Two, {n}
+US	unit	Type99		Type Ninety-Nine, {n}
+US	unit	BMP-3		B-M-P {n}
+US	unit	MT-LB		M-T-L-B {n}
+US	unit	ZBL-08		Z-B-L {n}
+US	unit	Typhoon		Typhoon {n}
+US	unit	Mengshi		Meng-she {n}
+US	unit	MortarAPC		Mortar A-P-C {n}
+US	number	1		One
+US	number	2		Two
+US	number	3		Three
+US	number	4		Four
+US	number	5		Five
+US	number	6		Six
+US	number	7		Seven
+US	number	8		Eight
+US	number	9		Nine
+US	number	10		One-Zero
+US	number	11		One-One
+US	number	12		One-Two
+US	place	WestWells		West Wells
+US	place	Quarry		the Quarry
+US	place	SaltMarket		the Salt Market
+US	place	Kilns		the Kilns
+US	place	EastGate		East Gate
+US	place	SouthWorks		the South Works
+US	place	NorthPark		North Park
+US	place	UnionSquare		Union Square
+US	place	RailYard		the Rail Yard
+US	place	Heights		the Heights
+US	place	Base		base
+US	dir	N		north
+US	dir	NE		northeast
+US	dir	E		east
+US	dir	SE		southeast
+US	dir	S		south
+US	dir	SW		southwest
+US	dir	W		west
+US	dir	NW		northwest
+US	range	50		fifty meters
+US	range	100		one hundred meters
+US	range	150		one-fifty
+US	range	200		two hundred meters
+US	range	250		two-fifty
+US	count	2		two
+US	count	3		three
+US	count	4		four
+US	count	5		five
+US	count	6		six
+US	target	infantry		infantry
+US	target	tank		tank
+US	target	armour		armor
+US	target	truck		truck
+RU	unit	Rifles		Стрел+ок-{n}
+RU	unit	Gunners		Пулемёт-{n}
+RU	unit	AT		Птур-{n}
+RU	unit	Aid		М+едик-{n}
+RU	unit	Crew		Гр+уппа-{n}
+RU	unit	Sniper		Сн+айпер-{n}
+RU	unit	Mortar		Миномёт-{n}
+RU	unit	Drone		Дрон-{n}
+RU	unit	T-90M		Девян+остый-{n}
+RU	unit	BMP-3		Б+эха-{n}
+RU	unit	Typhoon		Тайф+ун-{n}
+RU	unit	Truck		Ур+ал-{n}
+RU	unit	Ambulance		Санит+арка-{n}
+RU	unit	Digger		Экскав+атор-{n}
+RU	unit	Spetsnaz		Спецн+аз-{n}
+RU	unit	Ka-52		Аллиг+атор-{n}
+RU	unit	Mi-8		Восьмёрка-{n}
+RU	unit	Gvozdika		Гвозд+ика-{n}
+RU	unit	Grad		Град-{n}
+RU	unit	TOS		Солнцепёк-{n}
+RU	unit	Abrams		+Абрамс-{n}
+RU	unit	T-62		Шестьдес+ят втор+ой-{n}
+RU	unit	Type99		Девян+осто дев+ятый-{n}
+RU	unit	Bradley		Бр+эдли-{n}
+RU	unit	MT-LB		Мотол+ыга-{n}
+RU	unit	ZBL-08		Зэ-бэ-+эль-{n}
+RU	unit	MaxxPro		Макспр+о-{n}
+RU	unit	Mengshi		Мэнш+и-{n}
+RU	unit	GunTruck		Г+аубица-{n}
+RU	number	1		од+ин
+RU	number	2		два
+RU	number	3		три
+RU	number	4		чет+ыре
+RU	number	5		пять
+RU	number	6		шесть
+RU	number	7		семь
+RU	number	8		в+осемь
+RU	number	9		д+евять
+RU	number	10		д+есять
+RU	number	11		од+иннадцать
+RU	number	12		двен+адцать
+RU	place	WestWells		Зап+адные Кол+одцы
+RU	place	WestWells	to	к Зап+адным Кол+одцам
+RU	place	WestWells	at	у Зап+адных Кол+одцев
+RU	place	WestWells	acc	Зап+адные Кол+одцы
+RU	place	WestWells	for	за Зап+адные Кол+одцы
+RU	place	WestWells	gen	Зап+адных Кол+одцев
+RU	place	Quarry		карь+ер
+RU	place	Quarry	to	к карь+еру
+RU	place	Quarry	at	в карь+ере
+RU	place	Quarry	acc	карь+ер
+RU	place	Quarry	for	за карь+ер
+RU	place	Quarry	gen	карь+ера
+RU	place	SaltMarket		Солян+ой р+ынок
+RU	place	SaltMarket	to	к Солян+ому р+ынку
+RU	place	SaltMarket	at	на Солян+ом р+ынке
+RU	place	SaltMarket	acc	Солян+ой р+ынок
+RU	place	SaltMarket	for	за Солян+ой р+ынок
+RU	place	SaltMarket	gen	Солян+ого р+ынка
+RU	place	Kilns		П+ечи
+RU	place	Kilns	to	к Печ+ам
+RU	place	Kilns	at	у Печ+ей
+RU	place	Kilns	acc	П+ечи
+RU	place	Kilns	for	за П+ечи
+RU	place	Kilns	gen	Печ+ей
+RU	place	EastGate		Вост+очные вор+ота
+RU	place	EastGate	to	к Вост+очным вор+отам
+RU	place	EastGate	at	у Вост+очных вор+от
+RU	place	EastGate	acc	Вост+очные вор+ота
+RU	place	EastGate	for	за Вост+очные вор+ота
+RU	place	EastGate	gen	Вост+очных вор+от
+RU	place	SouthWorks		+Южный зав+од
+RU	place	SouthWorks	to	к +Южному зав+оду
+RU	place	SouthWorks	at	на +Южном зав+оде
+RU	place	SouthWorks	acc	+Южный зав+од
+RU	place	SouthWorks	for	за +Южный зав+од
+RU	place	SouthWorks	gen	+Южного зав+ода
+RU	place	NorthPark		С+еверный парк
+RU	place	NorthPark	to	к С+еверному п+арку
+RU	place	NorthPark	at	в С+еверном п+арке
+RU	place	NorthPark	acc	С+еверный парк
+RU	place	NorthPark	for	за С+еверный парк
+RU	place	NorthPark	gen	С+еверного п+арка
+RU	place	UnionSquare		пл+ощадь Со+юза
+RU	place	UnionSquare	to	к пл+ощади Со+юза
+RU	place	UnionSquare	at	на пл+ощади Со+юза
+RU	place	UnionSquare	acc	пл+ощадь Со+юза
+RU	place	UnionSquare	for	за пл+ощадь Со+юза
+RU	place	UnionSquare	gen	пл+ощади Со+юза
+RU	place	RailYard		сортир+овочная
+RU	place	RailYard	to	к сортир+овочной
+RU	place	RailYard	at	на сортир+овочной
+RU	place	RailYard	acc	сортир+овочную
+RU	place	RailYard	for	за сортир+овочную
+RU	place	RailYard	gen	сортир+овочной
+RU	place	Heights		Выс+оты
+RU	place	Heights	to	к Выс+отам
+RU	place	Heights	at	на Выс+отах
+RU	place	Heights	acc	Выс+оты
+RU	place	Heights	for	за Выс+оты
+RU	place	Heights	gen	Выс+от
+RU	place	Base		н+аша б+аза
+RU	place	Base	to	к б+азе
+RU	place	Base	at	на б+азе
+RU	place	Base	acc	б+азу
+RU	place	Base	for	за б+азу
+RU	place	Base	gen	б+азы
+RU	dir	N		с+евер
+RU	dir	N	at	на с+евере
+RU	dir	N	from	с с+евера
+RU	dir	NE		с+еверо-вост+ок
+RU	dir	NE	at	на с+еверо-вост+оке
+RU	dir	NE	from	с с+еверо-вост+ока
+RU	dir	E		вост+ок
+RU	dir	E	at	на вост+оке
+RU	dir	E	from	с вост+ока
+RU	dir	SE		+юго-вост+ок
+RU	dir	SE	at	на +юго-вост+оке
+RU	dir	SE	from	с +юго-вост+ока
+RU	dir	S		юг
+RU	dir	S	at	на +юге
+RU	dir	S	from	с +юга
+RU	dir	SW		+юго-з+апад
+RU	dir	SW	at	на +юго-з+ападе
+RU	dir	SW	from	с +юго-з+апада
+RU	dir	W		з+апад
+RU	dir	W	at	на з+ападе
+RU	dir	W	from	с з+апада
+RU	dir	NW		с+еверо-з+апад
+RU	dir	NW	at	на с+еверо-з+ападе
+RU	dir	NW	from	с с+еверо-з+апада
+RU	range	50		пятьдес+ят м+етров
+RU	range	100		сто м+етров
+RU	range	150		сто пятьдес+ят
+RU	range	200		дв+ести м+етров
+RU	range	250		дв+ести пятьдес+ят
+RU	count	2		дв+ое
+RU	count	2	num	два
+RU	count	2	acc	дво+их
+RU	count	3		тр+ое
+RU	count	3	num	три
+RU	count	3	acc	тро+их
+RU	count	4		ч+етверо
+RU	count	4	num	чет+ыре
+RU	count	4	acc	четвер+ых
+RU	count	5		п+ятеро
+RU	count	5	num	пять
+RU	count	5	acc	пятер+ых
+RU	count	6		ш+естеро
+RU	count	6	num	шесть
+RU	count	6	acc	шестер+ых
+RU	target	infantry		пех+ота
+RU	target	tank		танк
+RU	target	armour		брон+я
+RU	target	truck		грузов+ик
+CN	unit	Rifles		步兵{n}班
+CN	unit	Gunners		机枪{n}组
+CN	unit	AT		反坦克{n}组
+CN	unit	Aid		卫生{n}组
+CN	unit	Crew		{n}分队
+CN	unit	Sniper		狙击{n}组
+CN	unit	Mortar		迫[pai3]击炮{n}组
+CN	unit	Drone		无人机{n}组
+CN	unit	Type99		坦克{n}号
+CN	unit	ZBL-08		步战{n}号
+CN	unit	Mengshi		猛士{n}号
+CN	unit	Truck		卡车{n}号
+CN	unit	Ambulance		救护{n}号
+CN	unit	Digger		挖机{n}号
+CN	unit	SeaDragons		蛟龙{n}组
+CN	unit	Z-10		武直{n}号
+CN	unit	Z-8		运直{n}号
+CN	unit	MortarAPC		迫[pai3]榴炮{n}号
+CN	unit	GunTruck		车载炮{n}号
+CN	unit	MissileAPC		导弹车{n}号
+CN	unit	Abrams		缴获坦克{n}号
+CN	unit	T-90M		缴获坦克{n}号
+CN	unit	T-62		缴获坦克{n}号
+CN	unit	Bradley		缴获步战{n}号
+CN	unit	BMP-3		缴获步战{n}号
+CN	unit	MT-LB		缴获履带车{n}号
+CN	unit	MaxxPro		缴获装甲车{n}号
+CN	unit	Typhoon		缴获装甲车{n}号
+CN	unit	MortarTrack		缴获迫[pai3]击炮车{n}号
+CN	unit	Gvozdika		缴获自行炮{n}号
+CN	number	1		一
+CN	number	2		二
+CN	number	3		三
+CN	number	4		四
+CN	number	5		五
+CN	number	6		六
+CN	number	7		七
+CN	number	8		八
+CN	number	9		九
+CN	number	10		十
+CN	number	11		十一
+CN	number	12		十二
+CN	place	WestWells		西井
+CN	place	Quarry		采石场
+CN	place	SaltMarket		盐市口
+CN	place	Kilns		砖窑
+CN	place	EastGate		东门
+CN	place	SouthWorks		南工厂
+CN	place	NorthPark		北公园
+CN	place	UnionSquare		联合广场
+CN	place	RailYard		编组站
+CN	place	Heights		高地
+CN	place	Base		基地
+CN	dir	N		正北
+CN	dir	N	side	北边
+CN	dir	NE		东北
+CN	dir	NE	side	东北边
+CN	dir	E		正东
+CN	dir	E	side	东边
+CN	dir	SE		东南
+CN	dir	SE	side	东南边
+CN	dir	S		正南
+CN	dir	S	side	南边
+CN	dir	SW		西南
+CN	dir	SW	side	西南边
+CN	dir	W		正西
+CN	dir	W	side	西边
+CN	dir	NW		西北
+CN	dir	NW	side	西北边
+CN	range	50		五十米
+CN	range	100		一百米
+CN	range	150		一百五十米
+CN	range	200		两百米
+CN	range	250		两百五十米
+CN	count	2		两个
+CN	count	3		三个
+CN	count	4		四个
+CN	count	5		五个
+CN	count	6		六个
+CN	target	infantry		步兵
+CN	target	tank		坦克
+CN	target	armour		装甲车
+CN	target	truck		卡车
+FT	unit	Volunteers		Volunteers {n}
+FT	unit	Townguard		Guard {n}
+FT	unit	Rescuecrew		Rescue {n}
+FT	unit	Surveycrew		Survey {n}
+FT	unit	Crew		Crew {n}
+FT	unit	ATteam		A-T {n}
+FT	unit	Marksmen		Marksmen {n}
+FT	unit	Mortar		Mortar {n}
+FT	unit	T-62		Tank {n}
+FT	unit	MT-LB		M-T {n}
+FT	unit	Technical		Technical {n}
+FT	unit	Truck		Truck {n}
+FT	unit	Ambulance		Ambulance {n}
+FT	unit	Digger		Digger {n}
+FT	unit	Raiders		Raiders {n}
+FT	unit	Gazelle		Gazelle {n}
+FT	unit	Huey		Huey {n}
+FT	unit	Bus		Bus {n}
+FT	unit	RocketTruck		Rocket Truck {n}
+FT	unit	SPG-9		S-P-G {n}
+FT	unit	Abrams		Abrams {n}
+FT	unit	T-90M		T-Ninety, {n}
+FT	unit	Type99		Type Ninety-Nine, {n}
+FT	unit	Bradley		Bradley {n}
+FT	unit	BMP-3		B-M-P {n}
+FT	unit	ZBL-08		Z-B-L {n}
+FT	target	infantry		soldiers
+FT	target	armour		armored car
+GE	unit	Volunteers		ვოლუნტირს {n}
+GE	unit	Townguard		გარდ {n}
+GE	unit	Rescuecrew		რესკიუ {n}
+GE	unit	Surveycrew		სერვეი {n}
+GE	unit	Crew		კრუ {n}
+GE	unit	ATteam		ეი-ტი {n}
+GE	unit	Marksmen		მარკსმენ {n}
+GE	unit	Mortar		მორტარ {n}
+GE	unit	T-62		ტანკ {n}
+GE	unit	MT-LB		ემ-ტი {n}
+GE	unit	Technical		ტექნიკალ {n}
+GE	unit	Truck		ტრაკ {n}
+GE	unit	Ambulance		ამბულანს {n}
+GE	unit	Digger		დიგერ {n}
+GE	unit	Raiders		რეიდერს {n}
+GE	unit	Gazelle		გაზელ {n}
+GE	unit	Huey		ჰიუი {n}
+GE	unit	Bus		ბას {n}
+GE	unit	RocketTruck		როკეტ ტრაკ {n}
+GE	unit	SPG-9		ეს-პი-ჯი {n}
+GE	unit	Abrams		აბრამს {n}
+GE	unit	T-90M		ტი-ნაინტი, {n}
+GE	unit	Type99		ტაიპ ნაინტი-ნაინ, {n}
+GE	unit	Bradley		ბრედლი {n}
+GE	unit	BMP-3		ბი-ემ-პი {n}
+GE	unit	ZBL-08		ზი-ბი-ელ {n}
+GE	number	1		ვან
+GE	number	2		ტუ
+GE	number	3		თრი
+GE	number	4		ფორ
+GE	number	5		ფაივ
+GE	number	6		სიქს
+GE	number	7		სევენ
+GE	number	8		ეიტ
+GE	number	9		ნაინ
+GE	number	10		ტენ
+GE	number	11		ილევენ
+GE	number	12		ტველვ
+GE	place	WestWells		ვესტ ველს
+GE	place	Quarry		კვორი
+GE	place	SaltMarket		სოლტ მარკეტ
+GE	place	Kilns		კილნს
+GE	place	EastGate		ისტ გეიტ
+GE	place	SouthWorks		საუთ ვორკს
+GE	place	NorthPark		ნორთ პარკ
+GE	place	UnionSquare		იუნიონ სკვეარ
+GE	place	RailYard		რეილ იარდ
+GE	place	Heights		ჰაიტს
+GE	place	Base		აუერ ბეის
+GE	dir	N		ნორთ
+GE	dir	NE		ნორთ-ისტ
+GE	dir	E		ისტ
+GE	dir	SE		საუთ-ისტ
+GE	dir	S		საუთ
+GE	dir	SW		საუთ-ვესტ
+GE	dir	W		ვესტ
+GE	dir	NW		ნორთ-ვესტ
+GE	range	50		ფიფტი მეტერს
+GE	range	100		ვან ჰანდრედ მეტერს
+GE	range	150		ვან ჰანდრედ ფიფტი მეტერს
+GE	range	200		ტუ ჰანდრედ მეტერს
+GE	range	250		ტუ ჰანდრედ ფიფტი მეტერს
+GE	count	2		ტუ
+GE	count	3		თრი
+GE	count	4		ფორ
+GE	count	5		ფაივ
+GE	count	6		სიქს
+GE	target	infantry		სოლჯერს
+GE	target	tank		ტანკ
+GE	target	armour		არმორდ კარ
+GE	target	truck		ტრაკ
+RS	unit	Volunteers		Volontirs {n}
+RS	unit	Townguard		Gard {n}
+RS	unit	Rescuecrew		Reskju {n}
+RS	unit	Surveycrew		Servej {n}
+RS	unit	Crew		Kru {n}
+RS	unit	ATteam		Ej-Ti {n}
+RS	unit	Marksmen		Marksmen {n}
+RS	unit	Mortar		Mortar {n}
+RS	unit	T-62		Tenk {n}
+RS	unit	MT-LB		Em-Ti {n}
+RS	unit	Technical		Teknikal {n}
+RS	unit	Truck		Trak {n}
+RS	unit	Ambulance		Ambulans {n}
+RS	unit	Digger		Diger {n}
+RS	unit	Raiders		Rejders {n}
+RS	unit	Gazelle		Gazel {n}
+RS	unit	Huey		Hjui {n}
+RS	unit	Bus		Bas {n}
+RS	unit	RocketTruck		Roket Trak {n}
+RS	unit	SPG-9		Es-Pi-Dži {n}
+RS	unit	Abrams		Abrams {n}
+RS	unit	T-90M		Ti-Najnti, {n}
+RS	unit	Type99		Tajp Najnti-Najn, {n}
+RS	unit	Bradley		Bredli {n}
+RS	unit	BMP-3		Bi-Em-Pi {n}
+RS	unit	ZBL-08		Zi-Bi-El {n}
+RS	number	1		Van
+RS	number	2		Tu
+RS	number	3		Tri
+RS	number	4		For
+RS	number	5		Fajv
+RS	number	6		Siks
+RS	number	7		Seven
+RS	number	8		Ejt
+RS	number	9		Najn
+RS	number	10		Ten
+RS	number	11		Ileven
+RS	number	12		Tvelv
+RS	place	WestWells		Vest Vels
+RS	place	Quarry		Kvori
+RS	place	SaltMarket		Solt Market
+RS	place	Kilns		Kilns
+RS	place	EastGate		Ist Gejt
+RS	place	SouthWorks		Saut Vorks
+RS	place	NorthPark		Nort Park
+RS	place	UnionSquare		Junion Skver
+RS	place	RailYard		Rejl Jard
+RS	place	Heights		Hajts
+RS	place	Base		auer bejs
+RS	dir	N		nort
+RS	dir	NE		nort-ist
+RS	dir	E		ist
+RS	dir	SE		saut-ist
+RS	dir	S		saut
+RS	dir	SW		saut-vest
+RS	dir	W		vest
+RS	dir	NW		nort-vest
+RS	range	50		fifti meters
+RS	range	100		van handred meters
+RS	range	150		van handred fifti meters
+RS	range	200		tu handred meters
+RS	range	250		tu handred fifti meters
+RS	count	2		tu
+RS	count	3		tri
+RS	count	4		for
+RS	count	5		fajv
+RS	count	6		siks
+RS	target	infantry		soldžers
+RS	target	tank		tenk
+RS	target	armour		armord kar
+RS	target	truck		trak
+DE	number	1		One
+DE	number	2		Two
+DE	number	3		Sree
+DE	number	4		Four
+DE	number	5		Five
+DE	number	6		Six
+DE	number	7		Seven
+DE	number	8		Eight
+DE	number	9		Nine
+DE	number	10		Ten
+DE	number	11		Eleven
+DE	number	12		Twelve
+DE	place	WestWells		Vest Vells
+DE	place	Quarry		Quarry
+DE	place	SaltMarket		Salt Market
+DE	place	Kilns		Kilns
+DE	place	EastGate		East Gate
+DE	place	SouthWorks		Sous Vorks
+DE	place	NorthPark		Nors Park
+DE	place	UnionSquare		Union Square
+DE	place	RailYard		Rail Yard
+DE	place	Heights		Heights
+DE	place	Base		our base
+DE	dir	N		nors
+DE	dir	NE		norseast
+DE	dir	E		east
+DE	dir	SE		souseast
+DE	dir	S		sous
+DE	dir	SW		souswest
+DE	dir	W		vest
+DE	dir	NW		norswest
+DE	range	50		fifty meters
+DE	range	100		one hundred meters
+DE	range	150		one hundred fifty meters
+DE	range	200		two hundred meters
+DE	range	250		two hundred fifty meters
+DE	count	2		two
+DE	count	3		sree
+DE	count	4		four
+DE	count	5		five
+DE	count	6		six
+DE	target	infantry		soldiers
+DE	target	tank		tank
+DE	target	armour		armour car
+DE	target	truck		truck
+DE	unit	Townguard		Guard {n}
+US	clip			Yeah, this is Two-One. Uh, we're set up by the old mill, got eyes on the road. Nothing moving right now. It's kinda quiet, honestly. I'll call you if that changes.
+RU	clip			Да, это второй. Мы, э-э, у старой мельницы, дорогу держим. Пока тихо, никого. Честно говоря, даже слишком тихо. Если что, сразу доложу.
+CN	clip			这里是二班。我们已经到老厂房这边了，公路看得很清楚，暂时没动静。说实话，有点太安静了。有情况我马上报告。
+GE	clip			დიახ, მე ვარ. ძველ წისქვილთან ვართ, გზას ვუყურებთ. ჯერ არავინ ჩანს. მართალი გითხრა, ძალიან მშვიდადაა. თუ რამე მოხდა, დაგირეკავ.
+RS	clip			Da, ja sam. Kod starog smo mlina, gledamo put. Zasad nema nikoga. Iskreno, previše je tiho. Javiću se ako se nešto desi.
+TR	clip			Evet, benim. Eski değirmenin yanındayız, yola bakıyoruz. Şimdilik kimse yok. Açıkçası fazla sessiz. Bir şey olursa haber veririm.
+DE	clip			Ja, hier. Wir liegen an der alten Mühle und beobachten die Straße. Im Moment ist keiner da. Ehrlich gesagt, viel zu ruhig. Wenn was ist, melde ich mich.

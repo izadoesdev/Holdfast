@@ -1,5 +1,24 @@
 Holdfast field audio
 
+Field responses • CC0 1.0 Universal
+https://creativecommons.org/publicdomain/zero/1.0/legalcode.en
+
+In tape order, five 1.5 second edits of the Freesound previews, downmixed to
+mono at 44.1 kHz. The first four start at the beginning of each recording.
+Their direct impulse is removed before convolution with each muzzle report.
+The final edit starts at 0.235 seconds and supplies only the outdoor decay.
+
+McDonald Alley (impulse response) by djericmark
+https://freesound.org/people/djericmark/sounds/724672/
+Residential Area, 5-Storey Residential Buildings 2 by newlocknew
+https://freesound.org/people/newlocknew/sounds/816877/
+Balloon under-mic, Courtyard 13x4m by Sadiquecat
+https://freesound.org/people/Sadiquecat/sounds/862004/
+Balloon under-mic, Art exhibit middle room by Sadiquecat
+https://freesound.org/people/Sadiquecat/sounds/862018/
+Mossberg 500A, 1 shot and echo alt by AnthonyChan0
+https://freesound.org/people/AnthonyChan0/sounds/159707/
+
 Outdoor takes, from The Free Firearm Sound Library by Ben Jaszczak,
 Brian Nelson, Kevin Heras and Matthew Nanney. CC0 1.0 Universal.
 https://github.com/buddingmonkey/FreeFirearmsSFXLibrary/tree/beb2f4041f3d6740fa0aeaf0e71159bd65a78c1b
@@ -8,6 +27,8 @@ https://creativecommons.org/publicdomain/zero/1.0/
 Prepared SFX excerpts from G_24P, C_27P, G_33P, M_21P, U_14P, N_26P,
 O_17P, C_34P, S_11P and V_22P were trimmed, downmixed and resampled.
 The game combines those edits with original air, crackle and reflections.
+
+Earlier field audio sources
 
 Gunshot Sounds by Vincent Sevedge (Tabasco), copyright 2009
 https://opengameart.org/content/gunshot-sounds
@@ -22,3 +43,224 @@ Copyright (c) 2009 Vincent Sevedge
 
 Audio and Visual content is covered under the Creative Commons Attribution 3.0 Unported License
 http://creativecommons.org/licenses/by/3.0/
+
+The original armour effects used these recordings, each released under
+CC0 1.0 Universal. https://creativecommons.org/publicdomain/zero/1.0/
+Mono excerpts in order, converted to 44.1 kHz and levelled. These edits
+represent classes of gun and running gear.
+
+Tank Firing, qubodup, 0.009–0.809 s
+https://freesound.org/people/qubodup/sounds/168707/
+Mk 46 30mm gun - single shot, qubodup, 0–0.8 s
+https://freesound.org/people/qubodup/sounds/162258/
+ak 47 - single shot.mp3, ninebilly, 1.113–1.513 s
+https://freesound.org/people/ninebilly/sounds/520934/
+Clean Machine Gun Burst, qubodup, six 80 ms cuts starting at
+16, 107, 194, 278, 371 and 459 ms
+https://freesound.org/people/qubodup/sounds/482122/
+t26_moving_01.wav, greatmganga, 1.2–5.7 and 6.7–11.2 s
+https://freesound.org/people/greatmganga/sounds/329800/
+truck big diesel engine work up a hill sustained rev and pass by1.flac,
+kyles, 7–10.5 s
+https://freesound.org/people/kyles/sounds/637913/
+
+Field recordings
+
+Art/Range.tsv indexes the mono edits on Art/Range.wav by cue, frame count,
+source and time in seconds. Near and distant cues use separate intervals.
+The game reshapes attack, pitch and decay and adds local reflections.
+The recordings represent weapon classes. For example the 30 mm and 25 mm
+autocannons stand in for the same family at different distances. The outdoor
+decays use the Free Firearm Sound Library edits listed above. Rifle0 through
+Rifle7 use M7 range footage. HeavyMG uses separate M2A1 bursts from
+two range positions, including for other heavy guns. Coax uses 22 separate
+close edits from Bradley range footage (994631, 1023870 and 995037) and
+22 distant edits from the tank range (606615). Bolt uses M240B handling. The 32 Snap cues
+use separate downrange bullet passes. Grenade, Burst and
+MortarBlast use separate intervals from grenade ranges, demolition and
+ordnance footage. These are sound designs, not weapon identification.
+
+The ffl/ identifiers refer to the Free Firearm Sound Library credited above.
+The fs/ recordings are CC0 1.0. https://creativecommons.org/publicdomain/zero/1.0/
+ValleyWind is a stereo loop from fs/146436, 33–80 seconds with a two-second
+crossfade. The Vent cues use three other gusts from this same recording,
+filtered and faded to stand in for the gas release. Grit0 to Grit5 are the
+six gravel recordings below in order.
+
+The dvids/ recordings are audio excerpts from public domain military footage.
+https://www.dvidshub.net/about/copyright
+The appearance of U.S. Department of War (DoW) visual information does not imply or constitute DoW endorsement.
+The appearance of U.S. Department of Defense (DoD) visual information does not imply or constitute DoD endorsement.
+
+dvids/926492  Video by Spc. Nathaniel Delgado, Exercise News Day, via DVIDS (https://www.dvidshub.net/video/926492/m2a1-range-b-roll).
+dvids/1008681  Video by Staff Sgt. Rydell Tomas Jr, 124th Mobile Public Affairs Detachment, via DVIDS (https://www.dvidshub.net/video/1008681/range-240b-b-roll-package).
+The Radio cues and the Desk control pack use the three handling sounds
+from this recording (Bolt0 to Bolt2 in Art/Range.tsv). Desk uses short,
+resampled mechanism strokes. The paper, pencil, wood, switches and air
+are original synthesis in Art/sounds.py. The additional sliding contact
+under fire is generated in BattleBus. No speech or music is used.
+dvids/1023870  Video by Pfc. JUNG JUNGYO, 2nd Infantry Division/ROK-U.S. Combined Division, via DVIDS (https://www.dvidshub.net/video/1023870/160926-m2a3-bradley-fighting-vehicle-gunnery-b-roll).
+dvids/396865  Video by Sgt. Austin Long, II Marine Expeditionary Force, via DVIDS (https://www.dvidshub.net/video/396865/8th-esb-makes-boom-aboard-camp-lejeune).
+dvids/417616  Video by Sgt. Jordan Morgan, 155th Armored Brigade Combat Team, via DVIDS (https://www.dvidshub.net/video/417616/combat-engineers-conduct-demolition-training).
+dvids/49931  Video by Spc. Neil Stanfeld, Joint Combat Camera Center Iraq, via DVIDS (https://www.dvidshub.net/video/49931/t-72-gunnery-range).
+dvids/49940  Courtesy Video, Joint Combat Camera Center Iraq, via DVIDS (https://www.dvidshub.net/video/49940/t-72-gunnery-range).
+dvids/510716  Video by Sgt. Anthony Jones, 45th Infantry Brigade Combat Team, via DVIDS (https://www.dvidshub.net/video/510716/ukrainian-bmp-night-fire).
+dvids/602150  Video by Lt. Col. John Hall, 173rd Airborne Brigade, via DVIDS (https://www.dvidshub.net/video/602150/m1-abrams-tank-fires-main-gun).
+dvids/606615  Video by Christian Marquardt, 7th Army Training Command, via DVIDS (https://www.dvidshub.net/video/606615/strong-europe-tank-challenge-2018-friendship-shoot).
+dvids/646891  Video by Spc. Eric Cerami, Combined Joint Task Force - Operation Inherent Resolve, via DVIDS (https://www.dvidshub.net/video/646891/tank-live-fire).
+dvids/662085  Video by Lance Cpl. Stephen Beard, Marine Corps Base Camp Pendleton, via DVIDS (https://www.dvidshub.net/video/662085/b-roll-aav-marines-clear-way-during-miclic-training-camp-pendleton).
+dvids/706007  Video by Spc. Zachary Myers, Combined Joint Task Force - Operation Inherent Resolve, via DVIDS (https://www.dvidshub.net/video/706007/iraqi-security-forces-pkm-range).
+dvids/754030  Video by Cpl. Stephen Beard, Marine Corps Base Camp Pendleton, via DVIDS (https://www.dvidshub.net/video/754030/b-roll-itb-marines-throw-live-hand-grenades).
+dvids/762850  Video by Spc. Mathew Pous, 173rd Airborne Brigade, via DVIDS (https://www.dvidshub.net/video/762850/explosive-form-projectile-efp-demolition-b-roll).
+dvids/779898  Video by Lance Cpl. Brienna Tuck, 31st Marine Expeditionary Unit, via DVIDS (https://www.dvidshub.net/video/779898/clb-31-31st-meu-detonates-explosive-ordinance).
+dvids/822358  Video by Sgt. Jennessa Davey, 11th Marine Expeditionary Unit, via DVIDS (https://www.dvidshub.net/video/822358/11th-meu-bravo-weapons-company-conducts-mortar-live-fire-range-kuwait).
+dvids/866543  Video by Sgt. Frank Webb, 1st Marine Division, via DVIDS (https://www.dvidshub.net/video/866543/b-roll-marine-forward-observers-call-fire-during-steel-knight-23).
+dvids/890039  Video by Cpl. Bowden Drake-Deese, 20th Public Affairs Detachment, via DVIDS (https://www.dvidshub.net/video/890039/tango-security-force-conducts-grenade-range).
+dvids/893487  Video by Sgt. Cesar Salazar Jr., 112th Mobile Public Affairs Detachment, via DVIDS (https://www.dvidshub.net/video/893487/b-roll-1-8-cavalry-regiment-bradley-crews-conduct-weapons-qualification-pabrade-lithuania).
+dvids/894554  Video by Lance Cpl. Weston Brown, 3rd Marine Logistics Group, via DVIDS (https://www.dvidshub.net/video/894554/engineer-maintenance-company-live-grenade-range).
+dvids/897771  Video by Spc. Danielle Rayon, Oklahoma National Guard, via DVIDS (https://www.dvidshub.net/video/897771/b-roll-oklahoma-army-national-guard-combat-engineers-conduct-heavy-demolition-training).
+dvids/915110  Video by Cpl. Rowdy Vanskike, II Marine Expeditionary Force, via DVIDS (https://www.dvidshub.net/video/915110/us-marines-work-with-nato-allies-during-explosive-ordnance-disposal-range-norway-b-roll).
+dvids/919770  Video by Staff Sgt. Joshua Joyner, 101st Airborne Division (Air Assault), via DVIDS (https://www.dvidshub.net/video/919770/next-generation-squad-weapons-testing-and-demonstration).
+dvids/926223  Video by Lance Cpl. Cara Castaneda, 3d Marine Division, via DVIDS (https://www.dvidshub.net/video/926223/forward-observers).
+dvids/926485  Video by Spc. Nathaniel Delgado, Exercise News Day, via DVIDS (https://www.dvidshub.net/video/926485/m240-m249-range-b-roll).
+dvids/931351  Video by Sgt. Hassani Ribera Soto, 113th Mobile Public Affairs Detachment, via DVIDS (https://www.dvidshub.net/video/931351/c4-explosive-training-b-roll).
+dvids/937656  Video by Lance Cpl. Maksim Masloboev, Marine Corps Installations Pacific, via DVIDS (https://www.dvidshub.net/video/937656/mcipac-eod-conduct-smud-range-l-b-roll).
+dvids/944298  Video by Lance Cpl. Yanisa Culp, 1st Marine Aircraft Wing, via DVIDS (https://www.dvidshub.net/video/944298/macs-4-marines-fire-m240-machine-guns-during-live-fire-range).
+dvids/944313  Video by Sgt. Chandler Coats, 5th Mobile Public Affairs Detachment, via DVIDS (https://www.dvidshub.net/video/944313/us-air-force-f-16-fighting-falcons-drop-live-bombs-during-exercise-dynamic-front-25).
+dvids/951408  Video by Spc. Elijah Magana, 5th Mobile Public Affairs Detachment, via DVIDS (https://www.dvidshub.net/video/951408/2cr-hosts-bulgarian-armed-forces-with-stryker-live-fire-demonstration).
+dvids/952012  Video by Lance Cpl. Javier Santillan, 2nd Marine Logistics Group, via DVIDS (https://www.dvidshub.net/video/952012/2nd-crr-regfex-m67-grenade-range).
+dvids/973020  Video by Greg Mason, Fort McCoy Multimedia Visual Information Branch, via DVIDS (https://www.dvidshub.net/video/973020/miclic-mine-clearing-line-charge-fort-mccoy-wi).
+dvids/977854  Video by Lance Cpl. Brant Cushman, Marine Corps Combat Service Support Schools, via DVIDS (https://www.dvidshub.net/video/977854/marines-fire-60-mm-mortar-b-roll).
+dvids/985429  Video by Lance Cpl. Victor Gurrola, 31st Marine Expeditionary Unit, via DVIDS (https://www.dvidshub.net/video/985429/31st-meu-blt-1-7-conducts-grenade-range).
+dvids/990523  Video by Sgt. Marquis McCants, 1st Armored Division, via DVIDS (https://www.dvidshub.net/video/990523/abrams-table-6).
+dvids/994631  Video by Sgt. Eric Allen, 100th Mobile Public Affairs Detachment, via DVIDS (https://www.dvidshub.net/video/994631/3-8-cavalry-conducts-bradley-live-fire-training-nato-environment-poland).
+dvids/995037  Video by Sgt. James Garcia, 100th Mobile Public Affairs Detachment, via DVIDS (https://www.dvidshub.net/video/995037/3rd-brigade-engineer-battalion-1st-cavalry-division-conducts-bradley-night-fire-range).
+dvids/995367  Video by Cpl. Lilly Ekberg, 25th Infantry Division, via DVIDS (https://www.dvidshub.net/video/995367/tropic-lightning-soldiers-qualify-with-m7-next-generation-rifle).
+ffl/AK-47/C_19  Free Firearms SFX Library, AK-47/C_19 (CC0 1.0).
+ffl/AK-47/C_21  Free Firearms SFX Library, AK-47/C_21 (CC0 1.0).
+ffl/AK-47/C_25  Free Firearms SFX Library, AK-47/C_25 (CC0 1.0).
+ffl/AK-47/C_26  Free Firearms SFX Library, AK-47/C_26 (CC0 1.0).
+ffl/AK-47/C_27  Free Firearms SFX Library, AK-47/C_27 (CC0 1.0).
+ffl/AK-47/C_28  Free Firearms SFX Library, AK-47/C_28 (CC0 1.0).
+ffl/AK-47/C_29  Free Firearms SFX Library, AK-47/C_29 (CC0 1.0).
+ffl/AK-47/C_30  Free Firearms SFX Library, AK-47/C_30 (CC0 1.0).
+ffl/AK-47/C_50  Free Firearms SFX Library, AK-47/C_50 (CC0 1.0).
+ffl/AR-15/D_23  Free Firearms SFX Library, AR-15/D_23 (CC0 1.0).
+ffl/AR-15/D_25  Free Firearms SFX Library, AR-15/D_25 (CC0 1.0).
+ffl/AR-15/D_27  Free Firearms SFX Library, AR-15/D_27 (CC0 1.0).
+ffl/AR-15/D_28  Free Firearms SFX Library, AR-15/D_28 (CC0 1.0).
+ffl/AR-15/D_30  Free Firearms SFX Library, AR-15/D_30 (CC0 1.0).
+ffl/AR-15/D_31  Free Firearms SFX Library, AR-15/D_31 (CC0 1.0).
+ffl/AR-15/D_32  Free Firearms SFX Library, AR-15/D_32 (CC0 1.0).
+fs/146436  Dry grass rustling in the wind, in the desert of Chile. by felix.blume. CC0 1.0. https://freesound.org/people/felix.blume/sounds/146436/
+fs/569735  Gravel Stone Dirt Debris Falling Small 1 2 by Sheyvan. CC0 1.0. https://freesound.org/people/Sheyvan/sounds/569735/
+fs/569736  Gravel Stone Dirt Debris Falling Small 1 3 by Sheyvan. CC0 1.0. https://freesound.org/people/Sheyvan/sounds/569736/
+fs/569742  Gravel Stone Dirt Debris Falling Small 1 9 by Sheyvan. CC0 1.0. https://freesound.org/people/Sheyvan/sounds/569742/
+fs/569743  Gravel Stone Dirt Debris Falling Small 1 10 by Sheyvan. CC0 1.0. https://freesound.org/people/Sheyvan/sounds/569743/
+fs/569745  Gravel Stone Dirt Debris Falling Small 1 12 by Sheyvan. CC0 1.0. https://freesound.org/people/Sheyvan/sounds/569745/
+fs/569746  Gravel Stone Dirt Debris Falling Small 1 13 by Sheyvan. CC0 1.0. https://freesound.org/people/Sheyvan/sounds/569746/
+
+Vehicles, heavy weapons, building damage and quiet streets
+
+The collapse, slide and scatter banks reuse the credited falling-earth,
+rock, brick, board, plate and sheet recordings below. Beam and sheet
+bending tones are synthesized.
+
+Art/Street.tsv indexes the mono edits on Art/Street.wav. Times are relative
+to each named recording. Vehicle rows include the start of the passage in
+the original video. Edits were trimmed, levelled, filtered, layered and
+resampled for the game. The footage represents equipment classes.
+
+Abrams, 2S1, BMP, Bradley, M113, Stryker, HIMARS and convoy recordings
+supply running gear and engines. BM-21 salvos stand in for rocket racks.
+Direct fire layers TOW and Javelin launches with short rocket attacks.
+Smoke launchers use the filtered opening of those six tube recordings.
+Rocket hits combine the Range blasts with metal or falling dirt.
+Armour and Clank are original synthesized plate vibrations under recorded hits.
+Material impacts use recordings of the materials being struck or broken.
+
+U.S. government recordings via DVIDS • Public domain
+https://www.dvidshub.net/about/copyright
+
+dvids/343966  Romanian Tanks, Sgt. Ellis McDaniels. https://www.dvidshub.net/video/343966
+dvids/471173  Javelin missile launch, Maj. Randy Ready, 1st Armored Brigade Combat Team, 3rd Infantry Division. https://www.dvidshub.net/video/471173
+dvids/476299  Platinum Lion: Bulgarian BMP-23 range, Cpl. Kelly Byers. https://www.dvidshub.net/video/476299
+dvids/516353  JMTG-U Ukrainian 2S1 Howitzer B-Roll, 1st Lt. Kayla Christopher. Public domain. https://www.dvidshub.net/video/516353
+dvids/516356  BM-21 122 mm rocket launcher, 1st Lt. Kayla Christopher, 45th Infantry Brigade Combat Team. https://www.dvidshub.net/video/516356
+dvids/589150  Arctic Edge 18 Stryker Convoy Operations, Tech. Sgt. Jeffry Howerton. https://www.dvidshub.net/video/589150
+dvids/602148  TOW missile launch from a truck, Lt. Col. John Hall, 173rd Airborne Brigade. https://www.dvidshub.net/video/602148
+dvids/606615  Abrams 120 mm gun (tank flying the U.S. flag), Christian Marquardt, 7th Army Training Command. https://www.dvidshub.net/video/606615
+dvids/694412  SA 341 Gazelle Missile B-Roll, Lance Cpl. Gary Jayne III, 26th Marine Expeditionary Unit. Public domain. https://www.dvidshub.net/video/694412
+dvids/815108  Ukrainian and Moldovan soldiers practice insertion together at Rapid Trident 2021 (B-Roll), Sgt. Hayden Hallman and Spc. Preston Hammon, 22nd Mobile Public Affairs Detachment. Public domain. https://www.dvidshub.net/video/815108
+dvids/841404  3rd Infantry Division divests M113 Armored Personnel Carriers for military assistance to Ukraine, Pfc. Duke Edwards. https://www.dvidshub.net/video/841404
+dvids/843178  1st Air Cavalry Brigade exercises FARP readiness during Swift Response, Capt. Taylor Criswell, 1st Air Cavalry Brigade. Public domain. https://www.dvidshub.net/video/843178
+dvids/847453  Apache B-Roll, Capt. Frank Spatt. Public domain. https://www.dvidshub.net/video/847453
+dvids/855989  Javelin missile launch, Petty Officer 2nd Class Michael Flesch, U.S. Army Japan. https://www.dvidshub.net/video/855989
+dvids/868870  Javelin missile launch, Cpl. Hassanen Attabi, 3d Marine Division. https://www.dvidshub.net/video/868870
+dvids/893487  1-8 Cavalry Regiment Bradley crews conduct weapons qualification in Pabrade, Lithuania, Sgt. Cesar Salazar Jr. https://www.dvidshub.net/video/893487
+dvids/893525  Convoy Training, Senior Airman Brody Katka. https://www.dvidshub.net/video/893525
+dvids/909031  HIMARS crews launch rockets during live-fire exercise in Estonia, Staff Sgt. Oscar Gollaz. https://www.dvidshub.net/video/909031
+dvids/915110  Demolition charge, snow-covered range in Norway, Cpl. Rowdy Vanskike, II Marine Expeditionary Force. https://www.dvidshub.net/video/915110
+dvids/915240  Utah National Guard conducts live fire training at Camp Williams B-Roll, Robert Harnden, Utah National Guard Public Affairs. Public domain. https://www.dvidshub.net/video/915240
+dvids/916543  TOW missile launch from a Stryker, Spc. Andrew Clark, 22nd Mobile Public Affairs Detachment. https://www.dvidshub.net/video/916543
+dvids/931351  C4 demolition charge, Sgt. Hassani Ribera Soto, 113th Mobile Public Affairs Detachment. https://www.dvidshub.net/video/931351
+dvids/937656  Small charges set off on earth, Okinawa, Lance Cpl. Maksim Masloboev, Marine Corps Installations Pacific. https://www.dvidshub.net/video/937656
+dvids/962491  U.S. Soldiers conduct Abrams Live Fire Training in Bulgaria, Sgt. Kourtney Nunnery. https://www.dvidshub.net/video/962491
+dvids/985440  TOW missile launch from a truck, Lance Cpl. Victor Gurrola, 31st Marine Expeditionary Unit. https://www.dvidshub.net/video/985440
+dvids/990523  M1A2 Abrams 120 mm gun, Sgt. Marquis McCants, 1st Armored Division. https://www.dvidshub.net/video/990523
+dvids/994631  M242 25 mm cannon, Bradley, Sgt. Eric Allen, 100th Mobile Public Affairs Detachment. https://www.dvidshub.net/video/994631
+dvids/1020581  UH-1N Huey B roll, Senior Airman Mauricio Hidalgo. Public domain. https://www.dvidshub.net/video/1020581
+
+Freesound recordings • CC0 1.0 Universal
+https://creativecommons.org/publicdomain/zero/1.0/legalcode.en
+
+fs/61313  FlippantMoniker_Rattling_Sign.wav, FlippantMoniker. https://freesound.org/people/FlippantMoniker/sounds/61313/
+fs/328926  Rocks - hits, JoseDu. https://freesound.org/people/JoseDu/sounds/328926/
+fs/329525  FXLM drone quadrocopter flying close T01 xy, LudwigMueller. https://freesound.org/people/LudwigMueller/sounds/329525/
+fs/353907  Shovel_dirt, dr19. https://freesound.org/people/dr19/sounds/353907/
+fs/455758  Door wood old with inlaid glass close hard rattle or window pane shutter, kyles. https://freesound.org/people/kyles/sounds/455758/
+fs/524800  Shutters closing – 1, SamuelGremaud. https://freesound.org/people/SamuelGremaud/sounds/524800/
+fs/536763  Glass.ogg (from Craig Smith, G26-07 Windows Breaking), egomassive. https://freesound.org/people/egomassive/sounds/536763/
+fs/575263  Distant dog yelps barks 09.flac, TRP. https://freesound.org/people/TRP/sounds/575263/
+fs/585258  metal-multi-hits, lesaucisson. https://freesound.org/people/lesaucisson/sounds/585258/
+fs/587443  Scrap metal dropping / crashing, SamsterBirdies. https://freesound.org/people/SamsterBirdies/sounds/587443/
+fs/708769  wood board hitting, GustavoGE. https://freesound.org/people/GustavoGE/sounds/708769/
+fs/735273  bricks, mono832. https://freesound.org/people/mono832/sounds/735273/
+fs/843339  Concrete Breaks Several Denoised, loganzsound. https://freesound.org/people/loganzsound/sounds/843339/
+
+Camps and countryside • CC0 1.0 Universal
+https://creativecommons.org/publicdomain/zero/1.0/legalcode.en
+Filtered, levelled and faded or crossfaded. Times in seconds.
+Generator  10.30–35.97  Small Diesel Generator, H_Botha. https://freesound.org/people/H_Botha/sounds/764364/
+Canvas  4.39–6.80  Tent Fabric Blow in Light Wind, bmacphail. https://freesound.org/people/bmacphail/sounds/569538/
+Buzz  5.26–8.81  220531 Fly buzzing in window, short, R-07, TRP. https://freesound.org/people/TRP/sounds/717567/
+Hen  0–2.10  Hen cluck, Edo.pt2. https://commons.wikimedia.org/wiki/File:Hen_cluck.ogg
+Night  0.11–9.63  Seven separately timed and pitched chirps in stereo from Outdoors Night CricketsLoop, MrFossy. https://freesound.org/people/MrFossy/sounds/521843/
+Leaves  17.90–26.87  Dry beech leaves, MirandaER. https://freesound.org/people/MirandaER/sounds/793516/
+Pines  105.2–122.8  The creaking of pine trees in the wind, Walking.With.Microphones. https://freesound.org/people/Walking.With.Microphones/sounds/798280/
+Crows  0–4.04  crow, nigelcoop. https://freesound.org/people/nigelcoop/sounds/75162/
+Alarm  2.00–7.53  Siren Alarm Test - Far, Licorne_En_Fer. https://freesound.org/people/Licorne_En_Fer/sounds/772969/
+
+Snow0 to Snow5 are single steps at 14.05, 28.07, 35.25, 41.44, 52.67 and 73.29 s of footsteps boots normal semipacked crusty crunchy snow, kyles. https://freesound.org/people/kyles/sounds/451962/
+
+Long work by hand • CC0 1.0 Universal
+https://creativecommons.org/publicdomain/zero/1.0/legalcode.en
+Single sounds cut out, filtered, levelled and faded. Times in seconds.
+Dress0 to Dress5  0.76, 1.52, 5.89, 9.68, 11.81 and 23.61  Cloth Rustle 2, zazz.sound.design. https://freesound.org/people/zazz.sound.design/sounds/435290/
+Pouch0  1.32  Velcro, WeeJee_vdH. https://freesound.org/people/WeeJee_vdH/sounds/267713/
+Pouch1, Strap0 and Strap1  7.79, 11.72 and 7.03  Velcro Strap, alex132024. https://freesound.org/people/alex132024/sounds/853556/
+Ratchet0 to Ratchet4  26.85, 31.80, 33.46, 45.27 and 52.80  Ratchet Wrench, Groovy_Studio. https://freesound.org/people/Groovy_Studio/sounds/717429/
+Clank0 to Clank3  2.60, 3.67, 8.09 and 13.56  wrench_impacts, Mihacappy. https://freesound.org/people/Mihacappy/sounds/835174/
+Clank4 and Clank5  6.55 and 8.23  wrenches_thrown_or_dropped, vibe_crc. https://freesound.org/people/vibe_crc/sounds/59323/
+Sheet0 and Sheet1  3.01 and 5.07  Dropping sheet metal, SamsterBirdies. https://freesound.org/people/SamsterBirdies/sounds/587442/
+Sheet2 to Sheet5  14.20, 20.61, 32.06 and 53.67  metal sheet drop on pile, kyles. https://freesound.org/people/kyles/sounds/453349/
+
+Work uses the case catches from the game’s Bolt takes. Murmur is filtered noise
+and synthetic vocal resonances, with no recording of a speaker.
+
+Reload contacts • U.S. government work, public domain via DVIDS
+https://www.dvidshub.net/about/copyright
+MagazineOut, MagazineIn and Charge are shortened, layered and filtered
+handling sounds from the M249 and M240B. They stand in for other feeds.
+dvids/999843  Video by Lance Cpl. Brady Hathaway, 2nd Marine Logistics Group. https://www.dvidshub.net/video/999843/2nd-maintenance-battalion-live-fire-machine-gun-range
+dvids/1008681 and dvids/944298  See the M240B recordings credited above.

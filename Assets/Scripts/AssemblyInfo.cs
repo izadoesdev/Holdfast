@@ -1,3 +1,6 @@
-#if UNITY_EDITOR
-[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Assembly-CSharp-Editor")]
-#endif
+using System.Runtime.CompilerServices;
+
+// The start, the scenarios and the editor's checks see the game. It sees none of them.
+[assembly: InternalsVisibleTo("Assembly-CSharp")]
+[assembly: InternalsVisibleTo("Siltline.Checks")]
+[assembly: InternalsVisibleTo("Assembly-CSharp-Editor")]

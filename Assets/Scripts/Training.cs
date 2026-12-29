@@ -1,302 +1,293 @@
-using System.Collections.Generic;
 using UnityEngine;
 
 namespace Siltline
 {
-    // Local guidance only. A lesson observes the same field and command
-    // receipts as the player, and never submits an order of its own.
+    // The guided battle. What happens in the battle finishes a lesson, never a click on its card, and nothing here
+    // gives the player's army an order. The card has the words and the marks.
     internal sealed class Training
     {
-        internal enum Step { Look, Select, Move, Recruit, Build, Reports, Capture, Done }
-        internal const int FindSquad=4, RetrySkipped=5, ViewObjective=6;
-        const string Key="TrainingSteps";
+        internal enum Step { Look, Select, Move, Recruit, House, Score, Tank, Supply, Done }
+        // What a button of the card or the guide asks for. From First on, the lesson to go to.
+        internal const int Resume=0, Replay=1, Skip=2, Leave=3, Show=4, Hurry=5, Dismiss=6, First=10;
         internal const string SoloOnly="Training is available in solo battles only.";
-        readonly FieldGame play;
-        int mask;
-        bool running;
-        float confirmationLeft;
-        internal Step Lesson => (Step)Current;
-        bool Towns => play.AtTitle || play.Game.Rules.Towns;
+        const string Key="TrainingStep";
+        // Seconds to read the four words of a finished lesson, at 238 words a minute.
+        const float Nod=1.2f;
+        // How long into any other battle its opening line may stand, in seconds.
+        const int OpeningSeconds=180;
 
+        readonly FieldGame play;
+        Skirmish.Ambush ambush;
+        Skirmish.TankGlimpse glimpse;
+        bool running, hurried, sent, metEnemy;
+        Vector2 focus;
+        float praise, reading;
+        int blocked, blockedAt, looked;
+
+        internal Step Lesson { get; private set; }
+        internal int Completed => (int)Lesson;
+        internal int Count => (int)Step.Done;
         internal bool Available => play.Lan.Stage==LanStage.Idle;
         internal bool Active => running && Available;
-        internal bool Finished => confirmationLeft>0 && Available;
-        internal string Confirmation => HasSkipped ? "Skipped steps saved. Retry from F1 → Training." :
-            Towns ? "Training complete. Hold towns to score." : "Training complete. Keep playing.";
-        internal string BattleResult { get; private set; }
-        internal bool HasSkipped => mask>>16!=0;
-        internal bool LearningBuild => Active && Lesson==Step.Build;
-        internal int Count => (int)Step.Done;
-        internal int Completed { get; private set; }
-        internal int Current { get; private set; }
-        // Leave a gap so old saves keep the same bits for radio and capture.
-        const int RetiredStep=5;
-        static int Bit(int step) => 1<<(step<RetiredStep ? step : step+1);
-        internal bool Complete(int step) => (mask & Bit(step))!=0;
-        internal bool Skipped(int step) => (mask & (Bit(step)<<16))!=0;
+        // This battle was made for the lessons. It stays so when they are over.
+        internal bool Guided => ambush!=null;
+        // The card still shows the lesson before this one, with its tick.
+        internal bool Praising => praise>0;
+        internal bool Panned { get; private set; }
+        internal bool Zoomed { get; private set; }
+        internal bool ScoreSeen { get; private set; }
 
         internal Training(FieldGame play)
         {
             this.play=play;
-            Read(SavedOptions.Read(Key,0) & ~((1<<RetiredStep) | (1<<(RetiredStep+16))));
+            Lesson=(Step)Mathf.Clamp(SavedOptions.Read(Key,0),0,Count);
         }
 
-        void Read(int value)
-        {
-            mask=value;
-            Completed=0;
-            Current=Count;
-            for (int i=0;i<Count;i++)
-                if (Complete(i)) ++Completed;
-                else if (Current==Count) Current=i;
-        }
-
-        void Save(int value)
-        {
-            Read(value);
-            SavedOptions.Write(Key,mask);
-            SavedOptions.Save();
-        }
-
-        internal void Clear(bool skippedOnly=false)
-        {
-            End();
-            Save(skippedOnly ? mask & ~(mask>>16) & 0xffff : 0);
-        }
+        // The enemy is one whose tank every army's launcher team stops in about a minute (docs/FORMULAS.md).
+        internal static MatchRules Rules(Faction army) => new(BattleMode.TownControl,rival:Difficulty.Easy,
+            alderFaction:army,thornFaction:army==Faction.FreeTowns ? Faction.Frontier : Faction.FreeTowns);
 
         internal void Start()
         {
-            if (running || !Available || Current==Count) return;
+            if (!Available) return;
+            if (!Guided) Lay();
             running=true;
-            focus=play.Rig.Focus;
-            Panned=Zoomed=false;
-            if (!Complete((int)Step.Select)) preselected.UnionWith(play.Selection);
+            Go(Lesson);
         }
 
-        internal void End(bool victory=false)
+        void Lay() => ambush=new Skirmish.Ambush(play.Game,play.Game.Towns[0]);
+
+        internal void Stop()
         {
             running=false;
-            preselected.Clear();
-            confirmationLeft=0;
-            if (!victory || !Available) BattleResult=null;
+            Slow();
         }
 
-        internal void Skip()
+        // The battle is over or goes away.
+        internal void End()
         {
-            if (Active) FinishStep(Lesson,skipped:true);
+            running=hurried=sent=metEnemy=false;
+            ambush=null;
+            glimpse=null;
         }
 
-        void FinishStep(Step step,bool skipped=false)
+        internal void Go(Step step)
         {
-            // Credit early actions once. Read keeps the first unfinished step current.
-            int index=(int)step;
-            if (Complete(index)) return;
-            // The lower bits record progress, the upper bits distinguish skips.
-            int prior=Current;
-            int bit=Bit(index);
-            Save(mask | bit | (skipped ? bit<<16 : 0));
-            Debug.Assert(Complete(index) && (index==prior ? Current>prior : Current==prior),
-                "Completing a later lesson must leave the first unfinished lesson active.");
-            if (Current==Count)
+            // A lesson with the tank needs one that still drives.
+            if (step<=Step.Tank && ambush is { Stopped: true }) Lay();
+            Lesson=step;
+            Panned=Zoomed=ScoreSeen=false;
+            praise=0;
+            blocked=looked=0;
+            // Two lines stay as long as two messages.
+            reading=2*play.Prefs.Notices.Value;
+            if (play.Rig!=null) focus=play.Rig.Focus;
+            SavedOptions.Write(Key,(int)step);
+            SavedOptions.Save();
+        }
+
+        // On to the next lesson that needs nothing from this one.
+        internal void Pass()
+        {
+            // The score and the tank only have to be read. Then the lesson is done, not skipped.
+            if (ToRead) { reading=0; return; }
+            Go(Lesson switch
             {
-                running=false;
-                BattleResult=HasSkipped ? "Training ended with skipped steps." : "Training complete.";
-                confirmationLeft=5;
+                Step.Select => Step.Recruit,
+                Step.Recruit => Step.Score,
+                Step.Done => Step.Done,
+                _ => Lesson+1
+            });
+        }
+
+        // Time runs fast until the wait on the card is over.
+        internal void Rush()
+        {
+            hurried=true;
+            play.Act(Action.Speed,FieldGame.MaxSpeed);
+        }
+
+        void Slow()
+        {
+            if (hurried) play.Act(Action.Speed,1);
+            hurried=false;
+        }
+
+        internal void Update(float dt)
+        {
+            if (play.Menu!=Panel.Field || play.Game.Winner!=0) return;
+            if (Opening!=Cue.None) Begin();
+            if (!Guided) return;
+            ambush.Step();
+            glimpse?.Step();
+            if (!Active) return;
+            // The house can fall. Another one has to do, or none is left that sees the road.
+            if (Lesson<=Step.Tank && !ambush.Stopped && House is { Collapsed: true }) Lay();
+            if (!play.Display.LessonWaits) Slow();
+            if (Praising) praise-=dt;
+            else if (Finished(dt))
+            {
+                if (Lesson==Step.Done) { running=false; return; }
+                Go(Lesson+1);
+                praise=Nod;
             }
         }
 
-        internal string Title(int step) => (Step)step switch
-        {
-            Step.Look => "Move the camera",
-            Step.Select => "Pick a squad",
-            Step.Move => "Give a move order",
-            Step.Recruit => "Recruit a squad",
-            Step.Build => "Draw a trench",
-            Step.Reports => "Check the radio",
-            Step.Capture => Towns ? "Control a town" : play.Game.Rules.Mode switch
-            {
-                BattleMode.Breakthrough=>"Open a route",
-                BattleMode.Holdout=>"Bring a group home",
-                _=>"Take headquarters"
-            },
-            _ => null
-        };
-
-        internal string Detail(int step) => (Step)step switch
-        {
-            Step.Look => "Pan with WASD. Zoom with the wheel or + / −.",
-            Step.Select => "Click a squad badge or open the stacked Units icon.",
-            Step.Move => Towns ? "Right-click a town beside the score." : "Right-click open ground near your squad.",
-            Step.Recruit => "Press R for Infantry, then 1 for a squad.",
-            Step.Build => "Press T and drag near your base. Release on green.",
-            Step.Reports => "Press L to open Radio.",
-            Step.Capture => Towns ? Town.CaptureRule :
-                play.Game.Rules.ObjectiveFor(play.Game.Viewer,play.Game.Map.Layout),
-            _ => null
-        };
-
-        internal string Progress(int step)
-        {
-            if (step!=Current || !Active) return null;
-            if (play.Display.ExpandedMap && Lesson==Step.Look)
-                return "Press M to return to the field.";
-            if (play.Mode!=Tool.Select && Lesson is Step.Select or Step.Move or Step.Capture)
-                return "Press Esc to cancel the current tool.";
-            return Lesson switch
-            {
-                Step.Look => Panned ? "Pan complete. Zoom next." : Zoomed ? "Zoom complete. Pan next." : "Home returns to base.",
-                Step.Select => HasUnit ? "You can click the same squad again." : "Combat infantry can take and hold ground.",
-                Step.Move => HasUnit ? "The dotted line shows your order." : "Select an available unit first.",
-                Step.Recruit => play.Display.RecruitProgress(),
-                Step.Build => play.Mode==Tool.Build && play.Construction==Works.Trench ?
-                    "Drag on clear ground. Esc cancels." : "Your excavator digs it for free.",
-                Step.Reports => "Click a report with a grid reference to go there.",
-                Step.Capture => play.Paused ? "Space resumes the battle." : "Support can defend. Combat infantry capture.",
-                _ => null
-            };
-        }
-
-        internal bool HasUnit
+        // The two things that get a battle without lessons going: people into the first town, then the first reinforcement.
+        internal enum Cue { None, Town, Recruit }
+        internal Cue Opening
         {
             get
             {
-                foreach (var unit in play.Selection)
-                    if (play.Game.CanOrder(unit) && (Lesson==Step.Move || unit.Stats.Human)) return true;
-                return false;
+                if (!Available || Active || play.Watching || metEnemy || play.Game.Seconds>=OpeningSeconds) return Cue.None;
+                // Losing sight doesn't make this the opening again. Keep the preference for the next battle.
+                var desk=play.Game.OwnDesk;
+                metEnemy=desk.Contacts.Count>0 || desk.Units.Exists(static g=>g.Contact || g.UnderFire || g.LastFireReport>=0);
+                return metEnemy || !play.Prefs.Tips.Enabled ? Cue.None : sent ? Cue.Recruit : Cue.Town;
             }
         }
 
-        // Choose from the player's roster. A later roll call can remove the suggestion.
-        internal Group SuggestedSquad()
-        {
-            Group available=null;
-            int target=Lesson==Step.Capture && Towns ? Flag().index : -1;
-            foreach (var unit in play.Game.OwnDesk.Units)
-            {
-                if (!unit.Stats.Human || unit.ReportedAt<0 || !play.Game.CanOrder(unit)) continue;
-                if (target>=0 && Committed(unit,play.Game.Towns[target])) continue;
-                if (unit.Role==Role.Line && !unit.Busy) return unit;
-                if (available==null || available.Busy && !unit.Busy) available=unit;
-            }
-            return available;
-        }
-
-        internal static bool Committed(Group unit,Town town) => unit.Stats.Human && unit.Ready &&
-            unit.Riding==null && town.Contains(unit.Pending || unit.EnRoute ? unit.Destination : unit.Position);
-
-        // Follow a player's actual destination before suggesting an unclaimed town.
-        // Only public capture state and friendly order receipts are visible here.
-        internal bool Claiming(Town town) =>
-            Lesson==Step.Capture && !town.Contested && play.View.Observe(town).Claim is { Receding:false } claim &&
-            claim.Claimant==play.Game.Viewer;
-
-        internal (int index,Group moving) Flag()
+        void Begin()
         {
             var game=play.Game;
-            var towns=game.Towns;
-            int best=-1;
-            Group moving=null;
-            for (int i=0;i<towns.Count;i++)
+            sent|=game.Rules.Towns ? Sent : game.OwnDesk.Units.Exists(static g=>g.Stats.CanCapture && g.Issued>0);
+            if (sent && (game.Own.Count>game.OpeningCount || game.Own.Queue.Exists(static order=>order.Request==null && order.Destination==null)))
+                DropCue();
+        }
+
+        // Whoever has done both, or doesn't want to be told, isn't told again. The settings bring the line back.
+        internal void DropCue()
+        {
+            play.Prefs.Tips.Choose(0);
+            SavedOptions.Save();
+        }
+
+        bool Finished(float dt)
+        {
+            var game=play.Game;
+            switch (Lesson)
             {
-                var town=towns[i];
-                if (town.Owner==game.Viewer) continue;
-                if (Lesson==Step.Capture)
+                case Step.Look:
+                    var rig=play.Rig;
+                    Panned|=rig.Steered && rig.Focus!=focus;
+                    Zoomed|=rig.ManuallyZoomed;
+                    focus=rig.Focus;
+                    return Panned && Zoomed;
+                case Step.Select: return play.HasCombatInfantry || Marching().squad!=null;
+                case Step.Move:
+                    if (!Sent) return false;
+                    // On the way they see what the next two lessons are for.
+                    glimpse??=new Skirmish.TankGlimpse(game,ambush);
+                    return Sighted ? (reading-=dt)<=0 : glimpse.Over;
+                case Step.Recruit: return Team!=null || Ordered(Weapon)!=null;
+                case Step.House: return House==null || Posted;
+                case Step.Score:
+                    ScoreSeen|=play.Display.ScoreOpen;
+                    return ScoreSeen && (reading-=dt)<=0;
+                case Step.Tank:
+                    if (House==null || ambush.Stopped) return true;
+                    if (!Posted) return false;
+                    var gunner=Gunner(Team);
+                    if (ambush.Tank==null)
+                    {
+                        if (gunner.AtPost) ambush.Send();
+                    }
+                    else if (game.Ticks-looked>=10)
+                    {
+                        looked=game.Ticks;
+                        if (ambush.Masked(gunner)) { ++blocked; blockedAt=game.Ticks; }
+                    }
+                    return false;
+                case Step.Supply:
+                    foreach (var g in game.OwnDesk.Units) if (g.Supply is { Target: not null }) return true;
+                    return false;
+                default: return (reading-=dt)<=0;
+            }
+        }
+
+        // Three seconds of holding fire because of our own people, and the last look at them is fresh.
+        internal bool Blocked => blocked>=6 && play.Game.Ticks-blockedAt<6*Production.TicksPerSecond;
+
+        internal static Profile Weapon => Profile.Orders[(int)Role.AntiArmor];
+        internal Structure House => ambush.House;
+        // The squads on their way to the first town have reported the enemy's tank.
+        internal bool Sighted => glimpse is { Reported: true };
+        internal Sighting? Glimpsed => glimpse?.Report;
+        internal Section Distant => glimpse?.Tank;
+        internal bool ToRead => ScoreSeen || Lesson==Step.Move && Sighted && Sent;
+        // As many squads as the town takes have their order.
+        bool Sent => Marching() is { squad: not null, more: false };
+        internal Section Tank => ambush.Tank;
+
+        // The street of a town a squad holds or is on its way to.
+        internal static int Street(Group g,Town town) =>
+            g.Stats.CanCapture && g.Ready ? town.BlockAt(g.Pending || g.EnRoute ? g.Destination : g.Position) : -1;
+
+        // The town the player's infantry goes for, first one that is not theirs yet, and whether it takes a squad in
+        // another street as well. Before anybody goes it is the first town.
+        internal (int town,Group squad,bool more) Marching()
+        {
+            (int town,Group squad,bool more) found=default;
+            var game=play.Game;
+            for (int i=0;i<game.Towns.Count;i++)
+            {
+                var town=game.Towns[i];
+                Group first=null;
+                int streets=0;
+                foreach (var g in game.OwnDesk.Units)
                 {
-                    if (Claiming(town) || play.View.Observe(town).Held(game.Viewer)>0) return (i,null);
-                    if (moving!=null) continue;
-                    foreach (var unit in game.OwnDesk.Units)
-                        if (unit.Stats.Human && game.CanOrder(unit) && unit.Order==Intent.Move &&
-                            (unit.Pending || unit.EnRoute) && town.Contains(unit.Destination))
-                        {
-                            moving=unit;
-                            best=i;
-                            break;
-                        }
+                    int street=Street(g,town);
+                    if (street<0) continue;
+                    first??=g;
+                    streets|=1<<street;
                 }
-                if (moving!=null) continue;
-                if (best<0 || !town.Contested && towns[best].Contested ||
-                    town.Contested==towns[best].Contested && town.Owner==0 && towns[best].Owner!=0) best=i;
+                bool theirs=town.Owner==game.Viewer;
+                if (first==null && (i>0 || theirs)) continue;
+                bool more=!theirs && (streets&(streets-1))==0 && play.View.Observe(town).Required(game.Viewer)>1;
+                if (first!=null && !theirs) return (i,first,more);
+                found=(i,first,more);
             }
-            return (best,moving);
+            return found;
         }
 
-        internal bool Panned { get; private set; }
-        internal bool Zoomed { get; private set; }
-        Vector2 focus;
-        readonly HashSet<Group> preselected=new();
-
-        // A deliberate tap can pick the same squad we started with.
-        internal void Picked(Group group)
+        // The next squad for that town: riflemen who are not on their way there, the nearest first.
+        internal Group Squad
         {
-            if (Active && HasUnit) preselected.Remove(group);
-        }
-
-        // Boarding replaces the selected passengers with their transport.
-        internal void SelectionPruned(Group group)
-        {
-            if (preselected.Remove(group) && group.Riding is Group vehicle && play.Game.CanOrder(vehicle))
-                preselected.Add(vehicle);
-        }
-
-        bool SelectionChanged()
-        {
-            // Selection holds each squad once, regardless of selection order.
-            if (preselected.Count!=play.Selection.Count) return true;
-            foreach (var unit in play.Selection)
-                if (!preselected.Contains(unit)) return true;
-            return false;
-        }
-
-        bool HoldsObjective()
-        {
-            var game=play.Game;
-            if (game.Rules.Mode==BattleMode.Holdout) return game.Evacuated>0;
-            if (game.Rules.Mode==BattleMode.Breakthrough) return game.RouteOpen;
-            if (!Towns) return play.View.RivalSiteTaken(0);
-            var towns=game.Towns;
-            for (int i=0;i<towns.Count;i++) if (towns[i].Income==game.Viewer) return true;
-            return false;
-        }
-
-        internal void Update()
-        {
-            if (Finished && play.Display.ShowsTraining) confirmationLeft-=Time.unscaledDeltaTime;
-            if (!Active || play.Menu!=Panel.Field || play.Game.Winner==-play.Game.Viewer) return;
-            if (play.Display.Dispatches) FinishStep(Step.Reports);
-            if (!Complete((int)Step.Select))
+            get
             {
-                if (play.First==null) preselected.Clear();
-                else if (SelectionChanged() && HasUnit) FinishStep(Step.Select);
+                Group squad=null;
+                var town=play.Game.Towns[Marching().town];
+                foreach (var g in play.Game.OwnDesk.Units)
+                    if (g.Role==Role.Line && play.Game.CanOrder(g) && Street(g,town)<0 && (squad==null ||
+                        (g.Position-town.Center).sqrMagnitude<(squad.Position-town.Center).sqrMagnitude)) squad=g;
+                return squad;
             }
-            if (Lesson==Step.Look)
+        }
+
+        // The launcher team whose gunner can still fire, first the one sent to the house.
+        internal Group Team
+        {
+            get
             {
-                var rig=play.Rig;
-                Panned|=rig.Steered && rig.Focus!=focus;
-                Zoomed|=rig.ManuallyZoomed;
-                focus=rig.Focus;
-                if (Panned && Zoomed) FinishStep(Step.Look);
+                Group team=null;
+                foreach (var g in play.Game.OwnDesk.Units)
+                    if (g.Role==Role.AntiArmor && play.Game.CanOrder(g) && Gunner(g)!=null &&
+                        (team==null || g.Target==House?.Id)) team=g;
+                return team;
             }
-            if (Lesson==Step.Capture && HoldsObjective()) FinishStep(Step.Capture);
         }
 
-        internal void VisitedReport()
-        {
-            if (Active) FinishStep(Step.Reports);
-        }
+        internal Person Gunner(Group team) =>
+            System.Array.Find(play.Game.Sections(team.Side)[team.Id].People,static p=>p.Launcher && p.Mobile);
 
-        // Regroup also issues Move requests. Only a destination chosen by the player counts.
-        internal void Moved()
-        {
-            if (Active) FinishStep(Step.Move);
-        }
+        // The team has its order for a house that looks down the road.
+        internal bool Posted => Team is { Target:>=0 } team && ambush.Accept(play.Game.Map.Structures[team.Target]);
 
-        internal void Accepted(in BattleOrder order)
+        internal Production Ordered(Profile unit)
         {
-            switch (order.Kind)
-            {
-                case Request.Recruit when order.Value==(int)Role.Line: FinishStep(Step.Recruit); break;
-                case Request.Commission when order.Value==(int)Works.Trench: FinishStep(Step.Build); break;
-            }
+            foreach (var order in play.Game.Own.Queue)
+                if (order.Stats==unit && order.Request==null && order.Destination==null) return order;
+            return null;
         }
     }
 }

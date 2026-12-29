@@ -5,11 +5,21 @@ namespace Siltline
     // Reusable field mix, independent of the UI radio and simulation RNG.
     internal sealed class FieldAmbience
     {
-        internal enum Sound { Wind, Clearing, Song, Feed, Iris, Rain }
+        internal enum Sound { Clearing, Song, Feed, Iris }
         const float TrillStart=.49f;
-        readonly FieldVoice wind, clearing, song, feed, rain;
+        readonly FieldVoice clearing, song, feed;
+        readonly FieldVoice breeze, power, activity, habitat, village;
+        readonly AudioClip birds, crows=Clip("Crows"), leaves=Clip("Leaves"), pines=Clip("Pines"), crickets=Clip("Night"),
+            fly=Clip("Buzz"), hen=Clip("Hen"), alarm=Clip("Alarm"), canvas=Clip("Canvas"),
+            work=Clip("Work"), murmur=Clip("Murmur");
         internal readonly AudioClip Iris;
-        public readonly FieldAcoustics Ear=new();
+        static AudioClip Clip(string name) => Resources.Load<AudioClip>("Field/Quiet/"+name);
+        Vector3 villageAt;
+        float nextVillage, nextWork=1.7f;
+        int chore, visit;
+        readonly System.Random pauses=new(1865);
+        float Vary() => (float)pauses.NextDouble();
+        public readonly FieldAcoustics Ear=new() { Listening=new(AudioSettings.outputSampleRate) };
         public readonly FieldFoley Foley;
         const int Cell=16;
         FieldSize size;
@@ -17,6 +27,7 @@ namespace Siltline
         Vector3[] perches;
         Vector3 clearingAt, songAt;
         FieldAcoustics.Path breezePath;
+        float wind;
         float nextSong;
         int phrase;
         int heard;
@@ -26,21 +37,31 @@ namespace Siltline
         {
             FieldVoice Source(Sound sound,int seconds)
             {
-                var voice=new FieldVoice(owner,sound.ToString());
+                var voice=new FieldVoice(owner,sound.ToString(),Ear);
                 voice.Source.loop=Loop(sound);
                 voice.Source.clip=Synthesize(sound,seconds);
                 return voice;
             }
-            wind=Source(Sound.Wind,9);
-            rain=Source(Sound.Rain,6);
             clearing=Source(Sound.Clearing,1);
             song=Source(Sound.Song,1);
             feed=Source(Sound.Feed,4);
+            birds=song.Source.clip;
+            habitat=new FieldVoice(owner,"Canopy",Ear);
+            habitat.Source.loop=true;
+            village=new FieldVoice(owner,"Village",Ear);
+            // These three sources survive a map load, even while the field clock is paused.
+            breeze=new FieldVoice(owner,"Camp wind",Ear);
+            power=new FieldVoice(owner,"Generator",Ear);
+            activity=new FieldVoice(owner,"Camp work",Ear);
+            breeze.Source.ignoreListenerPause=power.Source.ignoreListenerPause=activity.Source.ignoreListenerPause=true;
+            breeze.Source.loop=power.Source.loop=true;
+            breeze.Source.clip=Resources.Load<AudioClip>("Field/ValleyWind");
+            power.Source.clip=Clip("Generator");
             Iris=Synthesize(Sound.Iris,.16f);
             Foley=new FieldFoley(owner,Ear);
         }
 
-        static bool Loop(Sound kind) => kind is Sound.Wind or Sound.Feed or Sound.Rain;
+        static bool Loop(Sound kind) => kind==Sound.Feed;
 
         internal static AudioClip Synthesize(Sound kind,float seconds)
         {
@@ -48,7 +69,7 @@ namespace Siltline
             const int rate=22050, blend=rate/4;
             var samples=new float[(int)(seconds*rate)];
             var random=new System.Random(217+(int)seconds);
-            float bass=0,mid=0,high=0,flutter=0,angle=0,drop=0;
+            float bass=0,mid=0,high=0,flutter=0,angle=0;
             for (int i=0;i<samples.Length+(loop ? blend : 0);i++)
             {
                 float t=(float)i/rate;
@@ -58,14 +79,7 @@ namespace Siltline
                 high+=(noise-high)*.5f;
                 flutter+=(noise-flutter)*.0009f;
                 float sound;
-                if (kind==Sound.Rain)
-                {
-                    // Brief bright drops over the softer wash of many distant ones.
-                    drop*=.99f;
-                    if (random.NextDouble()<.002) drop=.15f+.62f*Mathf.Abs(noise);
-                    sound=(mid-bass)*.24f+(high-mid)*(.11f+.46f*drop)+(noise-high)*.08f*drop;
-                }
-                else if (kind==Sound.Feed)
+                if (kind==Sound.Feed)
                 {
                     // Two soft beating harmonics under the wind. The same
                     // loop continues across zoom and palette changes.
@@ -95,7 +109,7 @@ namespace Siltline
                     sound=(Mathf.Sin(angle)+.084f*Mathf.Sin(angle*2))*env*env*
                         Mathf.Clamp01((.96f-t)*4)*.38f;
                 }
-                else if (!loop)
+                else
                 {
                     // Two snaps, a low impact and the trailing leaf rustle.
                     float snap=t<.14f ? t : t-.14f;
@@ -104,8 +118,6 @@ namespace Siltline
                         .19f*Mathf.Sin(461*snap)*Mathf.Exp(-snap*19);
                     sound*=Mathf.Clamp01((1-t)*15);
                 }
-                else
-                    sound=(bass*.84f+mid*.13f+(high-mid)*.038f)*(.81f+flutter*5);
                 // Crossfade the continuation into the start to avoid loop clicks.
                 int j=i%samples.Length;
                 samples[j]=i<samples.Length ? sound : Mathf.Lerp(sound,samples[j],(float)j/blend);
@@ -124,6 +136,12 @@ namespace Siltline
             Stop();
             phrase=0;
             nextSong=3;
+            nextVillage=5;
+            visit=0;
+            villageAt=default;
+            bool salt=map.Layout.Land.Desert;
+            habitat.Source.clip=salt ? crickets : map.Layout.Land.Celsius<0 ? pines : leaves;
+            song.Source.clip=salt ? birds : crows;
             songAt=clearingAt=default;
             // One real tree per patch; no prop search during play. Pre-built
             // yards should neither sing from a removed tree nor replay its fall.
@@ -141,8 +159,8 @@ namespace Siltline
 
         void Stop()
         {
-            wind.Source.Stop();
-            rain.Source.Stop();
+            habitat.Source.Stop();
+            village.Source.Stop();
             clearing.Source.Stop();
             song.Source.Stop();
             feed.Source.Stop();
@@ -157,8 +175,9 @@ namespace Siltline
             perches[cell]=default;
         }
 
-        bool Perch(Vector2 at)
+        bool Perch(Vector2 at,out Vector3 perch,bool calling=false)
         {
+            perch=default;
             int col=(int)at.x/Cell,row=(int)at.y/Cell;
             var aim=at+new Vector2(Mathf.Cos(phrase*2.32f),Mathf.Sin(phrase*2.32f))*9;
             float best=float.MaxValue;
@@ -168,9 +187,9 @@ namespace Siltline
                 var p=perches[z*Columns+x];
                 if (p==Vector3.zero || (p.Ground()-at).sqrMagnitude>=36*36) continue;
                 float cost=(p.Ground()-aim).sqrMagnitude;
-                if (cost>=best) continue;
+                if (cost>=best || calling && Ear.Trace(p).Gain<.8f) continue;
                 best=cost;
-                songAt=p;
+                perch=p;
             }
             return best<float.MaxValue;
         }
@@ -183,7 +202,7 @@ namespace Siltline
             if (playing) return;
             // Re-enter a shower where the running loop would be.
             var clip=source.clip;
-            source.volume=0;
+            voice.Level(0);
             source.timeSamples=(int)(AudioSettings.dspTime*clip.frequency%clip.samples);
             source.Play();
         }
@@ -200,12 +219,124 @@ namespace Siltline
             if (start) voice.Source.Play();
         }
 
-        // The roof still carries a muted patter even when the ground is dry.
-        // Soil moisture and standing water outlast a shower and make no sound.
-        internal static (float gain,float cutoff) RainMix(Color sky,Color ground,float near,float volume) =>
-            ((.055f*sky.r+.11f*ground.r)*near*volume,ground.r>0 ? Mathf.Lerp(3000,9600,near) : 1450);
+        // A loading screen has no world to listen through. Keep the camp running
+        // there, then let the actual field (or the quiet after the result) take over.
+        public void Passage(Panel panel,Faction army,Skirmish game,bool muted,bool talking,FieldView view=null)
+        {
+            bool title=panel is Panel.Main or Panel.Loading;
+            if (title || panel==Panel.Report && AudioListener.pause) Ear.Listening.Rest(FilmTime.Step);
+            bool field=panel==Panel.Field && game!=null && !Ear.Silent && !AudioListener.pause;
+            float volume=muted || FieldAudio.MasterVolume<=0 ? 0 : FieldAudio.EffectsVolume;
+            float dt=FilmTime.Step;
+            var home=field ? game.Own : null;
+            if (home!=null) army=home.Faction;
+            bool camp=home!=null && home.Sites[0].Powered && Ear.Detailed &&
+                (home.Yard-Ear.Focus).sqrMagnitude<105*105;
+            float engineLevel=(field && Ear.Firing ? .061f : .09f)*Camp("Power",out var pan,out var cutoff);
+            if (!camp && field && Ear.Detailed && game.Map.Layout.Land.Desert &&
+                Landscape.DaylightFactor>0 && Ear.StreetPoint(.38f,out var engine))
+            {
+                var path=Ear.Trace(engine);
+                engineLevel=.026f*path.Gain*Ear.Detail*Landscape.DaylightFactor*
+                    Mathf.InverseLerp(46,8,(engine.Ground()-Ear.Focus).magnitude);
+                pan=path.Pan;
+                cutoff=Mathf.Min(path.Cutoff,1550);
+            }
+            // Keep one valley wind loop and its sample position across all four screens.
+            float air=title ? .054f : panel==Panel.Report ? .05f : field ? wind : 0;
+            Fade(breeze,air,field ? breezePath.Pan*.24f : -.08f,field ? breezePath.Cutoff : 5600);
+            if (field) breeze.Source.volume*=Ear.Background*Ear.Aside;
+            power.Source.pitch=army switch { Faction.Frontier=>.89f,Faction.China=>1.06f,Faction.FreeTowns=>1.15f,Faction.Union=>1 };
+            Fade(power,engineLevel,pan,cutoff);
+            bool busy=title || camp && !Ear.Startled && !talking;
+            if (busy && volume>0) nextWork-=dt;
+            if (busy && volume>0 && nextWork<=0 && !activity.Source.isPlaying)
+            {
+                var sound=(chore++%3) switch { 0=>canvas,1=>work,_=>murmur };
+                nextWork=(title ? 4 : 8)+Vary()*5;
+                activity.Source.clip=sound;
+                activity.Level(0);
+                activity.Source.pitch=.91f+.18f*Vary();
+                activity.Source.Play();
+            }
+            if (activity.Source.isPlaying)
+            {
+                var sound=activity.Source.clip;
+                float gain=sound==murmur ? .031f : sound==canvas ? .069f : .056f;
+                string model=sound==murmur ? "Power" : sound==canvas ?
+                    army switch { Faction.FreeTowns=>"Awning",Faction.China=>"Section",Faction.Union or Faction.Frontier=>"Shelter" } :
+                    army switch { Faction.FreeTowns=>"Hearth",Faction.Frontier=>"Kitchen",Faction.Union or Faction.China=>"Pallet" };
+                float level=Camp(model,out var side,out var hz);
+                activity.Set(busy ? gain*level*volume : 0,title ? sound==canvas ? -.36f : .38f : side,hz,false);
+            }
 
-        internal static float BirdSong(float falling) => Mathf.SmoothStep(1,0,Mathf.InverseLerp(.06f,.68f,falling));
+            float Camp(string model,out float side,out float hz)
+            {
+                side=-.28f;
+                hz=2900;
+                if (title) return 1;
+                if (!camp) return 0;
+                var at=home.Yard;
+                if (view!=null && !view.CampPoint(model,out at)) return 0;
+                float level=Ear.Detail*Mathf.InverseLerp(68,20,(at-Ear.Focus).magnitude);
+                if (level<=0) return 0;
+                var path=Ear.Trace(at.World(game.Map.Natural(at)+1));
+                side=path.Pan;
+                hz=Mathf.Min(hz,path.Cutoff);
+                return level*path.Gain;
+            }
+
+            void Fade(FieldVoice voice,float level,float side,float hz)
+            {
+                var source=voice.Source;
+                float gain=volume==0 ? 0 : Mathf.Lerp(source.isPlaying ? voice.Dry : 0,level*volume,1-Mathf.Exp(-dt*3));
+                if (level*volume==0 && gain<.0001f) { if (source.isPlaying) source.Stop(); return; }
+                voice.Set(gain,side,hz,false,1-Mathf.Exp(-dt*5));
+                if (!source.isPlaying) source.Play();
+            }
+        }
+
+        void Outdoors(Vector2 at,float phase,bool salt,float near,float gust,bool entering)
+        {
+            float day=Landscape.DaylightFactor, gain=near*FieldAudio.EffectsVolume;
+            float bed=0, pan=breezePath.Pan;
+            if (salt)
+            {
+                if (!Ear.Startled) bed=.028f*(1-day);
+            }
+            else if (Perch(at,out var branch))
+            {
+                bed=(.024f+.046f*gust)*(Ear.Firing ? 1 : 2)*Mathf.InverseLerp(42,0,(branch.Ground()-at).magnitude);
+                pan=Ear.Pan(branch.Ground());
+            }
+            if (bed*gain>0) Sustain(habitat,bed*gain*breezePath.Gain,pan*.4f,breezePath.Cutoff);
+            else habitat.Release();
+            if (entering) nextVillage=phase+4+3*Vary();
+            bool start=phase>=nextVillage;
+            if (start)
+            {
+                nextVillage=phase+(salt ? 12 : 42)+Vary()*16;
+                start=near>.1f && !Ear.Startled && (!salt || day>.35f) &&
+                    Ear.StreetPoint(Vary(),out villageAt,clear:true);
+                if (start)
+                {
+                    village.Source.clip=salt ? visit++%2==0 ? fly : hen : alarm;
+                    village.Source.pitch=.92f+.16f*Vary();
+                }
+            }
+            float strength=village.Source.clip==alarm ? .038f : .09f*day;
+            Local(village,villageAt,Ear.Startled ? 0 : strength*gain,62,start);
+        }
+
+        internal static float WindLevel(bool firing,float gust,float near,float span,float gain)
+        {
+            float breezeLevel=firing ? .54f+1.1f*gust : 2.06f+1.02f*gust;
+            float strength=(.025f+.0058f*near)*breezeLevel*Mathf.Lerp(.52f,1,Mathf.InverseLerp(150,92,span));
+            return strength*gain;
+        }
+
+        internal static float BirdSong(bool crow,bool startled,float near,float daylight,float volume) =>
+            startled ? 0 : (crow ? .081f : .058f)*near*daylight*volume;
 
         public void Update(Skirmish game,FieldCamera rig,float phase,bool stopped,bool muted,bool fast,FieldEffects effects=null)
         {
@@ -219,7 +350,7 @@ namespace Siltline
             bool airborne=rig.AirCenter.HasValue;
             // Combat shares the listener, but has its own volume control.
             bool quiet=stopped || muted;
-            Ear.Listen(map,at,rig.SoundRight,span,quiet,game.Sites,game.Viewer,(effects,phase,game.Ticks));
+            Ear.Listen(map,at,rig.SoundRight,span,quiet,game.Sites,game.Viewer,(effects,phase,game.Ticks),rig.SoundHeight);
             quiet|=volume<=0;
             Foley.Begin(phase,fast,quiet);
             if (quiet)
@@ -228,8 +359,8 @@ namespace Siltline
             }
             else if (Ear.Silent)
             {
-                wind.Release();
-                rain.Release();
+                habitat.Release();
+                village.Release();
                 clearing.Release();
                 song.Release();
                 feed.Release();
@@ -251,6 +382,7 @@ namespace Siltline
                 closest=distance;
                 clearingIndex=heard-1;
             }
+            wind=0;
             if (quiet || Ear.Silent) return;
             if (clearingIndex>=0)
             {
@@ -268,36 +400,30 @@ namespace Siltline
                 Ear.ApplyZoom(ref breezePath);
                 breezePath.Pan=Ear.Pan(upstream);
             }
-            float breeze=(.12f+.19f*near)*(.7f+.46f*gust)*Mathf.InverseLerp(150,92,span);
-            Sustain(wind,breeze*breezePath.Gain*volume,breezePath.Pan*.24f,breezePath.Cutoff);
-            var sky=effects?.WeatherAt(at,phase) ?? Color.clear;
-            var ground=sky.r>0 && FieldEffects.RainCover(map.StructureAt(at,0))>0 ? Color.clear : sky;
-            var shower=RainMix(sky,ground,near,volume);
-            if (shower.gain>0) Sustain(rain,shower.gain,breezePath.Pan*.12f,shower.cutoff);
-            else rain.Release();
+            wind=WindLevel(Ear.Firing,gust,near,span,breezePath.Gain);
             if (airborne)
             {
                 float level=(.19f-.29f*near)*volume;
                 Sustain(feed,level*(.88f+.22f*gust),breezePath.Pan*.13f,1550+2700*near);
             }
             else feed.Release();
+            Outdoors(at,phase,map.Layout.Land.Desert,near,gust,entering);
             bool sing=false;
             if (phase>=nextSong)
             {
                 ++phrase;
                 nextSong=phase+13+5*Mathf.Sin(phrase*2.71f);
-                sing=!entering && near>.25f && Landscape.DaylightFactor>0 && Perch(at);
+                sing=!entering && !Ear.Startled && near>.25f && Landscape.DaylightFactor>0 && Perch(at,out songAt,calling:true);
                 if (sing)
                 {
                     song.Source.pitch=.95f+.18f*Mathf.Cos(phrase*4.35f);
-                    song.Source.timeSamples=phrase%3==0 ? Mathf.CeilToInt(TrillStart*song.Source.clip.frequency) : 0;
+                    song.Source.timeSamples=song.Source.clip==birds && phrase%3==0 ? Mathf.CeilToInt(TrillStart*song.Source.clip.frequency) : 0;
                 }
             }
-            // A listener stepping indoors doesn't dry the tree outside.
             if (sing || song.Source.isPlaying)
             {
-                float birds=songAt==default ? 0 : BirdSong(effects?.WeatherAt(songAt.Ground(),phase).r ?? 0);
-                Local(song,songAt,.058f*near*Landscape.DaylightFactor*birds*volume,36,sing);
+                bool crow=song.Source.clip==crows;
+                Local(song,songAt,BirdSong(crow,Ear.Startled || songAt==default,near,Landscape.DaylightFactor,volume),crow ? 110 : 36,sing);
             }
             Local(clearing,clearingAt,.72f*near*volume,38,clearingIndex>=0);
             paused=false;
@@ -306,10 +432,8 @@ namespace Siltline
         public void Dispose()
         {
             Foley.Dispose();
-            Object.Destroy(wind.Source.clip);
-            Object.Destroy(rain.Source.clip);
             Object.Destroy(clearing.Source.clip);
-            Object.Destroy(song.Source.clip);
+            Object.Destroy(birds);
             Object.Destroy(feed.Source.clip);
             Object.Destroy(Iris);
         }

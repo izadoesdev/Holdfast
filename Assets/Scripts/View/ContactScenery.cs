@@ -7,30 +7,27 @@ namespace Siltline
     {
         readonly ContactScenery contactScenery=new();
 
-        // Follow the displayed wall through a floor change, including the fade.
-        internal bool LowerWallIntact(Structure house) =>
-            !house.Damaged && (uint)house.Id<(uint)buildings.Count && !buildings[house.Id].Lowered;
+        // How long ago the wall with the washing gave way, in seconds: none at all while it stands, no answer while a look
+        // inside has lowered it. What nobody saw go has long been down.
+        internal (float fell,float shown)? Washing(Structure house) =>
+            Built(house) is not { Stripped:<.98f } b || house.Cleared ? null : (house.Damaged ? Since(b.First) : 0,1-b.Stripped);
 
-        // The rail mask that starts Vault is half-metre cells. A glove needs
-        // the much narrower crest of the particular piece being drawn.
+        // A glove needs the crest of the particular piece being drawn.
         internal struct ContactShape
         {
             public Vector2 At, Along;
             public float Half, Radius, Top, Grade;
+            public bool Foliage;
 
-            public Vector2 Closest(Vector2 p,float inset=0)
-            {
-                float limit=Mathf.Max(0,Half-inset);
-                return At+Along*Mathf.Clamp(Vector2.Dot(p-At,Along),-limit,limit);
-            }
+            public Vector2 Closest(Vector2 p) => At+Along*Mathf.Clamp(Vector2.Dot(p-At,Along),-Half,Half);
 
             public static ContactShape Scenery(Vale.Prop p,float ground)
             {
-                if (p.model=="Brush")
-                    return new ContactShape { At=p.Point, Radius=.98f*p.size,
-                        Top=ground+(p.variety=="Briar" ? 1.26f : 1.77f)*p.size };
-                // Art/district.py: the top timber sits in front of the posts.
                 var along=(Quaternion.Euler(0,p.yaw,0)*Vector3.right).Ground();
+                if (Battlefield.Shrub(p.model))
+                    return new ContactShape { At=p.Point, Along=along, Half=Battlefield.Reach(p), Foliage=true,
+                        Radius=.98f*p.size, Top=ground+2.2f*p.size };
+                // Art/district.py: the top timber sits in front of the posts.
                 var (front,top,radius)=p.variety switch
                 {
                     "Paddock"=>(.094f,.9895f,.034f),
@@ -60,16 +57,22 @@ namespace Siltline
             {
                 if (!bounds.Inside(at)) return;
                 int cell=Cell(at);
-                hasRail|=shape.Half>0;
-                float threshold=shape.Half>0 ? 0 : Mathf.Repeat(shape.At.x*7+shape.At.y*13,1);
+                hasRail|=!shape.Foliage;
+                float threshold=!shape.Foliage ? 0 : Mathf.Repeat(shape.At.x*7+shape.At.y*13,1);
                 pieces.Add((first[cell],source,threshold,shape));
                 first[cell]=pieces.Count;
             }
 
             public void Sync(Battlefield map)
             {
-                while (removed<map.RemovedDefences.Count)
-                    if (map.RemovedDefences[removed++]<finished) --finished;
+                if (removed<map.RemovedDefences.Count)
+                {
+                    // A breach moves the ends of a wall. Read the few that stand again.
+                    removed=map.RemovedDefences.Count;
+                    finished=0;
+                    for (int i=0;i<pieces.Count;i++)
+                        if (pieces[i].prop<0) pieces[i]=(pieces[i].next,-1,0,default);
+                }
                 if (first!=null && cleared==map.Cleared.Count && finished==map.Defences.Count) return;
                 var props=map.Layout.props;
                 if (first==null)
@@ -81,14 +84,14 @@ namespace Siltline
                     for (int i=0;i<props.Length;i++)
                     {
                         ref var p=ref props[i];
-                        if (p.model is "Brush" or "SplitRail")
-                            Add(p.Point,i,ContactShape.Scenery(p,Landscape.RootHeight(map,p.Point)));
+                        if (p.model=="SplitRail" || Battlefield.Shrub(p.model))
+                            Add(p.Point,i,ContactShape.Scenery(p,map.RootHeight(p.Point)));
                     }
                 }
                 while (cleared<map.Cleared.Count)
                 {
                     var p=map.Cleared[cleared++].prop;
-                    if (p.model is not ("Brush" or "SplitRail") || !bounds.Inside(p.Point)) continue;
+                    if (p.model!="SplitRail" && !Battlefield.Shrub(p.model) || !bounds.Inside(p.Point)) continue;
                     for (int n=first[Cell(p.Point)];n>0;)
                     {
                         var item=pieces[n-1];
@@ -100,18 +103,17 @@ namespace Siltline
                 while (finished<map.Defences.Count)
                 {
                     var line=map.Defences[finished++];
-                    if (line.type!=Works.Sandbags || line.a==line.b) continue;
-                    // Match Lay's stretched segments, each on its own pad.
+                    if (!Battlefield.Solid(line.type) || line.a==line.b) continue;
                     var span=line.b-line.a;
                     float length=span.magnitude;
-                    int count=Battlefield.SegmentCount(line.type,length);
+                    int count=Mathf.Max(1,Mathf.RoundToInt(length*.5f));
                     var along=span.normalized;
                     float half=length/(2*count);
                     for (int i=0;i<count;i++)
                     {
                         var at=line.a+span*((i+.5f)/count);
                         Add(at,-1,new ContactShape { At=at, Along=along, Half=half,
-                            Radius=Battlefield.BagHalfWidth, Top=map.Natural(at)+5*.234f });
+                            Radius=Battlefield.WallHalfWidth(line.type), Top=map.Natural(at)+Battlefield.WallHeight(line.type) });
                     }
                 }
             }
@@ -130,9 +132,9 @@ namespace Siltline
                     var item=pieces[n-1];
                     n=item.next;
                     var s=item.shape;
-                    if (s.Radius==0 || rail!=(s.Half>0)) continue;
+                    if (s.Radius==0 || rail==s.Foliage) continue;
                     if (!rail && foliage<1 && item.threshold>=foliage) continue;
-                    float distance=((rail ? s.Closest(at) : s.At)-at).sqrMagnitude;
+                    float distance=(s.Closest(at)-at).sqrMagnitude;
                     if (!rail) distance/=((s.Radius+.24f)*(s.Radius+.24f));
                     if (distance>=best) continue;
                     best=distance;

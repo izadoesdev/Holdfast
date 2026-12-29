@@ -56,22 +56,54 @@ namespace Siltline
 
         // GPU time of a newly completed frame, -1 when unavailable or repeated.
         public float Gpu { get; private set; }
-        public int Dumps { get; private set; }
-        public string LastReason { get; private set; }
+        // The last completed picture as the drawing thread saw it, -1 when unavailable or repeated.
+        internal float Whole { get; private set; }
+        internal float Main { get; private set; }
+        internal float Drawing { get; private set; }
+        float wait=-1;
+        internal float Wait => wait;
+        // The way of that picture through the machine, in ms since its start. A gap between the first work sent and the end
+        // that the chip's own time doesn't fill is the chip waiting for something.
+        internal string Way
+        {
+            get
+            {
+                var t=timing[0];
+                double ms=1000d/Math.Max(1,FrameTimingManager.GetCpuTimerFrequency());
+                string At(ulong when) => when<t.frameStartTimestamp ? "?" : ((when-t.frameStartTimestamp)*ms).ToString("F1");
+                return $"first work sent at {At(t.firstSubmitTimestamp)}, handed over at {At(t.cpuTimePresentCalled)}, chip done at {At(t.cpuTimeFrameComplete)}";
+            }
+        }
 
         public FlightRecorder() => Clear();
 
         internal void Clear()
         {
             Array.Clear(ring,0,ring.Length);
-            next=count=returnFrames=Dumps=0;
+            next=count=returnFrames=0;
             previous=previousCpu=0;
             lastTiming=0;
             lastDump=lastMotionDump=lastStallDump=double.NegativeInfinity;
             Gpu=-1;
             returnedAt=-1;
-            LastReason=null;
             text=null;
+        }
+
+        // Once a frame, whether or not anything is recorded: the render scale follows the GPU time too.
+        internal void Measure()
+        {
+            Gpu = wait = Whole = Main = Drawing = -1;
+            if (!FrameTimingManager.IsFeatureEnabled()) return;
+            FrameTimingManager.CaptureFrameTimings();
+            // The latest completed frame may lag behind or be returned
+            // repeatedly. Only count a new timestamp once.
+            if (FrameTimingManager.GetLatestTimings(1,timing) == 0 || timing[0].frameStartTimestamp <= lastTiming) return;
+            lastTiming = timing[0].frameStartTimestamp;
+            if (timing[0].gpuFrameTime > 0) Gpu = (float)timing[0].gpuFrameTime;
+            wait = (float)timing[0].cpuMainThreadPresentWaitTime;
+            Whole = (float)timing[0].cpuFrameTime;
+            Main = (float)timing[0].cpuMainThreadFrameTime;
+            Drawing = (float)timing[0].cpuRenderThreadFrameTime;
         }
 
         public void Record(FieldCamera rig, bool focused, bool live, bool following, bool modal, bool resumed, bool loading)
@@ -84,20 +116,7 @@ namespace Siltline
             long cpuNow = Timings.MeasuresCpu ? Timings.Cpu : 0;
             float cpu = previousCpu != 0 ? (cpuNow-previousCpu)*1e-6f : -1;
             previousCpu = cpuNow;
-            float gpu = -1, wait = -1;
-            if (FrameTimingManager.IsFeatureEnabled())
-            {
-                FrameTimingManager.CaptureFrameTimings();
-                // The latest completed frame may lag behind or be returned
-                // repeatedly. Only count a new timestamp once.
-                if (FrameTimingManager.GetLatestTimings(1,timing) > 0 && timing[0].frameStartTimestamp > lastTiming)
-                {
-                    lastTiming = timing[0].frameStartTimestamp;
-                    if (timing[0].gpuFrameTime > 0) gpu = (float)timing[0].gpuFrameTime;
-                    wait = (float)timing[0].cpuMainThreadPresentWaitTime;
-                }
-            }
-            Gpu = gpu;
+            float gpu = Gpu;
             var keyboard = Keyboard.current;
             uint held = 0;
             if (keyboard != null)
@@ -163,8 +182,6 @@ namespace Siltline
         void Dump(string reason)
         {
             lastDump = Time.realtimeSinceStartupAsDouble;
-            LastReason = reason;
-            ++Dumps;
             text ??= new System.Text.StringBuilder(96*1024);
             text.Clear();
             ref readonly var last = ref ring[(next+Capacity-1)%Capacity];

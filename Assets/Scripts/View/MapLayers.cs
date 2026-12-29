@@ -20,10 +20,10 @@ namespace Siltline
         void PinButton(Rect r)
         {
             bool on=Pinned==layer;
-            string name=layer==MapLayer.Control ? (on?"Unpin control":"Keep control visible") :
-                (on?"Remove field overlay":"Show supply on the field");
+            string name=layer==MapLayer.Control ? (on?"Take it off the ground":"Show it on the ground too") :
+                (on?"Take it off the ground":"Show it on the ground too");
             StationButton(new Rect(r.x,r.yMax-37,r.width,36),name,
-                Action.PinLayer,on?0:(int)layer,on?amber:ice,"Close the map and toggle the live ground overlay");
+                Action.PinLayer,on?0:(int)layer,on?white:paper,"Closes the map and draws this over the ground");
         }
 
         static readonly string[] layers={"Map","Control","Supply"};
@@ -35,164 +35,135 @@ namespace Siltline
             if (next==MapLayer.Supply) OpenSupply();
         }
 
-        void LayerTabs(Rect r)
+        // What the large map shows, beside the land: its pictures above, the ways in and out below.
+        internal Rect MapBar
         {
-            float width=r.width/layers.Length;
-            for (int i=0;i<layers.Length;i++)
-                PanelTab(new Rect(r.x+i*width,r.y,width,r.height),layers[i],Action.MapLayer,i,(int)layer==i,
-                    i==0?"District map   M":i==1?"Show reported control and contested ground":"Inspect stores and assign supply trucks",
-                    i==0?28:i==1?20:11);
+            get
+            {
+                float pictures=0;
+                foreach (string name in layers) pictures+=BarWord(name);
+                float ways=BarWord("Whole map")+BarWord("Details")+BarWord("Close")+KeySpace(Shortcut(Action.Chart));
+                float width=Mathf.Max(pictures,ways)+2*Gap;
+                return new Rect(w-Edge-width,Mathf.Max(RailTop,column.Numbers.yMax+Gap),width,2*ControlHeight);
+            }
+        }
+        float BarWord(string word) => Mathf.Ceil(Length(word,Letters.Body,Type.Heavy))+2*Gap;
+
+        // Everything that stands on the open map without belonging to the land. The shade along the edges of
+        // the screen lies under it.
+        void MapControls()
+        {
+            if (SupplyOpen) SupplyHead();
+            else
+            {
+                ChartCompass();
+                if (Survey && ZoomedDistrict) DistrictLocator(LocatorBounds);
+                if (Survey && layer==MapLayer.Control) ControlLegend();
+            }
+            MapTabs();
         }
 
-        internal float TerritoryOpacity => play.Minimal || play.InAir || play.Modal || ExpandedMap ||
-            play.Mode!=Tool.Select || Pinned==MapLayer.Supply ? 0 : zoomControl;
+        void MapTabs()
+        {
+            var bar=MapBar;
+            Hitbox(bar,Action.Block);
+            PanelPlate(bar,smoke);
+            var pictures=new Rect(bar.x+Gap,bar.y,bar.width-2*Gap,ControlHeight);
+            bool plain=!DistrictDetails && !DistrictRadio;
+            float third=pictures.width/layers.Length;
+            for (int i=0;i<layers.Length;i++)
+                LineTab(new Rect(pictures.x+i*third,pictures.y,third,pictures.height),layers[i],Action.MapLayer,i,plain && (int)layer==i,
+                    i==0?"The ground and everyone seen on it":i==1?"Who holds which ground":"Check ammunition and send supply trucks");
+            var ways=new Rect(pictures.x,pictures.yMax,pictures.width,ControlHeight);
+            Block(ways.x,ways.y,ways.width,Hairline,fieldRule);
+            var close=ways;
+            close.xMin=ways.xMax-BarWord("Close")-KeySpace(Shortcut(Action.Chart));
+            bool over=Hitbox(close,Action.Chart,"Return to the field");
+            if (over) Paint(close,Fade(friendlyMark,.1f));
+            KeyCaption(close,"Close",Shortcut(Action.Chart),Letters.Body,over?white:paper);
+            if (!play.Watching)
+            {
+                ways.width=BarWord("Details");
+                LineTab(ways,"Details",Action.ChartInfo,0,DistrictDetails,"What to win, your bases, radio and the ground you point at");
+                ways.x=ways.xMax;
+            }
+            if (!ZoomedDistrict) return;
+            ways.width=BarWord("Whole map");
+            LineTab(ways,"Whole map",Action.Overview,0,false,"Show the whole map",Shortcut(Action.Overview));
+        }
+
+        void LineTab(Rect r,string name,Action action,int id,bool on,string help=null,string key=null)
+        {
+            bool hot=Hitbox(r,action,help,id,key);
+            if (hot) Paint(r,Fade(friendlyMark,.1f));
+            if (on) Block(r.x+Gap,r.yMax-3,r.width-2*Gap,3,friendlyMark);
+            Text(name,r.center.x,r.center.y,Letters.Body,on?friendlyMark:hot?white:paper,Type.Heavy,Align.Center,max:r.width-4);
+        }
+
+        // Who holds which ground is coloured in the field only while the player pins it.
+        internal float TerritoryOpacity => play.Minimal || play.InAir || play.Modal || LowView || ExpandedMap ||
+            play.Mode!=Tool.Select || Pinned!=MapLayer.Control ? 0 : 1;
         internal float GroundOpacity => Shader.GetGlobalFloat(territoryWeight);
 
-        // Ease wheel steps into district view. Jumping back to a unit clears the overlay immediately.
-        internal static float ControlFade(float span,float current,float elapsed,bool pinned=false)
-        {
-            if (pinned) return 1;
-            float target=Mathf.SmoothStep(0,1,Mathf.InverseLerp(150,300,span));
-            return target==0 ? 0 : Mathf.MoveTowards(current,target,elapsed*10);
-        }
-
-        const int Cell=ControlHistory.Cell, BorderLevel=ControlHistory.BorderLevel, SurveyTicks=ControlHistory.SurveyTicks;
-        int Across,Down;
+        const int Square=ControlHistory.Cell, BorderLevel=ControlHistory.BorderLevel, SurveyTicks=ControlHistory.SurveyTicks;
         const int InspectReach=60;
-        Color32[] fronts;
-
-        ControlHistory commandControl,localControl;
-        int lastSurvey;
-        readonly ControlTotals controlTotals=new();
-        bool territoryDirty;
-        int lastControlTick,frontStart;
-        float zoomControl, publishedWeight, publishedBlend;
-        float FrontBlend(float tick) => Mathf.SmoothStep(0,1,(tick-frontStart)/SurveyTicks);
+        // Our picture of who holds which ground, one man's view or the open one, and the one on screen.
+        ControlHistory commandControl, localControl, surveyed;
+        int lastSurvey, lastControlTick;
+        float publishedWeight;
+        (int tick,int viewer,int seat,int? observer,bool revealed) control;
         static readonly string[] zones={"Unclaimed","Friendly","Enemy","Contested"};
-        internal static readonly Color32 territoryFriendly=new(129,229,172,255), territoryEnemy=new(255,144,120,255);
-        static readonly Color32[] zoneInk={new(182,174,159,255),territoryFriendly,territoryEnemy,new(244,210,144,255)};
-        static readonly int territoryMap=Shader.PropertyToID("_TerritoryMap"), territoryWeight=Shader.PropertyToID("_TerritoryWeight");
-        static readonly int territoryBlend=Shader.PropertyToID("_TerritoryBlend");
-        Texture2D territory;
-        (int tick,int viewer,int seat,int? observer,bool revealed,long flags) control;
+        // The inks of the land itself, so the figures and the map beside them agree.
+        static Color32 ZoneInk(int zone) => zone switch { 1 => friendlyMark, 2 => enemyMark, 3 => contested, _ => new(182,174,159,255) };
+        static readonly int territoryWeight=Shader.PropertyToID("_TerritoryWeight");
 
         void ResetControl()
         {
             control=default;
             lastControlTick=0;
-            zoomControl=0;
-            var map=Game.Map;
-            Across=map.Width/Cell;
-            Down=map.Height/Cell;
-            MapFlags();
-            bool resize=!territory || territory.width!=Across || territory.height!=Down;
-            if (resize)
-            {
-                if (territory) Destroy(territory);
-                territory=null;
-                fronts=new Color32[Across*Down];
-            }
-            else System.Array.Clear(fronts,0,fronts.Length);
-            if (resize || Game.Rules.Towns || commandControl==null)
-            {
-                commandControl=Game.Rules.Towns ? null : new ControlHistory(Across,Down);
-                localControl=new ControlHistory(Across,Down,Game.CommandGround??commandControl);
-            }
-            else
-            {
-                commandControl.ResetDistrict();
-                localControl.ResetDistrict();
-            }
-            territoryDirty=true;
-            controlTotals.Invalidate();
             publishedWeight=0;
-            publishedBlend=-1;
-            Shader.SetGlobalFloat(territoryWeight,publishedWeight);
-            if (!territory)
-            {
-                territory=new Texture2D(Across,Down,TextureFormat.RGBA32,false,true)
-                    { name="Reported control", wrapMode=TextureWrapMode.Clamp, filterMode=FilterMode.Bilinear };
-                Shader.SetGlobalTexture(territoryMap,territory);
-                Shader.SetGlobalVector("_TerritoryOwn",((Color)territoryFriendly).linear);
-                Shader.SetGlobalVector("_TerritoryRival",((Color)territoryEnemy).linear);
-                Shader.SetGlobalVector("_TerritoryDisputed",((Color)amber).linear);
-            }
-        }
-
-        // Clamp both ends of a fade before deciding whether the visible field changed.
-        internal readonly struct ControlFlag
-        {
-            internal readonly int Cell, Order;
-            readonly int depth;
-            readonly bool own, foe;
-            internal ControlFlag(int cell,int order,int depth,bool own=false,bool foe=false)
-            {
-                Cell=cell;
-                Order=order;
-                this.depth=depth;
-                this.own=own;
-                this.foe=foe;
-            }
-
-            internal ControlFlag For(int owner,bool contested,int viewer) =>
-                new(Cell,Order,depth,contested || owner==viewer,contested || owner!=0 && owner!=viewer);
-
-            byte Limit(byte value,bool held) => (byte)(held ? Mathf.Max(value,BorderLevel+depth) :
-                Mathf.Min(value,BorderLevel-1-depth));
-            internal Color32 Limit(Color32 s) => new(Limit(s.r,own),Limit(s.g,foe),Limit(s.b,own),Limit(s.a,foe));
-        }
-
-        readonly List<ControlFlag> publicFlags=new();
-        void MapFlags()
-        {
-            publicFlags.Clear();
-            const int reach=Town.SearchRadius+Cell;
-            for (int i=0;i<Game.CaptureTowns;i++)
-            {
-                var town=Game.Towns[i];
-                for (int y=Mathf.Max(0,(int)(town.Center.y-reach)/Cell);y<=Mathf.Min(Down-1,(int)(town.Center.y+reach)/Cell);y++)
-                for (int x=Mathf.Max(0,(int)(town.Center.x-reach)/Cell);x<=Mathf.Min(Across-1,(int)(town.Center.x+reach)/Cell);x++)
-                {
-                    var at=new Vector2((x+.5f)*Cell,(y+.5f)*Cell);
-                    int block=town.BlockAt(at);
-                    if (block<0) continue;
-                    var edge=town.Outline(block);
-                    float depth=Town.SearchRadius;
-                    for (int j=0,k=edge.Count-1;j<edge.Count;k=j++)
-                        depth=Mathf.Min(depth,Battlefield.DistanceToLine(at,edge[k],edge[j]));
-                    publicFlags.Add(new ControlFlag(y*Across+x,i*Town.BlockCount+block,Mathf.FloorToInt(2*depth)));
-                }
-            }
-            publicFlags.Sort((a,b)=>a.Cell==b.Cell ? a.Order.CompareTo(b.Order) : a.Cell.CompareTo(b.Cell));
-        }
-
-        // A flag can force a new survey before the previous frontier has finished moving.
-        internal static Color32 NextFront(Color32 old,byte own,byte foe,float blend,bool switched)
-        {
-            if (switched) return new Color32(own,foe,own,foe);
-            if (blend>=1) return new Color32(own,foe,old.r,old.g);
-            return new Color32(own,foe,(byte)Mathf.RoundToInt(Mathf.Lerp(old.b,old.r,blend)),
-                (byte)Mathf.RoundToInt(Mathf.Lerp(old.a,old.g,blend)));
+            Shader.SetGlobalFloat(territoryWeight,0);
+            int across=Game.Map.Width/Square, down=Game.Map.Height/Square;
+            // A Town Control match keeps every army's picture itself.
+            commandControl=Game.Rules.Towns ? null : new ControlHistory(across,down);
+            localControl=new ControlHistory(across,down);
+            surveyed=Game.CommandGround??commandControl;
+            ResetFront();
         }
 
         bool Current(Group g) => ControlHistory.Current(g,Game.Ticks);
         bool Current(Sighting report) => ControlHistory.Current(report.At,Game.Ticks);
 
+        // What our army knows about a block of a town: who held it when somebody last saw it, and when that was.
+        // Everything the map says about a street comes from here.
+        (int holder,int seen) KnownBlock(int index,int block)
+        {
+            var town=play.View.Observe(Game.Towns[index]);
+            var last=town.Last(block);
+            var (state,seen)=town.Block(block) is { } live ? (live,Game.Ticks) : (last.State,last.At);
+            return state==null ? (FrontLine.Nobody,-1) : (state.Contested ? FrontLine.Fought :
+                Game.Relative(state.Owner) switch { 1=>FrontLine.We, -1=>FrontLine.They, _=>FrontLine.Nobody },seen);
+        }
+
         internal static byte Zone(float own,float foe) => (byte)((own>=BorderLevel-.5f?1:0) | (foe>=BorderLevel-.5f?2:0));
         internal byte ZoneAt(Vector2 p)
         {
-            // Match the bilinear texture lookup on either side of a frontier.
-            float x=Mathf.Clamp(p.x/Cell-.5f,0,Across-1), y=Mathf.Clamp(p.y/Cell-.5f,0,Down-1);
-            int i=(int)y*Across+(int)x, dx=(int)x==Across-1?0:1, dy=(int)y==Down-1?0:Across;
-            var a=fronts[i]; var b=fronts[i+dx];
-            var c=fronts[i+dy]; var d=fronts[i+dy+dx];
-            float u=x-(int)x,v=y-(int)y;
-            float Blend(float l,float r,float t,float s) => Mathf.Lerp(Mathf.Lerp(l,r,u),Mathf.Lerp(t,s,u),v);
-            float mix=FrontBlend(play.AirTick);
-            return Zone(Mathf.Lerp(Blend(a.b,b.b,c.b,d.b),Blend(a.r,b.r,c.r,d.r),mix),
-                        Mathf.Lerp(Blend(a.a,b.a,c.a,d.a),Blend(a.g,b.g,c.g,d.g),mix));
+            for (int i=0;i<Game.Towns.Count;i++)
+            {
+                var town=Game.Towns[i];
+                int block=town.BlockAt(p);
+                if (town.IsGoal(block)) return (byte)KnownBlock(i,block).holder;
+            }
+            // Between four cells the strengths run evenly, so this agrees with the front on the map.
+            int across=Game.Map.Width/Square, down=Game.Map.Height/Square;
+            float x=Mathf.Clamp(p.x/Square-.5f,0,across-1), y=Mathf.Clamp(p.y/Square-.5f,0,down-1);
+            int cell=(int)y*across+(int)x, dx=(int)x==across-1?0:1, dy=(int)y==down-1?0:across;
+            var a=surveyed.At(cell); var b=surveyed.At(cell+dx);
+            var c=surveyed.At(cell+dy); var d=surveyed.At(cell+dy+dx);
+            float Blend(float l,float r,float t,float s) => Mathf.Lerp(Mathf.Lerp(l,r,x-(int)x),Mathf.Lerp(t,s,x-(int)x),y-(int)y);
+            return Zone(Blend(a.own,b.own,c.own,d.own),Blend(a.foe,b.foe,c.foe,d.foe));
         }
-        internal bool ContestedAt(Vector2 position) => ZoneAt(position)==3;
+        internal bool ContestedAt(Vector2 position) => ZoneAt(position)==FrontLine.Fought;
 
         void RefreshFieldControl()
         {
@@ -200,20 +171,13 @@ namespace Siltline
             int? observer=revealed || play.SelectedPerson<0 ? null : play.First.Reports[play.SelectedPerson].Key;
             bool reset=Game.Ticks<lastControlTick || control.viewer!=Game.Viewer || control.seat!=play.Lan.LocalSeat;
             lastControlTick=Game.Ticks;
+            // Another viewer sees his own picture at once, even while paused.
             bool switched=reset || control.revealed!=revealed || control.observer!=observer;
-            // Dropping sight clears both ends of the fade, even while paused.
-            long flags=0;
-            for (int i=0;i<Game.CaptureTowns;i++)
-                for (int j=0;j<Town.BlockCount;j++)
-                {
-                    var block=play.View.Observe(Game.Towns[i]).Block(j);
-                    flags=flags*4+(block==null ? 1 : block.Contested ? 3 : Game.Relative(block.Owner)+1);
-                }
-            bool flagsChanged=control.flags!=flags;
-            if (!switched && !flagsChanged && Game.Ticks-control.tick<(play.Paused ? 1 : SurveyTicks)) return;
-            control=(Game.Ticks,Game.Viewer,play.Lan.LocalSeat,observer,revealed,flags);
+            frontFresh|=switched;
+            bool news=NoteBlocks();
+            if (!switched && !news && Game.Ticks-control.tick<(play.Paused ? 1 : SurveyTicks)) return;
+            control=(Game.Ticks,Game.Viewer,play.Lan.LocalSeat,observer,revealed);
 
-            // A Town Control match already advances every command picture in the simulation.
             bool local=observer.HasValue || revealed;
             if (commandControl!=null)
             {
@@ -225,118 +189,44 @@ namespace Siltline
                 Game.SurveyControl(localControl,Game.Viewer,play.Picture,revealed);
                 if (switched) localControl.ClearClaims();
             }
-            var active=local ? localControl : Game.CommandGround??commandControl;
-            if (!switched && !flagsChanged && lastSurvey==active.Revision) return;
-            lastSurvey=active.Revision;
-            if (reset || flagsChanged)
-                for (int i=0;i<publicFlags.Count;i++)
-                {
-                    var flag=publicFlags[i];
-                    var block=play.View.Observe(Game.Towns[flag.Order/Town.BlockCount]).Block(flag.Order%Town.BlockCount);
-                    publicFlags[i]=flag.For(block?.Owner ?? 0,block?.Contested==true,Game.Viewer);
-                }
-            bool changed=active.Apply(fronts,FrontBlend(Game.Ticks),switched,publicFlags,flagsChanged);
-            frontStart=switched ? Game.Ticks-SurveyTicks : Game.Ticks;
-            if (!changed) return;
-            controlTotals.Invalidate();
-            territoryDirty=true;
+            surveyed=local ? localControl : Game.CommandGround??commandControl;
+            if (!switched && !news && lastSurvey==surveyed.Revision) return;
+            lastSurvey=surveyed.Revision;
+            frontDue=true;
         }
 
         internal void GroundControl()
         {
-            // Ground fog follows the same frontier even when the control colors are hidden.
+            // The haze on the ground follows the same front even when its colours are hidden.
+            long started=Timings.Now;
             RefreshFieldControl();
-            if (play.Paused) frontStart=Game.Ticks-SurveyTicks;
-            zoomControl=ControlFade(play.Rig.Span,zoomControl,Time.unscaledDeltaTime,Pinned==MapLayer.Control);
+            MoveFront();
+            Timings.Lap(Timings.Part.Front,started);
             float weight=TerritoryOpacity;
-            if (weight!=publishedWeight)
-            {
-                Shader.SetGlobalFloat(territoryWeight,weight);
-                publishedWeight=weight;
-            }
-            if (territoryDirty)
-            {
-                territory.SetPixels32(fronts);
-                territory.Apply(false);
-                territoryDirty=false;
-            }
-            float blend=FrontBlend(play.AirTick);
-            if (blend!=publishedBlend)
-            {
-                Shader.SetGlobalFloat(territoryBlend,blend);
-                publishedBlend=blend;
-            }
+            if (weight==publishedWeight) return;
+            Shader.SetGlobalFloat(territoryWeight,weight);
+            publishedWeight=weight;
         }
 
-        void ControlOverlay()
+        // The way a unit is on, for whatever shows it. Only the ways asked for since the last picture are followed: the search
+        // for one takes a while in a city under fire, and most are never looked at.
+        readonly List<Group> ways=new(), lastWays=new();
+        internal List<Vector2> Way(Group g)
         {
-            // Negative U selects the same survey in Ink without touching the
-            // portrait atlas or spending one canvas quad per row of cells.
-            Paint(chart,Fade(Color.white,ExpandedMap?1:TerritoryOpacity),DistrictSource(-2));
+            if (!ways.Contains(g)) ways.Add(g);
+            return g.Course;
         }
 
-        void ControlMarkers(Rect space)
+        internal void FollowWays()
         {
-            if (Game.Towns.Count>0) TownMarkers(space,true);
-            for (int a=0;a<Game.Armies.Count;a++)
-            {
-                bool own=a==0;
-                var army=own?Game.Own:RivalAt(a-1);
-                for (int i=0;i<army.Sites.Count;i++)
-                {
-                    var site=army.Sites[i];
-                    if (!Game.ControlNode(army,i,Game.Viewer,play.View.RevealEnemies)) continue;
-                    int id=own?i:EnemySiteId(army,i);
-                    Marker(MapPoint(site.Position),own?site.Name:RivalSiteName(site,i),null,Glyph(site.Type),
-                        OwnerTint(army.Side),own?Action.LocateBase:Action.Enemy,id,space,(own?SiteKey:EnemySiteKey)|id,true);
-                }
-            }
-            foreach (var g in Units)
-                if (Current(g))
-                {
-                    var p=MapPoint(g.Position);
-                    if (!chart.Contains(p)) continue;
-                    Dot(p,9,ink); Dot(p,5,territoryFriendly);
-                    if ((mouse-p).sqrMagnitude<64) hint=g.Call;
-                }
-            foreach (var report in play.Picture.Values)
-                if (Current(report))
-                {
-                    var p=MapPoint(report.Position);
-                    if (!chart.Contains(p)) continue;
-                    Dot(p,11,ink); Dot(p,8,ContactTint(report.Key,territoryEnemy),true);
-                    ChartContactHint(p,report.Key);
-                }
-        }
-
-        // A linear fade can cross a side's threshold only if the two ends disagree.
-        internal sealed class ControlTotals
-        {
-            readonly int[] settled=new int[4], totals=new int[4];
-            readonly List<Color32> changing=new();
-            float last=-1;
-
-            internal void Invalidate() => last=-1;
-
-            internal int[] Count(Color32[] fronts,float blend)
-            {
-                if (blend==last || last>=0 && changing.Count==0) return totals;
-                if (last<0)
-                {
-                    System.Array.Clear(settled,0,settled.Length);
-                    changing.Clear();
-                    foreach (var s in fronts)
-                    {
-                        int zone=Zone(s.r,s.g);
-                        if (Zone(s.b,s.a)==zone) settled[zone]++;
-                        else changing.Add(s);
-                    }
-                }
-                settled.CopyTo(totals,0);
-                foreach (var s in changing) totals[Zone(Mathf.Lerp(s.b,s.r,blend),Mathf.Lerp(s.a,s.g,blend))]++;
-                last=blend;
-                return totals;
-            }
+            foreach (var g in play.Selection) Way(g);
+            if (play.Hovered is { } hovered) Way(hovered);
+            // A way nobody has followed for a while may lead back.
+            foreach (var g in ways) if (!lastWays.Contains(g)) g.ClearCourse();
+            Game.UpdateCourses(ways);
+            lastWays.Clear();
+            lastWays.AddRange(ways);
+            ways.Clear();
         }
 
         void MapTowns(Rect area,float top,float bottom,Action action)
@@ -347,100 +237,171 @@ namespace Siltline
                 var town=Game.Towns[i];
                 var row=new Rect(area.x,top+i*pitch,area.width,pitch);
                 bool hot=Hitbox(row,action,id:i);
-                if (hot) hint=TownHint(town);
+                if (hot) hint=TownHint(town,labeled:true);
                 if (hot || hover==(Action.TownLabel,i)) Paint(row,fieldHover);
-                TownDiamond(i,new Vector2(row.x+12,row.center.y),11);
-                Text(town.Name,row.x+30,row.center.y,16,white,Type.Heavy,max:122);
-                if (Game.Rules.Towns && town.Owner==0 && !town.Contested && play.View.Observe(town).Claim==null)
-                    TownProgress(town,row.xMax-90,row.center.y-3,84,6);
-                else
-                {
-                    Text(TownStatus(town),row.xMax-4,row.center.y,14,TownTint(town),Type.Heavy,Align.Right,max:152);
-                    TownProgress(town,row.x,row.yMax-2,row.width,2);
-                }
+                TownDiamond(i,new Vector2(row.x+12,row.center.y),Signs.Middle);
+                Text(town.Name,row.x+30,row.center.y,Letters.Body,white,Type.Heavy,max:122);
+                Text(TownStatus(town,compact:true),row.xMax-4,row.center.y,Letters.Body,TownTint(town),Type.Heavy,Align.Right,max:152);
+                TownProgress(town,row.x,row.yMax-2,row.width);
             }
         }
 
-        void LayerPanel(Rect r)
+        // The foot of the large map on the right, above its tabs and keys.
+        float MapFoot => play.Watching ? h-Edge : TabRow.y-Gap;
+        float LegendPitch => Tall(Letters.Body)+9;
+        Rect LegendBounds
         {
-            if (layer==MapLayer.Supply) { RoutePanel(r); return; }
-            // Only this panel needs area shares. It can open on a cached field while paused.
-            var totals=controlTotals.Count(fronts,FrontBlend(play.AirTick));
-            bool controlRevealed=control.revealed;
-            Text("Map control",r.x+4,r.y+21,24,white,Type.Heavy);
-            Text(controlRevealed?"Live enemy positions and friendly reports":
-                Game.Rules.Towns?"Dashes mark streets outside your view":"Reported control holds until contested",r.x+4,r.y+47,16,quiet);
-            float x=r.x;
-            int total=0,rounded=0;
-            for (int i=1;i<=4;i++)
+            get
             {
-                int k=i%4;
-                float fraction=(float)totals[k]/fronts.Length;
-                float y=r.y+104+(i-1)/2*30;
-                float left=r.x+(i-1)%2*(r.width*.5f+4);
-                Block(x,r.y+74,r.width*fraction,12,zoneInk[k]);
-                x+=r.width*fraction;
-                Block(left+3,y-5,9,10,zoneInk[k]);
-                Text(zones[k],left+20,y,16,paper,Type.Heavy,max:r.width*.5f-83);
-                total+=totals[k];
-                // A contested town alone is less than 1% of this district.
-                // Never print zero beside a visible patch of occupied ground.
-                int cumulative=Mathf.RoundToInt(1000f*total/fronts.Length);
-                int tenths=cumulative-rounded;
-                string share=tenths==0 && totals[k]>0?"<0.1%":
-                    Join(Number(tenths/10),".",Number(tenths%10),"%");
-                Code(share,left+r.width*.5f-7,y,zoneInk[k],16,Align.Right);
-                rounded=cumulative;
+                float word=0;
+                foreach (string name in zones) word=Mathf.Max(word,Length(name,Letters.Body,Type.Heavy));
+                float width=2*(word+Length("100%",Letters.Body,Type.Heavy)+22+3*Gap)+Gap, height=2*LegendPitch+ControlHeight+Gap;
+                return new Rect(w-Edge-width,MapFoot-height,width,height);
             }
-            var point=InspectionPoint;
-            int zone=ZoneAt(point);
-            int own=0,foe=0,latest=-1;
-            const float radius=InspectReach;
-            foreach (var g in Units)
-                if (Current(g) && (g.Position-point).sqrMagnitude<radius*radius) own++;
-            foreach (var report in play.Picture.Values)
-                if (Current(report) && (report.Position-point).sqrMagnitude<radius*radius)
-                {
-                    ++foe;
-                    latest=Mathf.Max(latest,report.At);
-                }
-            string block=null, status=zones[zone];
-            for (int t=0;t<Game.Towns.Count && Game.Rules.Mode!=BattleMode.Holdout;t++)
+        }
+        // Zoomed in, the whole district stands small above the legend and moves the view.
+        Rect LocatorBounds
+        {
+            get
+            {
+                float foot=layer==MapLayer.Control ? LegendBounds.y-Gap : MapFoot;
+                return new Rect(w-Edge-CornerWidth,foot-CornerWidth*.8f,CornerWidth,CornerWidth*.8f);
+            }
+        }
+
+        // The key to the colours is the balance of the land as well.
+        void ControlLegend()
+        {
+            var box=LegendBounds;
+            bool over=Hitbox(box,Action.Block);
+            if (over) hint=control.revealed ? "Enemies as they are now, your units as last reported" :
+                Game.Rules.Towns ? "Dashed streets are out of your sight" : "Ground stays with an army until another comes";
+            PanelPlate(box,smoke);
+            int cells=Mathf.Max(1,shares[0]+shares[1]+shares[2]+shares[3]), total=0, given=0;
+            float column=(box.width-Gap)*.5f;
+            for (int i=0;i<zones.Length;i++)
+            {
+                int zone=(i+1)%zones.Length;
+                float x=box.x+Gap+i%2*column, y=box.y+Gap*.5f+(i/2+.5f)*LegendPitch;
+                ZoneSwatch(new Rect(x,y-7,14,14),zone);
+                Text(zones[zone],x+22,y,Letters.Body,paper,Type.Heavy);
+                total+=shares[zone];
+                int percent=Mathf.RoundToInt(100f*total/cells)-given;
+                given+=percent;
+                Text(percent==0 && shares[zone]>0 ? "<1%" : Phrase("{0}%",percent),x+column-2*Gap,y,Letters.Body,white,Type.Heavy,Align.Right);
+            }
+            PinButton(new Rect(box.x+Gap,box.y,box.width-2*Gap,box.height-Gap*.5f));
+        }
+
+        void ZoneSwatch(Rect r,int zone)
+        {
+            var ink=ZoneInk(zone);
+            Paint(r,Fade(ink,zone==FrontLine.Fought ? .3f : .75f));
+            if (zone==FrontLine.Fought)
+                for (int k=0;k<2;k++) Stroke(new Vector2(r.x+1,r.yMax-1-k*6),new Vector2(r.xMax-1-k*6,r.y+1),2,ink);
+            Border(r,ink,Hairline);
+        }
+
+        // What we know of the ground under the pointer.
+        void ControlReading()
+        {
+            if (hint!=null || !chart.Contains(mouse) || hover.action!=Action.Map) return;
+            var point=ToMap(play.Pointer);
+            string status=zones[ZoneAt(point)], block=null;
+            for (int t=0;t<Game.Towns.Count && !Game.Rules.Contest.Pickup;t++)
             {
                 var town=Game.Towns[t];
                 int i=town.BlockAt(point);
-                if (i<0 || Game.IsGate(town) && i is not (1 or 2)) continue;
-                if (!Game.IsGate(town) && play.View.Observe(town).Block(i)==null) status="Unobserved";
-                if (ZoomedDistrict) block=BlockCaption(town,i);
+                if (!town.IsGoal(i)) continue;
+                if (ZoomedDistrict) { block=BlockCaption(town,i); status=null; }
+                else if (play.View.Observe(town).Block(i)==null) status="Unobserved";
                 break;
             }
-            float top=r.y+158;
-            Paint(new Rect(r.x,top,r.width,73),slate);
-            Block(r.x,top,3,73,zoneInk[zone]);
-            Text(Join(GridName(point),"  /  ",status),r.x+12,top+16,17,zoneInk[zone],Type.Heavy);
-            Text(Phrase("Within {0} m",InspectReach),r.xMax-10,top+16,14,quiet,align:Align.Right);
-            Text(Join(own==1?"1 friendly group":Phrase("{0} friendly groups",own),
-                controlRevealed ? (foe==1?"   /   1 enemy":Phrase("   /   {0} enemies",foe)) :
-                foe==1?"   /   1 enemy report":Phrase("   /   {0} enemy reports",foe)),
-                r.x+12,top+38,15,paper);
-            string age=controlRevealed?"Fog of war off":latest>=0?ReportLabel(latest):null;
-            if (block!=null)
-                Text(block,r.x+12,top+58,15,focusGold,Type.Heavy,max:r.width-(age==null ? 18 : 112));
-            if (age!=null) Text(age,r.xMax-10,top+58,14,quiet,align:Align.Right);
-            float y0=top+97;
-            if (Game.Towns.Count>0)
+            int own=0,foe=0,latest=-1;
+            foreach (var g in Units) if (Current(g) && Near(g.Position)) ++own;
+            foreach (var report in play.Picture.Values)
             {
-                Text(Game.Rules.Towns ? "Town blocks" : "Objectives",r.x+4,y0,18,paper,Type.Heavy);
-                Text("Click to locate",r.xMax-4,y0,14,quiet,align:Align.Right);
-                MapTowns(r,y0+16,r.yMax-47,Action.TownLabel);
-                DistrictLocator(r,y0+16+Game.Towns.Count*48,r.yMax-47);
+                if (!Current(report) || !Near(report.Position)) continue;
+                ++foe;
+                latest=Mathf.Max(latest,report.At);
             }
-            else
+            hint=Join(GridName(point),"  ·  ",Join(status,block));
+            if (own+foe==0) return;
+            hint=Join(hint,Phrase("  ·  Within {0} m: ",InspectReach),
+                Join(own==0 ? null : Phrase("{0} of ours",own),own>0 && foe>0 ? ", " : null,
+                    foe==0 ? null : Phrase(foe==1 ? "{0} enemy" : "{0} enemies",foe)));
+            if (latest>=0 && !control.revealed) hint=Join(hint,"  ·  ",ReportLabel(latest));
+
+            bool Near(Vector2 p) => (p-point).sqrMagnitude<InspectReach*InspectReach;
+        }
+
+        // The towns of the large map and of the field from high up: the letter in its holder's shape on the spot, its name beside it.
+        float TownLetter => Cell(Signs.Middle)*.5f;
+        Rect TownFrame => OverGround ? SignFrame : ChartInterior;
+        bool ChartsTown(int i,out Vector2 p)
+        {
+            p=Spot(Game.Towns[i].Center);
+            return Grow(TownFrame,-TownLetter).Contains(p) && Sees(p);
+        }
+
+        void ReserveTowns()
+        {
+            for (int i=0;i<Game.Towns.Count;i++)
+                if (ChartsTown(i,out var p)) reserved.Add(TownSpot(p));
+        }
+        Rect TownSpot(Vector2 p) => new(p.x-TownLetter-2,p.y-TownLetter-2,2*TownLetter+4,2*TownLetter+4);
+
+        void ChartTown(int i)
+        {
+            var town=Game.Towns[i];
+            if (!ChartsTown(i,out var p)) return;
+            bool looked=hover==(Action.TownLabel,i) || hover==(Action.Town,i);
+            if (!OverGround && (town.Gate || layer==MapLayer.Control || play.Mode==Tool.OuterStreets || town.Contested || looked ||
+                chart.Contains(mouse) && (p-mouse).sqrMagnitude<60*60))
+                DrawBlocks(town,true);
+            // Whose it is the shape says. Words only where something is under way.
+            string status=MarkerStatus(town);
+            if (status==OwnerName(town.Owner)) status=null;
+            float line=Tall(Letters.Body), high=line*(status==null?1.2f:2.3f);
+            float wide=Mathf.Max(Length(town.Name,Letters.Body,Type.Heavy),status==null?0:Length(status,Letters.Body,Type.Heavy))+4;
+            float off=TownLetter+7;
+            var name=new Rect(p.x+off,p.y-line*.6f,wide,high);
+            if (!Free(name))
+                foreach (var other in new[]{ new Rect(p.x-off-wide,name.y,wide,high),new Rect(p.x-wide*.5f,p.y+off,wide,high),
+                    new Rect(p.x-wide*.5f,p.y-off-high,wide,high) })
+                    if (Free(other)) { name=other; break; }
+            bool Free(Rect r) => TownFrame.Contains(r.min) && TownFrame.Contains(r.max) && Clear(r);
+            var spot=TownSpot(p);
+            bool hot=Hitbox(spot,Action.TownLabel,id:i);
+            if (Free(name) || looked)
             {
-                Text(Phrase("Bases and reports from the last {0}s",ControlHistory.ReportLife/Production.TicksPerSecond),r.x+4,y0,15,quiet);
-                DistrictLocator(r,y0+16,r.yMax-47);
+                reserved.Add(name);
+                hot|=Hitbox(name,Action.TownLabel,id:i);
+                var align=name.xMax<p.x ? Align.Right : name.x>p.x ? Align.Left : Align.Center;
+                float x=align==Align.Right ? name.xMax-2 : align==Align.Left ? name.x+2 : name.center.x;
+                // Painted land is dark enough for a shade. Sunlit ground needs a plate.
+                if (OverGround) Paint(new Rect(name.x-3,name.y,name.width+6,name.height),Fade(ink,.78f));
+                else Glow(name.center,wide*.5f+14,high*.5f+10,Fade(ink,.72f));
+                Text(town.Name,x,name.y+line*.6f,Letters.Body,hot||looked?friendlyMark:white,Type.Heavy,align);
+                if (status!=null) Text(status,x,name.y+line*1.7f,Letters.Body,TownTint(town),Type.Heavy,align);
             }
-            PinButton(r);
+            TownDiamond(i,p,Signs.Middle);
+            InterceptMark(i,p);
+            if (hot) hint=TownHint(town,labeled:true);
+        }
+
+        // Home says when the next load comes in.
+        void HomeLabel(Rect badge)
+        {
+            var (hold,_)=DeliveryTiming;
+            string load=hold ?? Join("+",Number(Game.Own.NextSupplies),Join(" in ",TimeLabel.Seconds(Game.Inbound.Remaining)));
+            float first=Length("HQ",Letters.Body,Type.Heavy)+Gap, wide=first+Length(load,Letters.Body,Type.Heavy)+2*Gap, high=Tall(Letters.Body)+8;
+            var r=new Rect(badge.xMax+4,badge.center.y-high*.5f,wide,high);
+            if (!chart.Contains(r.max) || !Clear(r)) return;
+            reserved.Add(r);
+            Plate(r,smoke,rim);
+            Text("HQ",r.x+Gap,r.center.y,Letters.Body,white,Type.Heavy);
+            Text(load,r.x+Gap+first,r.center.y,Letters.Body,hold==null?friendlyMark:white,Type.Heavy);
         }
 
         void RouteStroke(Vector2 from,Vector2 to,Color32 color)
@@ -459,51 +420,6 @@ namespace Siltline
                 Stroke(p,p-dir*5+side*4,2,color);
                 Stroke(p,p-dir*5-side*4,2,color);
             }
-        }
-    }
-
-    internal sealed partial class ControlHistory
-    {
-        // Unchanged reports keep the same claim. A frontier can still be
-        // partway through its fade when a different part of the map changes.
-        internal bool Apply(Color32[] fronts=null,float blend=1,bool switched=false,
-            List<FieldHud.ControlFlag> flags=null,bool flagsChanged=false)
-        {
-            if ((flagsChanged || switched) && flags!=null)
-                foreach (var flag in flags) Mark(flag.Cell,refresh,refreshRows);
-            bool changed=false;
-            int next=0, count=flags?.Count??0;
-            for (int y=0;y<down;y++)
-            {
-                if (!refreshRows[y] && !switched) continue;
-                refreshRows[y]=false;
-                int row=y*across;
-                for (int k=0;k<runs;k++)
-                {
-                    int run=y*runs+k;
-                    if (!refresh[run] && !(switched && touched[run])) continue;
-                    touched[run]=true;
-                    refresh[run]=false;
-                    if (fronts==null) continue;
-                    int first=row+k*Run;
-                    int end=Mathf.Min(first+Run,row+across);
-                    while (next<count && flags[next].Cell<first) ++next;
-                    for (int i=first;i<end;i++)
-                    {
-                        var (own,foe)=At(i);
-                        ref var f=ref fronts[i];
-                        var value=FieldHud.NextFront(f,own,foe,blend,switched);
-                        while (next<count && flags[next].Cell==i) value=flags[next++].Limit(value);
-                        if (f.r!=value.r || f.g!=value.g || f.b!=value.b || f.a!=value.a)
-                        {
-                            f=value;
-                            changed=true;
-                        }
-                        if (f.r!=f.b || f.g!=f.a) refreshRows[y]=refresh[run]=true;
-                    }
-                }
-            }
-            return changed;
         }
     }
 }

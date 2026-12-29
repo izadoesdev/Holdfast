@@ -5,14 +5,19 @@ start slightly bent in bind space, so skinning shares the cost of flexion
 and extension instead of collapsing a straight cylinder at full flexion.
 """
 import json
-from math import acos, cos, degrees, pi, radians, sin, sqrt
+import re
+from collections import namedtuple
+from math import acos, atan2, cos, degrees, pi, radians, sin, sqrt
 
 import bpy
+import numpy as np
 from mathutils import Euler, Matrix, Quaternion, Vector
 
 from mesh import AUTHORING_ONLY, MODELS, ROOT, Part, blender
-from people import DIGITS, FIELD_KIT, PASSENGER_GRIP, SIDES
-from uniform import paint_uniform
+from arms import SLINGS, SLING_SHOWS
+from people import ARMIES, DIGITS, PASSENGER_GRIP, SIDES
+import rockets
+import sights
 import wardrobe
 
 FPS = 30
@@ -34,15 +39,27 @@ KNEE = Vector((.179,-.014,.13))
 # Allow room for the front pouches at the low point of the breathing cycle.
 PRONE_HEIGHT = .204
 FAST = ("Run","Sprint","Scramble")
-# Resting chest height over the folded pack on level ground (metres).
-PACK = {"Drone":.435,"Line":.378,"Scout":.327,"Medic":.486,"Engineer":.475,
-        "Guard":.459,"AntiArmor":.48,"Sniper":.405,"Specialist":.467,"Mortar":.53}
-# Height below the shoulders and two resting angles of the shared glove frame.
-HOLD = {"Drone":(.25,-4,74),"Line":(.205,-23,38), "Scout":(.236,-27,47),
-        "Medic":(.253,-19,55), "Engineer":(.237,-26,45),
-        "Guard":(.19,-15,34), "AntiArmor":(.178,-15,38),
-        "Sniper":(.214,-19,33), "Specialist":(.203,-24,49),
-        "Mortar":(.205,-23,38)}
+# How each role carries himself. `hold`: how far the grip is below the shoulders, and
+# two resting angles of the shared glove frame. `pack`: how high his chest rests over his
+# folded pack on level ground, metres. `held`: clearance round what he holds, where it
+# is not the weapon the game gives him.
+Bearing = namedtuple("Bearing","hold pack held",defaults=(None,))
+BEARINGS = {
+    "Line":Bearing((.205,-23,38),.378), "Medic":Bearing((.253,-19,55),.486),
+    "Guard":Bearing((.19,-15,34),.459), "AntiArmor":Bearing((.178,-15,38),.48),
+    "Sniper":Bearing((.214,-19,33),.405), "Drone":Bearing((.25,-4,74),.435,held=.092),
+}
+
+
+def clearances():
+    """The game's clearance round each role's weapon, `KitRadius`. The poses keep the same."""
+    source = (ROOT/"Assets/Scripts/View/InfantryMotion.cs").read_text()
+    body = re.search(r"float KitRadius\(Role role\)[^{]*\{(.*?)\};",source,re.S)[1]
+    given = {role or "Line":float(r) for role,r in re.findall(r"(?:Role\.(\w+)|_)\s*=>\s*([\d.]+)f",body)}
+    return {role:own.held or given[role] for role,own in BEARINGS.items()}
+
+
+RADIUS = clearances()
 PARENT = {"Hips":None,"Spine":"Hips","Chest":"Spine","Neck":"Chest","Head":"Neck"}
 for side,_ in SIDES:
     for root,chain in (("Hips",("Leg","Shin","Foot","Toe")),
@@ -55,6 +72,8 @@ for side,_ in SIDES:
         PARENT[name+side] = parent+side
 PROPS = ("Prop","Spade","Mallet","Passenger")
 PARENT.update(dict.fromkeys(PROPS,"Chest"))
+PALM = .0455            # From the wrist to the middle of the palm.
+TILT = 25               # Degrees a magazine tips about its front lug before it comes away.
 UP = Vector((0,0,1))
 DOWN = -UP
 FORWARD = Vector((0,1,0))
@@ -129,8 +148,6 @@ def blend(key,p):
         weight = ease(.5+(joint-z)/.022)
         return {key:1-weight,tip+side:weight}
     elif key.startswith(("Arm","Hand")):
-        # The sleeve ends in a closed cap. Arm already follows the clavicle;
-        # blending back to it pinches the cap when the elbow turns away.
         chain = [("Hand"+side,.837,.046),("Forearm"+side,1.107,.107),
                  ("Arm"+side,2,0)]
     elif key=="Neck":
@@ -142,8 +159,27 @@ def blend(key,p):
             if z <= pivot-radius:
                 return {bone:1}
             w = ease(.5+.5*(z-pivot)/radius)
+            if bone[:-1]=="Shin":
+                # The kneecap's bone turns half as far as the shin. Hand over
+                # through it, so the cloth stays round on a knee bent double.
+                return {bone:1-2*w,"Pad"+side:2*w} if w<.5 else {"Pad"+side:2-2*w,"Leg"+side:2*w-1}
             return {bone:1-w,chain[i+1][0]:w}
     raise ValueError(key)
+
+
+def weights(part,bone):
+    seam,own = getattr(part,"seam",{}),getattr(part,"own",{})
+    for i,v in enumerate(part.verts):
+        if i in own:
+            yield own[i]
+        elif i in seam:
+            # The deltoid turns with the arm and the armhole stays sewn to the
+            # shirt. No ring is shared evenly: across an overhead reach it
+            # would collapse, and the change between them is under the strap.
+            held = ease((seam[i]-.4)/.55)
+            yield {bone:1-held,"Clavicle"+bone[-1]:held}
+        else:
+            yield blend(bone,blender(v))
 
 
 def bind_pose(joints):
@@ -195,7 +231,7 @@ def make_skin(model,group,material):
 
 def skin_mesh(model,name,joints,rest,rig,group,material):
     skin = Part(name,atlas=model.atlas)
-    weights = []
+    skinning = []
     lining = []
     for part in model.parts:
         bone = "Hips" if part is model else part.name.split("_",1)[1]
@@ -203,10 +239,9 @@ def skin_mesh(model,name,joints,rest,rig,group,material):
         skin.smooth.extend(len(skin.faces)+i for i in part.smooth)
         skin.faces.extend(tuple(offset+j for j in f) for f in part.faces)
         skin.uvs.extend(part.uvs)
-        for v in part.verts:
+        for v,w in zip(part.verts,weights(part,bone)):
             p = Vector(blender(v))
-            w = blend(bone,p)
-            weights.append(w)
+            skinning.append(w)
             # Interpolate the tangent frame at a joint to retain its cross section.
             a,b = next(iter(w)),next(reversed(w))
             pivot = joints[b] if PARENT[b]==a else joints[a]
@@ -214,14 +249,14 @@ def skin_mesh(model,name,joints,rest,rig,group,material):
             q = rest[a][1].slerp(rest[b][1],w[b])
             x,y,z = target + q @ (p-pivot)
             skin.verts.append((x,z,-y))
-            lining.append(target + q @ (wardrobe.lining(bone,part,p)-pivot)
+            lining.append(target + q @ (wardrobe.lining(bone,part,p,w.get("Clavicle"+bone[-1],0))-pivot)
                           if hasattr(part,"options") else (x,y,z))
     mesh = skin.object(material,group)
     wardrobe.dress(mesh,model,lining)
     mesh.parent = rig
     slots = {key:mesh.vertex_groups.new(name=key) for key in PARENT}
-    for i,weights_at_vertex in enumerate(weights):
-        for key,w in weights_at_vertex.items():
+    for i,shares in enumerate(skinning):
+        for key,w in shares.items():
             if w>0:
                 slots[key].add([i],w,"REPLACE")
     mesh.modifiers.new("Uniform","ARMATURE").object = rig
@@ -337,7 +372,7 @@ def body(clip,t,role):
         step_beat = cos(4*pi*(t-.46*stance))
         # Compression follows touchdown. The pack lags behind the hips;
         # a light uneven cadence avoids a perfectly repeating piston stroke.
-        load = FIELD_KIT[role][1]/.087
+        load = RADIUS[role]/.087
         catch = sin(4*pi*t-.27)*cos(4*pi*t-.27)
         if fast:
             z -= .039*step_beat+.012*catch
@@ -405,7 +440,7 @@ def body(clip,t,role):
         shoulder = 1 if clip=="Down" else ease((t-.156)/.621)
         # The taller packs carry more of the shoulders. Raise the pelvis
         # only as much as the available spine length requires.
-        clearance = PACK[role]
+        clearance = BEARINGS[role].pack
         seat = max(.208,clearance-.264)
         support = degrees(acos((clearance-seat-.07)/.202))
         z += (seat+.003*pain-z)*fall
@@ -423,10 +458,7 @@ def body(clip,t,role):
         fwd,pan = .094*wave,0
     if clip=="Signal":
         attend = stroke(t,0,.23,.65,.93)
-        if role in ("Engineer","Specialist"):
-            roll -= 6*attend
-            look -= 12*attend
-        elif role in ("Scout","Sniper"):
+        if role=="Sniper":
             look += 4*attend
             pan += 17*attend
         else:
@@ -564,8 +596,39 @@ def legs(pose,clip,t):
         pose["Toe"+side] = ankle+foot @ Vector((0,.112,-.059)),rot(toe,bank,yaw)
 
 
-def fingers(pose,side,s,spread,point):
-    """Uncurl first at the fingertips and open the thumb across the palm."""
+# Where the fist closes on every weapon, from the Prop joint, and the underside
+# of its fore-end where the other palm lies. arms.py seats each gun on these.
+GRIP,FOREND = Vector((0,.018,-.031)),Vector((0,.266,.036))
+RAKE = Vector((0,.19,.98))              # Up a pistol grip.
+# Bend of the knuckle and the middle joint: straight finger, on the trigger,
+# round the grip, round the fore-end.
+STRAIGHT,TRIGGER,CLOSED,CRADLE = (17,9),(37,47),(59,60),(38,54)
+
+
+def hold(frame,wrist,side,s,prop):
+    """Turn a hand about its wrist until it closes on the weapon. The arm has
+    already put the wrist where the grip can be reached."""
+    at,turn = prop
+    if s>0:
+        # The middle of the closed fist lies ahead of the palm.
+        ahead = (at+turn @ GRIP-wrist).normalized()
+        thumb = turn @ RAKE
+        thumb = (thumb-ahead*thumb.dot(ahead)).normalized()
+        across = thumb.cross(ahead)
+        a = radians(15)
+        fingers_,palm = ahead*cos(a)-across*sin(a),ahead*sin(a)+across*cos(a)
+        axes = -palm,thumb,-fingers_
+    else:
+        fingers_ = (at+turn @ FOREND-wrist).normalized()
+        palm = turn @ UP
+        palm = (palm-fingers_*palm.dot(fingers_)).normalized()
+        axes = palm,palm.cross(fingers_),-fingers_
+    return Matrix(axes).transposed().to_quaternion()
+
+
+def fingers(pose,side,s,spread,point,grasp=0,trigger=False):
+    """Uncurl first at the fingertips and open the thumb across the palm. A
+    hand on a weapon closes as far as the weapon lets it."""
     wrist,frame = pose["Hand"+side]
     for key,(parent,x,y,z) in DIGITS.items():
         offset = Vector((s*x,-z,y))
@@ -577,23 +640,33 @@ def fingers(pose,side,s,spread,point):
             pivot = origin+turn @ (offset-Vector((s*dx,-dz,dy)))
         if key=="Thumb":
             turn = frame @ rot(48*spread) @ rot(0,-s*32*spread)
+            if grasp and s<0:
+                # Lie along the near side of the fore-end, not through it.
+                at,gun = pose["Prop"]
+                base = gun.inverted() @ (pivot-at)
+                rest_ = frame @ Vector((.563,.281,-.777))
+                goal = gun @ (Vector((-.036,base.y+.016,FOREND.z+.036))-base)
+                turn = turn.slerp(rest_.rotation_difference(goal) @ frame,grasp)
         else:
-            opening = point if key.startswith("Index") else spread
-            bend = 62*(1-opening)
+            index = key.startswith("Index")
+            opening = point if index else spread
+            knuckle,middle = 60*(1-opening),68*(1-ease(opening*1.2))
+            held = CRADLE if s<0 else (TRIGGER if trigger else STRAIGHT) if index else CLOSED
+            bend = knuckle+(held[0]-knuckle)*grasp
             if parent!="Hand":
-                bend += 86*(1-ease(opening*1.2))
+                bend += middle+(held[1]-middle)*grasp
             turn = frame @ rot(0,s*bend)
         pose[key+side] = pivot,turn
 
 
-def hands(pose,clip,t,role):
+def hands(pose,clip,t,role,held=None):
     chest,q = pose["Chest"]
     wave,beat = sin(2*pi*t),cos(2*pi*t)
     shoulder = chest+q @ Vector((0,0,.183))
     aiming = clip in ("Aim","KneelAim","ProneAim")
     flat = clip in ("Prone","ProneAim","Crawl")
-    drop,angle,cross = HOLD[role]
-    radius = FIELD_KIT[role][1]
+    drop,angle,cross = held or BEARINGS[role].hold
+    radius = RADIUS[role]
     # One shared frame drives both gloves. As the hands readjust their hold
     # the grip never detaches, even for the wide/heavy silhouettes.
     hitch = stroke(t,.47,.59,.64,.88) if clip in ("Stand","Crouch") else 0
@@ -680,8 +753,6 @@ def hands(pose,clip,t,role):
         tool = rot(26-16*push+9*heave,25-7*push-8*heave,6-7*push+28*heave)
         pose["Spade"] = right,tool
         targets["R"],targets["L"] = right,right+tool @ (DOWN*.346)
-    elif role=="Engineer":
-        pose["Spade"] = chest+q @ Vector((-.023,-.367,-.15)),q @ rot(177,-30,0)
     if clip=="Signal":
         # Survey, listen, beckon or signal a hold, all returning to the same
         # two-hand contact. The neck starts turning ahead of the glove.
@@ -691,13 +762,8 @@ def hands(pose,clip,t,role):
         # Approach from outside the ear cup or brim. A straight path from
         # the two-hand pose passes through the headset before settling.
         clear = .082*sin(pi*gesture)
-        if role in ("Engineer","Specialist"):
-            ear = .22 if role=="Specialist" else .199
-            # Round the shoulder on the way to the cup so the elbow can fold.
-            raised = head+gaze @ Vector((-ear-2*clear,.014+clear,.079+clear))
-        elif role in ("Scout","Sniper"):
-            brim = .265 if role=="Sniper" else .244
-            raised = head+gaze @ Vector((-.078,brim+clear,.128))
+        if role=="Sniper":
+            raised = head+gaze @ Vector((-.073,.246+clear,.119))
         elif role=="Medic":
             come = stroke(t,.292,.404,.429,.552)+stroke(t,.565,.672,.703,.795)
             raised = shoulder+q @ Vector((-.389,.402-.187*come,.275+.072*come))
@@ -749,13 +815,21 @@ def hands(pose,clip,t,role):
             targets[side] = targets[side].lerp(rest,release)+follow
         if clip=="Down":
             targets["R"] = Vector((chest.x+.035,chest.y+.263,min(.542,chest.z+.147)+.009*wave))
+    # How firmly each hand has the weapon: all of it, or what a gesture leaves.
+    busy = clip in ("Help","Work","Dig","Build","Carry","Drag","Throw","Down")
+    grasp = {"R":0 if busy else 1,"L":0 if busy or clip=="Crawl" else 1-palm_weight}
+    if clip=="Signal":
+        grasp["L"] = 1-ease(gesture/.35)
+    elif clip=="Vault":
+        grasp["L"] = 1-ease(t/.31)*ease((1-t)/.35)
+    elif clip=="Dead":
+        grasp = dict.fromkeys("RL",1-ease(release/.3))
     for side,s in SIDES:
         base = chest + q @ Vector((s*.042,0,.165))
         target = targets[side]
         reach = ease(((target-shoulder).length-.36)/.29)
         clavicle = q @ rot(0,-s*reach*9,s*reach*16)
         start = base+clavicle @ Vector((s*.181,0,.018))
-        pose["Clavicle"+side] = base,clavicle
         pole = Vector((s*.62,-.72,-1))
         if flat or clip=="Dive" or clip in LEVEL:
             tuck = ease((level(clip,t)-.847)/.153) if clip in LEVEL or clip=="Dive" else 1
@@ -767,10 +841,12 @@ def hands(pose,clip,t,role):
                 pole = pole.lerp(Vector((-1,-.52,-.14)),palm_weight)
         if clip in ("Down","Dead"):
             # Lower packs leave less room for a tucked elbow.
-            elbow_drop = min(.88,.23+7*(PACK[role]-.327)) if s>0 else 1.1
+            elbow_drop = min(.88,.23+7*(BEARINGS[role].pack-.327)) if s>0 else 1.1
             pole = pole.lerp(Vector((s*.56,-.89,-elbow_drop)),fall)
         if clip=="Carry":
-            pole = Vector((s*.12,.95,-1.18 if s>0 else -.79))
+            # Elbows low and tucked behind the limbs they hold. Thrown forward,
+            # the forearms fold back under them and roll the shoulder right over.
+            pole = Vector((s*.35,-.9,-.5))
         if clip=="Signal" and s<0:
             pole = pole.lerp(Vector((-.71,.25,-.85)),gesture)
         if clip=="Throw" and s>0:
@@ -786,21 +862,30 @@ def hands(pose,clip,t,role):
         upper,lower = upper @ rot(0,0,180),lower @ rot(0,0,180)
         elbow = start + upper @ (DOWN*.315)
         wrist = elbow + lower @ (DOWN*.27)
+        # The collarbone rolls through half of the arm's turn. The joint lies on
+        # its axis and stays put, while the armhole follows a raised sleeve that
+        # would otherwise be wrung between the arm and the shirt.
+        along = Vector((.181,0,s*.018)).normalized()
+        turn = clavicle.inverted() @ upper @ rot(21)
+        swing = (2*atan2(turn.x*along.x+turn.z*along.z,turn.w)+pi/3)%(2*pi)-pi/3
+        pose["Clavicle"+side] = base,clavicle @ Quaternion(along,.5*swing)
         pose["Arm"+side] = start,upper
         pose["Forearm"+side] = elbow,lower
         # Pronation about the length of the hand preserves the solved contact.
         wrist_turn = lower @ rot(0,0,-s*(26 if clip in ("Help","Work","Drag","Carry") else 11))
         if palm:
             wrist_turn = wrist_turn.slerp(palm_turn,palm)
-        if clip=="Signal" and s<0 and role not in ("Engineer","Specialist","Scout","Sniper"):
+        if clip=="Signal" and s<0 and role!="Sniper":
             wrist_turn = wrist_turn.slerp(rot(164,0,26),gesture*.72)
+        if grasp[side]:
+            wrist_turn = wrist_turn.slerp(hold(lower,wrist,side,s,pose["Prop"]),grasp[side])
         pose["Hand"+side] = wrist,wrist_turn
         spread = index = palm
         if clip=="Signal" and s<0:
             spread = gesture
             if role=="Medic":
                 spread *= 1-.64*come
-            elif role not in ("Engineer","Specialist","Scout","Sniper","Guard","AntiArmor"):
+            elif role not in ("Sniper","Guard","AntiArmor"):
                 spread *= 1-.9*point
             index = gesture if role!="Medic" else spread
         elif clip=="Help":
@@ -812,10 +897,10 @@ def hands(pose,clip,t,role):
             spread = index = stroke(t,.07,.29,.56,.89)
         elif clip in ("Down","Dead"):
             spread = index = .32*release
-        fingers(pose,side,s,spread,index)
+        fingers(pose,side,s,spread,index,grasp[side],aiming)
 
 
-def sample(clip,t,role):
+def sample(clip,t,role,held=None):
     root,hips,spine,chest,head = body(clip,t,role)
     waist = root+hips @ (UP*.087)
     ribs = waist+spine @ (UP*.202)
@@ -824,11 +909,12 @@ def sample(clip,t,role):
     pose = {"Hips":(root,hips),"Spine":(waist,spine),"Chest":(ribs,chest),
             "Neck":(neck,neck_q),"Head":(neck+neck_q @ Vector((0,.012,.069)),head)}
     legs(pose,clip,t)
-    hands(pose,clip,t,role)
+    hands(pose,clip,t,role,held)
     return pose
 
 
-def key_motion(rig,rest,role,still=None):
+def key_motion(rig,rest,role,still=None,held=None):
+    """All clips of a role, or one `still` pose of one, his weapon as usual or as `held` says."""
     scene = bpy.context.scene
     scene.render.fps = FPS
     scene.frame_start = 0
@@ -846,7 +932,7 @@ def key_motion(rig,rest,role,still=None):
         takes.append(take)
         action.pose_markers.new(name).frame = frame
         for j in range(length+1):
-            pose = sample(name,still[1] if still else j/length,role)
+            pose = sample(name,still[1] if still else j/length,role,held)
             turns = {}
             for key,parent in PARENT.items():
                 bone = rig.pose.bones[key]
@@ -879,9 +965,249 @@ def key_motion(rig,rest,role,still=None):
     (ROOT/"Assets"/"Editor"/"Motions.json").write_text(json.dumps({"clips":takes},indent=2))
 
 
+AXES = rot(90).to_matrix().to_4x4()     # Game axes in Blender's.
+
+
+def frame(at,turned):
+    return Matrix.Translation(at) @ turned.to_4x4()
+
+
+class LooseFile:
+    """What comes off a man, in a file of its own. Every man in the field gets a
+    copy of his model with all that hangs in it, and the armies trade skins on
+    one skeleton, so a loose piece can't live there. Its spots stand under joints
+    of the same names as his, each without any turn or offset."""
+    def __init__(self,name,model,rig,material):
+        self.name,self.atlas,self.material = name,model.atlas,material
+        self.bones = {b.name:b.matrix_local for b in rig.data.bones}
+        self.joints = {}
+        self.group = bpy.data.collections.new(name)
+        bpy.context.scene.collection.children.link(self.group)
+        bpy.ops.object.select_all(action="DESELECT")
+
+    def add(self,name,parent,place):
+        obj = bpy.data.objects.new(name,None)
+        self.group.objects.link(obj)
+        obj.parent = parent
+        obj.matrix_basis = place
+        return obj
+
+    def spot(self,joint,name,place):
+        """In the joint's own axes. One on the chest is given where it lies on
+        a man at rest."""
+        if joint not in self.joints:
+            self.joints[joint] = self.add(joint,None,self.bones[joint])
+        if joint=="Chest":
+            place = self.bones[joint].inverted() @ AXES @ place
+        return self.add(name,self.joints[joint],place)
+
+    def point(self,joint,name,at):
+        return self.spot(joint,name,Matrix.Translation(at))
+
+    def fittings(self,own,model):
+        """What only a tube on the shoulder has: see missiles.py."""
+        self.sockets(own,own.spots(pack_of(model)))
+
+    def sockets(self,own,spots):
+        self.spot("Prop","Cheek",Euler([radians(a) for a in own.cheek],"ZXY").to_matrix().to_4x4())
+        for name,(joint,at,turned) in spots.items():
+            self.spot(joint,name,frame(at,Matrix(turned)))
+
+    def mesh(self,name,pieces,seat=None,inside=None):
+        """Pieces drawn in the axes of a seat they lie in, or of the weapon itself.
+        Those of a piece `inside` a spot are that spot's already."""
+        out = np.array(seat.matrix_basis.inverted() if seat else Matrix.Identity(4))
+        part = Part(name,atlas=self.atlas)
+        for piece in pieces:
+            points = np.asarray(piece.points) @ out[:3,:3].T+out[:3,3]
+            part.fit(piece._replace(verts=points.tolist()),(0,0,0),(1,1,1))
+        obj = part.object(self.material,self.group)
+        obj.data.transform(AXES.inverted())
+        obj.parent = inside or seat or self.joints["Prop"]
+
+    def save(self):
+        for obj in self.group.objects:
+            obj.select_set(True)
+        bpy.context.view_layer.update()
+        bpy.ops.export_scene.fbx(filepath=str(MODELS/f"{self.name}.fbx"),use_selection=True,
+            axis_forward="-Z",axis_up="Y",apply_scale_options="FBX_SCALE_ALL",object_types={"MESH","EMPTY"},
+            use_triangles=True,bake_anim=False,path_mode="RELATIVE")
+        # The next file's spots need the same plain names.
+        for obj in list(self.group.objects):
+            mesh = obj.data
+            bpy.data.objects.remove(obj)
+            if mesh:
+                bpy.data.meshes.remove(mesh)
+        bpy.data.collections.remove(self.group)
+
+
+def pack_of(model):
+    back = next(p for p in model.parts if p.name.endswith("_Chest"))
+    return np.array(back.verts[back.bag])
+
+
+def as_worn(rig,model):
+    """What is on him from the hips to the head, for each cut of pack, without a
+    pack and without a vest: name, spots all over his back with the head given
+    room to turn, corners of the dressed trunk in every width of clothes."""
+    skin = next(o for o in rig.children if o.name==model.name)
+    keys = {k.name:np.empty(len(skin.data.vertices)*3,"f") for k in skin.data.shape_keys.key_blocks}
+    for name,flat in keys.items():
+        skin.data.shape_keys.key_blocks[name].data.foreach_get("co",flat)
+    # Bind space is Blender's: back to the generators' axes.
+    keys = {name:flat.reshape(-1,3)[:,(0,2,1)]*(1,1,-1) for name,flat in keys.items()}
+    groups = [g.name for g in skin.vertex_groups]
+    of = [groups[max(v.groups,key=lambda g:g.weight).group] for v in skin.data.vertices]
+    trunk = np.array([g in ("Hips","Spine","Chest") for g in of])
+    head = np.array([g in ("Neck","Head") for g in of])
+    basis = keys["Basis"]
+    faces = [tuple(p.vertices) for p in skin.data.polygons]
+    solid = [f for f in faces if all(trunk[i] for i in f)]
+    skull = [f for f in faces if all(head[i] for i in f)]
+    cuts = [k for k in keys if k.startswith("Dress")]
+    choices = [(str(i),[f"Pack{i}"] if i else []) for i in range(1+sum(k.startswith("Pack") for k in keys))]
+    for name,worn in [*choices,("Bare",["Load1"]),*((n+"Shirt",w+["Load3"]) for n,w in choices if n not in "35")]:
+        p = basis+sum(keys[w]-basis for w in worn)
+        back = rockets.scatter(p,solid)
+        crown = rockets.scatter(p,skull,.012)
+        room = .03
+        back = np.concatenate([back,*(crown+d for d in ((room,0,0),(-room,0,0),(0,0,room),(0,-room,0)))])
+        shapes = np.concatenate([p[trunk],*(p[trunk]+(keys[k]-basis)[trunk] for k in cuts)])
+        yield name,back,shapes
+
+
+def loose_magazine(model,rig,material):
+    """What a reload takes out of the weapon.
+
+    Magazine is drawn in its own axes: Y runs up to its mouth, -Z to the
+    muzzle, and its origin is where the hand holds it. Three spots tell where it
+    goes: in the weapon, in the left palm, and in the pouch a fresh one comes
+    from. A gun with a bipod also has the spot between its feet once they are
+    down, one fed by a belt the spot where that goes in. EyeCup is where the eye
+    looks in and Muzzle the middle of the muzzle's face. SupportShift is how far their left hand holds from where a
+    rifleman's does. What else an air defence team's launcher has is told in
+    missiles.py. LoadPull stands on the piece and its +Y points the way it leaves
+    the weapon. One that hooks in at its front edge first tilts about
+    MagazineHinge."""
+    piece,weapon,pouch,turn = model.reload
+    feed = weapon.feed
+    upright = lambda *columns:Matrix(columns).transposed()
+    # One that drops straight out is drawn along that way, any other along its length.
+    pull = Vector(feed.pull)
+    lean = feed.lean if feed.hinge or pull.y>=0 else degrees(atan2(-pull.z,-pull.y))
+    seat = frame(feed.at,Matrix.Rotation(radians(lean),3,"X"))
+    # The hand as it lies on the seated piece: palm, straight fingers, thumb.
+    palm,point = Vector(feed.faces).normalized(),Vector(feed.fingers)
+    point = (point-palm*point.dot(palm)).normalized()
+    wrist = Vector(feed.palm)-point*PALM-palm*.001
+    hand = frame(wrist,upright(palm,point,palm.cross(point)))
+    # Upright in its pouch, rounds to the man's right, or as it hangs on the gun.
+    stowed = Matrix(turn) @ (Matrix.Identity(3) if feed.faces[1] else upright((0,0,1),(0,1,0),(-1,0,0)))
+    rise = Matrix.Rotation(radians(lean-feed.lean),3,"X")
+    risen = (np.asarray(piece.points)-seat.translation) @ np.array(seat.to_3x3() @ rise.transposed())
+    middle = Vector((risen.min(0)+risen.max(0))/2)
+    chest = frame(Vector(pouch)-stowed @ middle,stowed @ rise)
+    if model.role=="AntiArmor":
+        # A round for the launcher comes from his back, nose up, where the left
+        # hand reaches it behind the shoulder.
+        chest = frame((-.200,1.500,.160),upright((0,0,-1),(1,0,0),(0,-1,0)))
+    file = LooseFile(model.name+"Magazine",model,rig,material)
+    seated = file.spot("Prop","MagazineSeat",seat)
+    file.spot("HandL","MagazineGrip",hand.inverted() @ seat)
+    file.spot("Chest","MagazinePouch",chest)
+    file.point("Prop","BoltHandle",feed.bolt)
+    file.point("Prop","EyeCup",weapon.eye)
+    for name,at in (("Muzzle",weapon.muzzle),("SupportShift",weapon.support),("BeltTray",feed.tray)):
+        if at:
+            file.point("Prop",name,at)
+    sight = getattr(model,"sight",None)
+    if sight:
+        file.point("Prop",*sights.spot(weapon.eye,sight))
+    if feed.hinge:
+        file.point("Prop","MagazineHinge",feed.hinge)
+        pull.rotate(Matrix.Rotation(radians(feed.lean+TILT),3,"X"))
+    file.spot("Prop","LoadPull",frame(feed.at,Matrix.Rotation(atan2(pull.z,pull.y),3,"X")))
+    if weapon.bipod:
+        file.point("Prop","BipodRest",weapon.bipod.rest)
+        if hasattr(weapon.bipod,"high_rest"):
+            file.point("Prop","TripodHighRest",weapon.bipod.high_rest)
+    file.mesh("Magazine",[piece],seated)
+    if getattr(model,"missile",None):
+        file.fittings(model.missile,model)
+        file.mesh("Caps",[model.loose_covers],seated)
+    if model.role=="AntiArmor":
+        from people import store
+        tube = spots_on(rig,model,"Prop",rig.data.bones["Prop"].matrix_local)
+        tag = next(tag for tag,prefix in ARMIES.values() if model.name in (prefix+"AntiArmor",prefix+"AirDefense"))
+        back = rockets.Carried(tube[:,2].min(),tube[:,2].max(),weapon.muzzle[1])
+        if not getattr(model,"missile",None):
+            file.point("Prop","Tail",(0,back.axis,back.back))
+        sling_on_pack(file,model,rig,back,tube,store()[tag+" Pack straps"])
+    file.save()
+
+
+def spots_on(rig,model,joint,axes):
+    """Spots all over what moves with one of his joints, in the given axes."""
+    skin = next(o for o in rig.children if o.name==model.name)
+    held = skin.vertex_groups[joint].index
+    of = [max(v.groups,key=lambda g:g.weight).group==held for v in skin.data.vertices]
+    joint = np.array(axes.inverted())
+    points = np.array([v.co for v in skin.data.vertices])@joint[:3,:3].T+joint[:3,3]
+    return rockets.scatter(points,[tuple(p.vertices) for p in skin.data.polygons if all(of[i] for i in p.vertices)])
+
+
+def sling_on_pack(file,model,rig,own,tube,webbing):
+    """Seat the actual folded weapon, including its sight and stand, on each pack."""
+    rolls,seats,fronts = range(0,360,15),{},[]
+    for name,back,body in as_worn(rig,model):
+        if not name.endswith("Shirt"):
+            at,turn,roll = rockets.lying(own,tube,back,rolls)
+            # He slings it the same way round whatever he has on his back.
+            rolls = roll,
+            seats[name] = at,turn
+            file.spot("Chest","Slung"+name,frame(at,Matrix(turn)))
+        file.mesh("Strap"+name,[rockets.strap_round(own,seats[name.removesuffix("Shirt")],body,webbing)])
+        if name in ("0","0Shirt"):
+            fronts.append((name,back,body))
+    return fronts
+
+
+def loose_launcher(model,rig,material,army,team,air=False):
+    """The light launcher that one man of this army's rifle squad has with him:
+    see rockets.py."""
+    tag,prefix = ARMIES[army]
+    own = rockets.shoulder_missile(army) if air else rockets.launchers()[army]
+    meshes = rockets.meshes(army,air)
+    name = "AirDefenseLight" if air else "SpecialistAntiArmorLight" if team else "AntiArmorLight"
+    file = LooseFile(prefix+name,model,rig,material)
+    spots = own.spots()
+    if air:
+        spots["Shoulder"] = ("Prop",rockets.SHOULDER,np.eye(3))
+    file.sockets(own,spots)
+    webbing, = meshes.pop("Strap")
+    weapon, = meshes.pop("Sling")
+    # The tube and webbing keep the army sheet. Its sling ends meet the actual rifle.
+    paint = rockets.sling_paint(weapon,SLING_SHOWS[tag+" Rifle"])
+    swivels = sorted(SLINGS[tag+("team Rifle" if team else " Rifle")],key=lambda v:-v[2])
+    for name,pieces in meshes.items():
+        file.mesh(name,pieces)
+    tube = np.concatenate([rockets.scatter(p.points,[f for f,_ in p.faces]) for name in ("Carried","Round") for p in meshes.get(name,())])
+    fronts = sling_on_pack(file,model,rig,own,tube,webbing)
+    rifle,chest = spots_on(rig,model,"Prop",rig.data.bones["Prop"].matrix_local),rig.data.bones["Chest"].head_local.z
+    trunk = spots_on(rig,model,"Chest",AXES)
+    nape = rockets.nape_of(trunk)
+    for name,back,body in fronts:
+        at,turn = rockets.hanging(rifle,back,body,chest)
+        hung = file.spot("Chest","Rifle"+name[1:],frame(at,Matrix(turn)))
+        for end,swivel in (("Rear",swivels[0]),("Front",swivels[-1])):
+            file.add(end+name[1:],hung,Matrix.Translation(swivel))
+            seat,half = rockets.strand(at+turn@np.array(swivel),nape,np.concatenate((trunk,body)),paint)
+            hold = file.spot("Chest","Sling"+end+name[1:],frame(seat[0],Matrix(seat[1])))
+            file.mesh("Sling"+end+name[1:]+"Mesh",[half],inside=hold)
+    file.save()
+
+
 def export_character(model,material):
-    if "Uniform" not in bpy.data.materials:
-        paint_uniform()
     group = bpy.data.collections.new(model.name)
     bpy.context.scene.collection.children.link(group)
     bpy.ops.object.select_all(action="DESELECT")
@@ -899,17 +1225,26 @@ def export_character(model,material):
             object_types={"MESH","ARMATURE"},add_leaf_bones=False,use_triangles=True,use_mesh_modifiers=False,
             bake_anim=animated,bake_anim_use_all_actions=False,bake_anim_use_nla_strips=False,
             bake_anim_force_startend_keying=True,bake_anim_simplify_factor=.1,path_mode="RELATIVE")
+        if hasattr(model,"reload"):
+            loose_magazine(model,rig,material)
+        if hasattr(model,"launchers"):
+            army,team = model.launchers
+            from uniform import SHEETS
+            paint = material(SHEETS[army]) if team else material
+            loose_launcher(model,rig,paint,army,team)
+            if team:
+                loose_launcher(model,rig,paint,army,team,air=True)
     # In a full bake also use the shared action for the editable .blend.
     if not animated:
-        source = bpy.data.objects.get(model.name.removeprefix("Rival").removeprefix("Free")+"_Rig")
+        source = bpy.data.objects.get(model.role+"_Rig")
         if source and source.animation_data:
             motion = rig.animation_data_create()
             motion.action = source.animation_data.action
             motion.action_slot = source.animation_data.action_slot
-        elif model.name.startswith("Free"):
+        else:
             # The FBX shares the base clips. Pose the portrait after export
-            # so spare wardrobe pieces are folded away just as they are in play.
-            key_motion(rig,rest,model.name.removeprefix("Free"),still=("Stand",0))
+            # so the tools he isn't using are folded away just as they are in play.
+            key_motion(rig,rest,model.role,still=("Stand",0))
     for obj in group.objects:
         obj.hide_render = obj.name.endswith("_LOD1")
     return group

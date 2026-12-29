@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Siltline
@@ -7,15 +8,23 @@ namespace Siltline
     // The renderer owns this survey. Nobody can target a cell or report from it.
     internal sealed class GroundSight
     {
-        const int Cell=4, Tile=8, Span=Cell*Tile;
-        const int Traces=384, Visits=8192, InitialObservers=512;
-        const float Transition=.16f;
+        internal const int Cell=4;
+        const int Tile=8, Span=Cell*Tile;
+        const int InitialObservers=512;
+        // Seconds a frame may spend here. What is left over goes on in the next one. The view may read a
+        // clock: no rule asks this survey, so two machines needn't agree on it.
+        const double Share=400e-6;
+        static readonly long Budget=(long)(Share*System.Diagnostics.Stopwatch.Frequency);
+        // A guard under fire is back at his window within 26 ticks. Until then what he saw stands.
+        internal const int Duck=30;
+        const float Transition=.35f;
         static readonly int SightMap=Shader.PropertyToID("_SightMap"), SightState=Shader.PropertyToID("_SightState");
         static readonly float Standing=Profile.Roster[(int)Role.Line].Eye;
         readonly Battlefield map;
         readonly Texture2D texture;
         readonly Battlefield.SurveyMask hidden;
-        readonly int columns;
+        // A row of tiles takes as many words as the district is wide.
+        readonly int columns,rows,words;
         readonly ulong[] dirty,coverage;
         readonly byte[] light, repaint;
         struct ObserverSlot
@@ -23,43 +32,68 @@ namespace Siltline
             internal Eye Eye;
             internal long Version;
             internal float? EyeZ;
-            internal bool Smoky, Marked;
+            internal bool Smoky, Marked, Down, Missed;
+            internal int Up, Home; // Home: the tile he stood in, one past its index.
         }
         ObserverSlot[] observers=new ObserverSlot[InitialObservers];
-        readonly int[] nearby=new int[Visits/2];
+        int[] nearby=new int[InitialObservers];
         // A moving squad marks whole tiles, including ground still watched by a
         // stationary neighbour. Cache both clear and blocked rays in tile order.
-        readonly (long eye,int tile,ulong tested,ulong seen)[] rays=new (long,int,ulong,ulong)[8192];
-        long sequence;
+        readonly (long eye,int tile,int blocker,ulong tested,ulong seen)[] rays=
+            new (long,int,int,ulong,ulong)[1<<15];
+        readonly int[] best; // Who saw most of each tile.
+        readonly List<Structure>[] plots; // The city houses by tile, until somebody comes near.
+        long sequence, until;
+        bool Over => System.Diagnostics.Stopwatch.GetTimestamp()>until;
         internal int Verified { get; private set; } = -1;
 
         internal void VerifyRays(bool on)
         {
             Verified=on ? 0 : -1;
             if (on)
-                for (int i=0;i<count;i++) Mark(Tiles(observers[i].Eye));
+                for (int i=0;i<count;i++) Mark(observers[i].Eye);
         }
-        int count, pending, cursor, source, cell, active=-1;
+        int count, pending, cursor, active=-1;
+        // The tile at hand: who may see part of it, who has been asked, what they lit.
+        int near, source, round, most;
+        ulong lit;
+        bool keep, sampled;
+        readonly float[] ends=new float[Tile*Tile];
         int viewer,seat,tick=-1,revision,knownHoles;
         bool aerial,changed,enabled;
         float blend;
         internal bool Settled => pending==0 && active<0 && !changed && blend==1;
+        internal readonly SightPreview Forecast;
 
         internal GroundSight(Battlefield map)
         {
             this.map=map;
+            Forecast=new SightPreview(map);
             columns=map.Width/Span;
-            int tiles=columns*(map.Height/Span);
-            // shortcut: one word covers a row, split rows if a district exceeds 2,048 m.
-            Debug.Assert(columns<=64);
-            dirty=new ulong[map.Height/Span];
+            rows=map.Height/Span;
+            words=(columns+63)/64;
+            int tiles=columns*rows;
+            dirty=new ulong[rows*words];
             coverage=new ulong[tiles];
+            best=new int[tiles];
+            plots=new List<Structure>[tiles];
+            foreach (var house in map.Structures)
+            {
+                if (house.City==null) continue;
+                // A house on the edge can have its middle outside the map. It counts to the last tile before it.
+                int x=Math.Clamp((int)house.Center.x/Span,0,columns-1), z=Math.Clamp((int)house.Center.y/Span,0,rows-1);
+                (plots[z*columns+x]??=new()).Add(house);
+            }
             repaint=new byte[tiles];
             light=new byte[(map.Width/Cell+2)*(map.Height/Cell+2)];
             hidden=new Battlefield.SurveyMask(map);
-            texture=new Texture2D(map.Width/Cell,map.Height/Cell,TextureFormat.RG16,false,true)
-                { name="Ground observation",wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Bilinear };
+            texture=Sheet("Ground observation",map,TextureFormat.RG16);
         }
+
+        // A picture of the whole map, one texel a cell.
+        internal static Texture2D Sheet(string name,Battlefield map,TextureFormat format) =>
+            new(map.Width/Cell,map.Height/Cell,format,false,true)
+                { name=name,wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Bilinear };
 
         readonly struct Eye
         {
@@ -68,72 +102,92 @@ namespace Siltline
             readonly Look look;
             internal readonly Structure room;
             readonly int post,stage;
-            readonly float height;
+            readonly float height, cameraReach, altitude;
 
-            internal Eye(Person person,int tick)
+            internal Eye(Person person,int tick,Battlefield map) : this()
             {
                 look=new Look(person,tick,true);
                 At=look.Eye;
-                Radius=look.Radius;
+                Radius=look.SurveyReach(At+look.Recon);
                 room=person.Inside ? person.Building : null;
                 post=person.Post;
                 stage=room?.Stage ?? 0;
-                height=person.Team.Stats.Eye;
+                height=person.EyeHeight(map,tick);
             }
 
-            internal Eye(Vector2 air,float radius) : this()
+            internal Eye(Vector2 air,float radius,float camera=0,float altitude=VehicleLibrary.DroneHeight) : this()
             {
                 At=air;
+                cameraReach=camera;
+                this.altitude=altitude;
                 Radius=radius;
             }
 
-            internal bool Same(in Eye other) => At.Equals(other.At) && Radius==other.Radius &&
+            internal float Reach(Vector2 point) => height==0 ? cameraReach : look.SurveyReach(point);
+            internal bool Near(Vector2 point,float margin=0) => Radius>0 && Look.InReach((point-At).sqrMagnitude,Radius+margin);
+
+            internal bool Same(in Eye other) => At.Equals(other.At) && Radius==other.Radius && cameraReach==other.cameraReach && altitude==other.altitude &&
                 room==other.room && stage==other.stage && post==other.post && height==other.height &&
                 look.Recon.Equals(other.look.Recon);
 
-            internal float EyeHeight => height==0 ? VehicleLibrary.DroneHeight : height;
+            internal float EyeHeight => height==0 ? altitude : height;
             internal bool InSurvey(Vector2 point) => height==0 || look.InSurvey(point);
 
             internal bool Sees(Battlefield map,Vector2 point,Battlefield.SurveyMask hidden) => height==0
-                ? map.ClearSight(At,VehicleLibrary.DroneHeight,point,Standing,survey:hidden)
+                ? map.ClearSight(At,EyeHeight,point,Standing,survey:hidden,reach:cameraReach)
                 : look.Sees(map,point,Standing,survey:hidden);
         }
 
-        (int bottom,int top,ulong bits) Tiles(in Eye eye)
+        int Word(int column,int row) => row*words+(column>>6);
+
+        (int left,int right,int bottom,int top) Around(Vector2 at,float reach) =>
+            (Math.Max(0,(int)(at.x-reach)/Span),Math.Min(columns-1,(int)(at.x+reach)/Span),
+                Math.Max(0,(int)(at.y-reach)/Span),Math.Min(rows-1,(int)(at.y+reach)/Span));
+
+        // Every tile an eye may reach asks again.
+        void Mark(in Eye eye)
         {
-            if (eye.Radius<=0) return default;
-            int left=Math.Max(0,(int)(eye.At.x-eye.Radius)/Span);
-            int right=Math.Min(columns-1,(int)(eye.At.x+eye.Radius)/Span);
-            int bottom=Math.Max(0,(int)(eye.At.y-eye.Radius)/Span);
-            int top=Math.Min(dirty.Length-1,(int)(eye.At.y+eye.Radius)/Span);
-            if (left>right || bottom>top) return default;
-            return (bottom,top,ulong.MaxValue<<left & ulong.MaxValue>>(63-right));
+            if (eye.Radius<=0) return;
+            var (left,right,bottom,top)=Around(eye.At,eye.Radius);
+            if (left>right) return;
+            for (int z=bottom;z<=top;z++)
+            for (int word=left>>6;word<=right>>6;word++)
+            {
+                ulong bits=ulong.MaxValue;
+                if (word==left>>6) bits&=ulong.MaxValue<<(left&63);
+                if (word==right>>6) bits&=ulong.MaxValue>>(63-(right&63));
+                ref ulong row=ref dirty[z*words+word];
+                for (ulong added=bits&~row;added!=0;added&=added-1) ++pending;
+                row|=bits;
+            }
         }
 
-        void MarkRow(int z,ulong bits)
+        // A house of the city is a plan until something comes near its walls, and building one takes a millisecond
+        // or more. So whatever comes into somebody's reach is built on another processor before the first ray asks.
+        void Prepare(ref ObserverSlot slot)
         {
-            ulong added=bits & ~dirty[z];
-            if (added==0) return;
-            dirty[z]|=bits;
-            for (;added!=0;added&=added-1) ++pending;
-        }
-
-        void Mark((int bottom,int top,ulong bits) area,(int bottom,int top,ulong bits) prior=default)
-        {
-            if (area.bits==0) area=prior;
-            if (area.bits==0) return;
-            if (prior.bits==0 || area==prior)
+            ref readonly var eye=ref slot.Eye;
+            if (eye.Radius<=0 || !map.Size.Inside(eye.At)) return;
+            int home=(int)eye.At.y/Span*columns+(int)eye.At.x/Span+1;
+            if (home==slot.Home) return;
+            slot.Home=home;
+            List<Structure> plans=null;
+            // Two tiles further than he sees, so the work is done before he gets there.
+            var (left,right,bottom,top)=Around(eye.At,eye.Radius+2*Span);
+            for (int z=bottom;z<=top;z++)
+            for (int x=left;x<=right;x++)
             {
-                for (int z=area.bottom;z<=area.top;z++) MarkRow(z,area.bits);
-                return;
+                ref var plot=ref plots[z*columns+x];
+                if (plot==null) continue;
+                (plans??=new()).AddRange(plot);
+                plot=null;
             }
-            // Union row spans, leaving the gap between disjoint views untouched.
-            for (int z=Math.Min(area.bottom,prior.bottom);z<=Math.Max(area.top,prior.top);z++)
-            {
-                ulong bits=z>=area.bottom && z<=area.top ? area.bits : 0;
-                if (z>=prior.bottom && z<=prior.top) bits|=prior.bits;
-                if (bits!=0) MarkRow(z,bits);
-            }
+            if (plans==null) return;
+            var from=eye.At;
+            plans.Sort((a,b) => (a.Center-from).sqrMagnitude.CompareTo((b.Center-from).sqrMagnitude));
+#if !UNITY_WEBGL || UNITY_EDITOR
+            System.Threading.Tasks.Task.Run(() => { foreach (var house in plans) house.City.Open(); });
+#endif
         }
 
         void MarkSmoke(int now)
@@ -144,58 +198,9 @@ namespace Siltline
                 for (int i=0;i<count;i++)
                 {
                     ref var slot=ref observers[i];
-                    ref readonly var eye=ref slot.Eye;
-                    if (slot.Smoky || eye.Radius<=0 || !Look.InReach((at-eye.At).sqrMagnitude,eye.Radius+radius)) continue;
-                    if (!slot.Marked) Mark(Tiles(eye));
+                    if (slot.Smoky || slot.Down || !slot.Eye.Near(at,radius)) continue;
+                    if (!slot.Marked) Mark(slot.Eye);
                     slot.Smoky=true;
-                }
-            }
-        }
-
-        int streets;
-        readonly int[] witnesses=new int[sizeof(int)*8];
-        internal int Observed(Town town,int side,bool air) =>
-            !enabled || side!=viewer || air!=aerial ? 0 :
-            (streets>>(town.Index*Town.BlockCount)) & Town.AllBlocks;
-
-        // Try the last witness first. Always trace again, even for a stationary lookout.
-        void SurveyStreets(Skirmish game)
-        {
-            streets=0;
-            if (count==0) return;
-            int towns=game.CaptureTowns;
-            for (int t=0;t<towns;t++)
-            {
-                var town=game.Towns[t];
-                int offset=town.Index*Town.BlockCount, seen=0, last=-1;
-                bool near=false;
-                for (int j=0;j<Town.BlockCount;j++)
-                {
-                    int i=witnesses[offset+j]-1;
-                    if ((uint)i>=(uint)count) continue;
-                    ref readonly var eye=ref observers[i].Eye;
-                    if (i!=last) { last=i; near=Near(eye); }
-                    if (near && Watches(eye,j)) seen|=1<<j;
-                }
-                for (int i=0;i<count && seen!=Town.AllBlocks;i++)
-                {
-                    ref readonly var eye=ref observers[i].Eye;
-                    if (!Near(eye)) continue;
-                    for (int j=0;j<Town.BlockCount;j++)
-                    {
-                        if ((seen & (1<<j))!=0 || witnesses[offset+j]==i+1 || !Watches(eye,j)) continue;
-                        seen|=1<<j;
-                        witnesses[offset+j]=i+1;
-                    }
-                }
-                streets|=seen<<offset;
-
-                bool Near(in Eye eye) => eye.Radius>0 &&
-                    Look.InReach((town.Center-eye.At).sqrMagnitude,eye.Radius+Town.SearchRadius);
-                bool Watches(in Eye eye,int block)
-                {
-                    var post=town.BlockCenter(block);
-                    return Look.InReach((post-eye.At).sqrMagnitude,eye.Radius) && (aerial || eye.Sees(map,post,hidden));
                 }
             }
         }
@@ -210,39 +215,42 @@ namespace Siltline
             if (aerial)
             {
                 var air=game.Own.Air;
-                Add(air.OnStation(game.Ticks) ? new Eye(air.Station,Sortie.Radius) : default);
+                Add(air.OnStation(game.Ticks) ? new Eye(air.Station,Sortie.Radius,altitude:Sortie.SightHeight) : default);
             }
             else
             {
+                float camera=VehicleLibrary.PatrolCamera.Reach(map.SightShare(game.Ticks));
                 foreach (var drone in game.Drones)
-                    Add(game.OwnDesk.Units[drone.Id].Scouting ? new Eye(drone.DronePoint,VehicleLibrary.DroneRadius) : default);
+                    Add(game.OwnDesk.Units[drone.Id].Scouting ? new Eye(drone.DronePoint,Skirmish.DroneGroundRadius(camera),camera,drone.Drone.Height(game.Ticks)) : default);
                 var people=game.People;
                 int total=people.Count;
                 for (int i=0;i<total;i++)
                 {
                     var p=people[i];
                     if (p.Team.Side!=viewer) continue;
-                    Add(p.Team.Isolated || !p.Mobile || p.Ducked || p.Inside && !p.WatchingPost ? default : new Eye(p,game.Ticks));
+                    bool away=p.Team.Isolated || !p.Mobile || p.Inside && !p.WatchingPost;
+                    Add(away ? default : p.Ducked ? Lowered(p) : new Eye(p,game.Ticks,map),p.Ducked);
                 }
             }
 
-            void Add(in Eye eye)
+            // Under fire a guard drops below his window and looks out again within a second or so.
+            // Forgetting his street each time would pulse the whole block.
+            Eye Lowered(Person p) => n<count && game.Ticks-observers[n].Up<Duck &&
+                observers[n].Eye.At.Equals(p.Aperture) ? observers[n].Eye : default;
+
+            void Add(in Eye eye,bool ducked=false)
             {
                 // Keep a stable slot even when a lookout ducks or falls.
                 if (n==observers.Length) Array.Resize(ref observers,2*n);
                 ref var slot=ref observers[n];
                 bool moved=n>=count || !eye.Same(slot.Eye);
-                slot.Marked=moved || rebuild;
+                slot.Down=ducked && eye.Radius>0;
+                if (!ducked) slot.Up=game.Ticks;
+                slot.Marked=moved || rebuild || slot.Missed && !ducked;
                 // A patrol can discover an old crater long after the shot. Only
                 // rays within reach of that patch lose their cached result.
-                if (!slot.Marked && !aerial && eye.Radius>0)
-                    for (int j=knownHoles;j<holes.Count;j++)
-                    {
-                        var hole=holes[j];
-                        if (!Look.InReach((eye.At-hole.At).sqrMagnitude,eye.Radius+hole.Radius+1)) continue;
-                        slot.Marked=true;
-                        break;
-                    }
+                if (!aerial)
+                    for (int j=knownHoles;j<holes.Count && !slot.Marked;j++) slot.Marked=eye.Near(holes[j].At,holes[j].Radius+1);
                 if (slot.Marked)
                 {
                     slot.Version=++sequence;
@@ -252,19 +260,24 @@ namespace Siltline
                     throw new InvalidOperationException($"Stale observer height at {eye.At}");
                 // Repaint a departing cloud without invalidating static terrain rays.
                 if (slot.Smoky) slot.Marked=true;
-                if (slot.Marked) Mark(Tiles(eye),moved && n<count ? Tiles(slot.Eye) : default);
+                if (slot.Marked)
+                {
+                    Mark(eye);
+                    if (moved && n<count) Mark(slot.Eye);
+                }
                 slot.Smoky=false;
+                slot.Missed&=slot.Down;
                 slot.Eye=eye;
+                if (moved) Prepare(ref slot);
                 ++n;
             }
             for (int i=n;i<count;i++)
             {
-                Mark(Tiles(observers[i].Eye));
+                Mark(observers[i].Eye);
                 observers[i]=default;
             }
             count=n;
             knownHoles=holes.Count;
-            SurveyStreets(game);
             if (!aerial && count!=0 && map.Smoke.Count!=0) MarkSmoke(game.Ticks);
 #if UNITY_EDITOR
             int queued=0;
@@ -272,145 +285,165 @@ namespace Siltline
                 for (ulong bits=row;bits!=0;bits>>=1) queued+=(int)(bits&1);
             Debug.Assert(queued==pending);
 #endif
-            // Retry an interrupted cell against changed bounds. In a crowd larger
-            // than a whole slice keep advancing, with the tile already requeued.
-            if (active>=0 && (dirty[active/columns] & (1UL<<(active%columns)))!=0 && source<Traces) source=0;
+            // A new report may have changed the ground under the tile at hand.
+            sampled=false;
             tick=game.Ticks;
         }
 
-        bool Visible(int observer,in Eye eye,Vector2 at,ref float? target)
+        // The cells of the tile at hand that nobody has lit yet and this observer sees.
+        ulong Seen(int observer,Vector2 first,ulong open)
         {
-            // A port can change without the observer moving.
-            if (eye.room!=null) return eye.Sees(map,at,hidden);
             ref var slot=ref observers[observer];
+            ref readonly var eye=ref slot.Eye;
             ref var entry=ref rays[(observer*197+active)&(rays.Length-1)];
             if (entry.eye!=slot.Version || entry.tile!=active)
-                entry=(slot.Version,active,0,0);
-            ulong bit=1UL<<cell;
-            bool cached=(entry.tested & bit)!=0;
-            bool seen=(entry.seen & bit)!=0;
-            if (!cached)
+                entry=(slot.Version,active,entry.blocker,0,0);
+            // EyeZ is only sampled inside the map and is cleared on movement.
+            if (!slot.EyeZ.HasValue && !map.Size.Inside(eye.At)) return 0;
+            float start=slot.EyeZ??=map.SightBase(eye.At,null,hidden)+eye.EyeHeight;
+            // A port can change without the observer moving, so nothing seen through one is kept.
+            bool outside=eye.room==null;
+            ulong lit=0;
+            bool over=false;
+            if (outside && (open&~entry.tested)!=0) Ends(first);
+            for (int i=0;i<Tile*Tile;i++)
             {
-                entry.tested|=bit;
-                // EyeZ is only sampled inside the map and is cleared on movement.
-                if (!eye.InSurvey(at) || (!slot.EyeZ.HasValue && !map.Size.Inside(eye.At))) return false;
-            }
-            if (!cached || slot.Smoky && seen)
-            {
-                // Only the observer end survives a scan slice. The next slice
-                // may have a new report about the ground under this cell.
-                float start=slot.EyeZ??=map.SightBase(eye.At,null,hidden)+eye.EyeHeight;
-                float end=target??=map.SightBase(at,null,hidden)+Standing;
-                if (!cached)
+                ulong bit=1UL<<i;
+                if ((open&bit)==0) continue;
+                var at=Point(first,i);
+                if (!eye.Near(at)) continue;
+                bool seen=(entry.seen&bit)!=0;
+                if ((entry.tested&bit)==0)
                 {
-                    seen=map.SurveyGeometry(eye.At,start,at,end,hidden);
-                    if (seen) entry.seen|=bit;
+                    // What hid this tile a step ago mostly hides it still.
+                    hidden.Blocker=entry.blocker;
+                    hidden.Wall=default;
+                    seen=outside ? eye.InSurvey(at) && map.SurveyGeometry(eye.At,start,at,ends[i],hidden) : eye.Sees(map,at,hidden);
+                    if (hidden.Blocker!=0) entry.blocker=hidden.Blocker;
+                    if (outside)
+                    {
+                        entry.tested|=bit;
+                        if (seen) entry.seen|=bit;
+                        // A wall mostly hides the cells beside this one as well.
+                        else entry.tested|=hidden.Wall.Hides(map,eye.At,start,first,Cell,ends,open&~entry.tested,i);
+                        // His answers are kept, so he can go on from here in the next frame.
+                        over=Over;
+                    }
                 }
-                if (seen && slot.Smoky) seen=map.ClearSmoke(eye.At.World(start),at.World(end));
+                if (seen && outside && slot.Smoky) seen=map.ClearSmoke(eye.At.World(start),at.World(End(at)),reach:eye.Reach(at));
+                if (Verified>=0 && outside)
+                {
+                    if (seen!=eye.Sees(map,at,hidden))
+                        throw new InvalidOperationException($"Stale ground observation at {at} from {eye.At}");
+                    ++Verified;
+                }
+                if (seen) lit|=bit;
+                if (over)
+                {
+                    --source;
+                    break;
+                }
             }
-            if (Verified>=0 && cached)
-            {
-                if (seen!=eye.Sees(map,at,hidden))
-                    throw new InvalidOperationException($"Stale ground observation at {at} from {eye.At}");
-                ++Verified;
-            }
-            return seen;
+            return lit;
         }
 
-        // Resolve each cell before advancing. Only a cursor over unsuccessful
-        // candidates can cross frames, never half a tile of stale positive hits.
+        static Vector2 Point(Vector2 first,int cell) => first+new Vector2((cell&(Tile-1))*Cell,cell/Tile*Cell);
+
+        // The height of a standing man on each cell of the tile, the same for every observer.
+        void Ends(Vector2 first)
+        {
+            if (sampled) return;
+            sampled=true;
+            for (int i=0;i<ends.Length;i++) ends[i]=End(Point(first,i));
+        }
+
+        float End(Vector2 at) => map.SightBase(at,null,hidden)+Standing;
+
+        // A step moves the edges of what is seen, so a tile with an edge in it or beside a lit one has a turn
+        // every round. Ground that is all light or far inside the dark has one every third.
+        bool Edged(int tile)
+        {
+            if (coverage[tile]!=0) return coverage[tile]!=ulong.MaxValue;
+            int x=tile%columns;
+            return x>0 && coverage[tile-1]!=0 || x+1<columns && coverage[tile+1]!=0 ||
+                tile>=columns && coverage[tile-columns]!=0 || tile+columns<coverage.Length && coverage[tile+columns]!=0;
+        }
+
+        // Take the next waiting tile and everybody who may see part of it.
+        void Open()
+        {
+            while (true)
+            {
+                int column=cursor%columns;
+                ref ulong word=ref dirty[Word(column,cursor/columns)];
+                ulong bit=1UL<<column;
+                active=cursor;
+                // Nothing left in this word: on to the next one.
+                cursor+=(word&~(bit-1))==0 ? Math.Min(64-(column&63),columns-column) : 1;
+                if (cursor==coverage.Length)
+                {
+                    cursor=0;
+                    ++round;
+                }
+                if ((word&bit)==0 || !(Edged(active) || (round+active)%3==0)) continue;
+                word&=~bit;
+                break;
+            }
+            --pending;
+            source=near=most=0;
+            lit=0;
+            keep=sampled=false;
+            if (nearby.Length<observers.Length) nearby=new int[observers.Length];
+            var first=First(active);
+            const int across=Span-Cell; // from the first sample to the last
+            for (int i=0;i<count;i++)
+            {
+                ref var slot=ref observers[i];
+                ref readonly var eye=ref slot.Eye;
+                // A circle's bounding box can cover entire tiles beyond the last visible sample.
+                if (eye.Radius<=0 || !eye.Near(new Vector2(Mathf.Clamp(eye.At.x,first.x,first.x+across),
+                    Mathf.Clamp(eye.At.y,first.y,first.y+across)))) continue;
+                // Leave a lowered guard's ground lit, then scan it again when he is back up.
+                if (slot.Down) { keep=slot.Missed=true; continue; }
+                nearby[near++]=i;
+                // Whoever saw most of it last time is asked first, and the others only about the rest.
+                if (i==best[active]) (nearby[0],nearby[near-1])=(i,nearby[0]);
+            }
+        }
+
+        static Vector2 Corner => new(Cell/2,Cell/2);
+        Vector2 First(int tile) => new Vector2(tile%columns*Span,tile/columns*Span)+Corner;
+
+        // A tile is painted once everybody near it has been asked, never half of it.
+        // If they move meanwhile it is back in the queue, and nobody is asked twice in this round.
         void Scan()
         {
-            int visits=Visits,traces=Traces;
-            // Reserve at least half a full slice for cells even on very large rosters.
-            int cached=Math.Min(count,nearby.Length);
-            int reserve=Math.Max(InitialObservers,cached);
-            while (visits>reserve && traces>0)
+            while (active>=0 || pending!=0)
             {
-                if (active<0 && pending==0) break;
-                int tile=active<0 ? cursor : active;
-                int row=tile/columns, x=tile-row*columns;
-                if (active<0)
+                if (active<0) Open();
+                while (source<near && lit!=ulong.MaxValue)
                 {
-                    ulong remaining=dirty[row]>>x;
-                    if ((remaining&1)==0)
-                    {
-                        // Charge skipped tiles exactly as before so scan slices end at the same cell.
-                        int maxSkip=Math.Min(columns-x,visits-reserve);
-                        int skip=remaining==0 ? maxSkip : 1;
-                        while (skip<maxSkip && (remaining&(1UL<<skip))==0) ++skip;
-                        Debug.Assert(skip>0 && (remaining==0 || (remaining&((1UL<<skip)-1))==0));
-                        visits-=skip;
-                        cursor+=skip;
-                        if (cursor==coverage.Length) cursor=0;
-                        continue;
-                    }
-                    active=cursor;
-                    if (++cursor==coverage.Length) cursor=0;
-                    --visits;
-                    dirty[row]&=~(1UL<<x);
-                    --pending;
-                    source=cell=0;
+                    int observer=nearby[source++];
+                    if (observer>=count || observers[observer].Eye.Radius<=0) continue;
+                    ulong more=aerial ? Within(observers[observer].Eye) : Seen(observer,First(active),~lit);
+                    lit|=more;
+                    int cells=0;
+                    for (;more!=0;more&=more-1) ++cells;
+                    if (cells>most) (most,best[active])=(cells,observer);
+                    if (Over) return;
                 }
-                int left=x*Span, bottom=row*Span, right=left+Span, top=bottom+Span;
-                Debug.Assert(left>=0 && bottom>=0 && right<=map.Width && top<=map.Height);
-                int n=0, fullRadius=-1;
-                visits-=cached;
-                bool outside=count==cached && source==0;
-                for (int i=0;i<cached;i++)
-                {
-                    ref readonly var eye=ref observers[i].Eye;
-                    if (eye.Radius<=0 || eye.At.x+eye.Radius<left || eye.At.x-eye.Radius>=right ||
-                        eye.At.y+eye.Radius<bottom || eye.At.y-eye.Radius>=top) continue;
-                    nearby[n++]=i;
-                    if (!outside) continue;
-                    // A circle's bounding box can cover entire tiles beyond the last visible sample.
-                    var nearest=new Vector2(Mathf.Clamp(eye.At.x,left+Cell/2,right-Cell/2),
-                        Mathf.Clamp(eye.At.y,bottom+Cell/2,top-Cell/2));
-                    outside=!Look.InReach((nearest-eye.At).sqrMagnitude,eye.Radius);
-                    if (outside) continue;
-                    // Test the first reachable observer once at its farthest sample.
-                    float dx=Mathf.Max(Mathf.Abs(left+Cell/2-eye.At.x),Mathf.Abs(right-Cell/2-eye.At.x));
-                    float dz=Mathf.Max(Mathf.Abs(bottom+Cell/2-eye.At.y),Mathf.Abs(top-Cell/2-eye.At.y));
-                    if (Look.InReach(dx*dx+dz*dz,eye.Radius)) fullRadius=i;
-                }
-                int limit=n+count-cached;
-                ulong mask=coverage[active];
-                int misses=(Tile*Tile-cell)*(1+n);
-                if (outside && visits>=misses)
-                {
-                    visits-=misses;
-                    mask&=(1UL<<cell)-1;
-                    cell=Tile*Tile;
-                }
-                while (cell<Tile*Tile && traces>0 && visits>0)
-                {
-                    --visits;
-                    var at=new Vector2(left+(cell&(Tile-1))*Cell+Cell/2,bottom+cell/Tile*Cell+Cell/2);
-                    float? target=null;
-                    bool seen=false;
-                    while (source<limit && traces>0 && visits>0)
-                    {
-                        --visits;
-                        int i=source++;
-                        int observer=i<n ? nearby[i] : cached+i-n;
-                        ref readonly var eye=ref observers[observer].Eye;
-                        if (observer!=fullRadius && (eye.Radius<=0 || !Look.InReach((at-eye.At).sqrMagnitude,eye.Radius))) continue;
-                        Debug.Assert(Verified<0 || Look.InReach((at-eye.At).sqrMagnitude,eye.Radius));
-                        if (!aerial) --traces;
-                        if (aerial || Visible(observer,in eye,at,ref target)) { seen=true; break; }
-                    }
-                    if (!seen && source<limit) break;
-                    ulong bit=1UL<<cell++;
-                    mask=seen ? mask|bit : mask&~bit;
-                    source=0;
-                }
-                if (mask!=coverage[active])
-                {
-                    Shade(active,mask);
-                    visits-=Tile*Tile;
-                }
-                if (cell==Tile*Tile) active=-1;
+                ulong next=keep ? lit|coverage[active] : lit;
+                if (next!=coverage[active]) Shade(active,next);
+                active=-1;
+                if (Over) return;
+            }
+
+            ulong Within(in Eye eye)
+            {
+                ulong seen=0;
+                for (int i=0;i<Tile*Tile;i++)
+                    if (eye.Near(Point(First(active),i))) seen|=1UL<<i;
+                return seen;
             }
         }
 
@@ -426,7 +459,7 @@ namespace Siltline
             int x0=x>0 && (diff&left)!=0 ? x-1 : x;
             int x1=x+1<columns && (diff&(left<<7))!=0 ? x+1 : x;
             int z0=z>0 && (diff&bottom)!=0 ? z-1 : z;
-            int z1=z+1<dirty.Length && (diff&(bottom<<56))!=0 ? z+1 : z;
+            int z1=z+1<rows && (diff&(bottom<<56))!=0 ? z+1 : z;
             for (int first=0;diff!=0;first+=Tile,diff>>=Tile,start+=stride)
             for (int bits=(int)(diff&bottom),col=0;bits!=0;bits>>=1,col++)
             {
@@ -473,6 +506,7 @@ namespace Siltline
 
         internal void Update(Skirmish game,int localSeat,bool air,bool reveal,float elapsed)
         {
+            until=System.Diagnostics.Stopwatch.GetTimestamp()+Budget;
             float before=blend;
             bool fog=!reveal;
             bool reset=viewer!=game.Viewer || seat!=localSeat || air!=aerial || game.Ticks<tick || enabled!=fog;
@@ -487,14 +521,8 @@ namespace Siltline
                 pending=count=revision=knownHoles=0;
                 changed=false;
                 blend=1;
-                Array.Clear(observers,0,observers.Length);
-                Array.Clear(witnesses,0,witnesses.Length);
-                Array.Clear(dirty,0,dirty.Length);
-                Array.Clear(coverage,0,coverage.Length);
-                Array.Clear(light,0,light.Length);
-                Array.Clear(repaint,0,repaint.Length);
+                foreach (var old in new Array[]{observers,dirty,coverage,light,repaint}) Array.Clear(old,0,old.Length);
                 texture.GetPixelData<byte>(0).AsSpan().Clear();
-                Shader.SetGlobalTexture(SightMap,texture);
                 var home=air ? game.Own.Air.Station : game.Own.Yard;
                 cursor=Mathf.Clamp((int)home.y/Span*columns+(int)home.x/Span,0,coverage.Length-1);
             }
@@ -504,27 +532,55 @@ namespace Siltline
                 if (tick!=game.Ticks || revision!=map.SurveyRevision || knownHoles!=game.ObservedCraters.Holes.Count) Refresh(game);
                 else if (Settled) return;
                 else hidden.BeginScan();
-                Scan();
                 blend=Mathf.Min(1,blend+elapsed/Transition);
                 if (changed && blend>=1)
                 {
                     Publish();
                     upload=true;
                 }
+                // With the time that is left, and at least one step of it.
+                Scan();
             }
             if (upload) texture.Apply(false,false);
-            if (reset || before!=blend)
-                Shader.SetGlobalVector(SightState,new Vector4(1f/map.Width,1f/map.Height,Mathf.SmoothStep(0,1,blend),!enabled ? 0 : aerial ? 2 : 1));
+            // A moving squad runs one fade into the next. Easing each would make its view pulse.
+            if (reset || before!=blend) ShowLive();
+        }
+
+        // The inspection lens replaces _SightMap with hypothetical coverage.
+        // Tracks can only be read through the actual observers' texture.
+        internal void ShowTracks(Landscape land) => land.ShowTracks(texture,!enabled);
+
+        void ShowLive() => Show(texture,blend,!enabled ? 0 : aerial ? 2 : 1);
+
+        void Show(Texture picture,float fade,float kind)
+        {
+            Shader.SetGlobalTexture(SightMap,picture);
+            Shader.SetGlobalVector(SightState,new Vector4(1f/map.Width,1f/map.Height,fade,kind));
+        }
+
+        // Live observation continues underneath. Restoring it must not need
+        // a scan (or even a tick, when the player has paused the battle).
+        internal void ShowFrom(FieldGame play)
+        {
+            bool held=Forecast.Active;
+            if (enabled && !aerial && Forecast.Show(play)) Show(Forecast.Texture,1,2);
+            else if (held)
+            {
+                Forecast.Close();
+                ShowLive();
+            }
         }
 
         internal void Dispose()
         {
-            if (Shader.GetGlobalTexture(SightMap)==texture)
+            var current=Shader.GetGlobalTexture(SightMap);
+            if (current==texture || current==Forecast.Texture)
             {
                 Shader.SetGlobalVector(SightState,Vector4.zero);
                 Shader.SetGlobalTexture(SightMap,Texture2D.blackTexture);
             }
             UnityEngine.Object.Destroy(texture);
+            UnityEngine.Object.Destroy(Forecast.Texture);
         }
     }
 }

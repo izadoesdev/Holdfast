@@ -6,9 +6,10 @@ namespace Siltline
     {
         // Keep this with the visible figure. A fading contact has no ongoing
         // feed, and a new recruit can take the same slot without its old wound.
-        struct WoundTrace
+        internal struct WoundTrace
         {
-            public int Key, Tick, NextDrop, Soaked;
+            public int Key, Tick, NextDrop, Pool, Seen, Bled;
+            public float Soaked;
             public bool Active, Detached, Head;
             public Vector2 Last;
             public LostLimb Loss;
@@ -33,7 +34,7 @@ namespace Siltline
                     w.Tick=pose.InjuryTick;
                     return;
                 }
-                w=new WoundTrace { Active=true, Key=f.Person.Key, Tick=pose.InjuryTick, Last=at,
+                w=new WoundTrace { Active=true, Key=f.Person.Key, Tick=pose.InjuryTick, Seen=pose.InjuryTick, Last=at,
                     Head=pose.HeadImpact, Loss=pose.LimbLoss, NextDrop=pose.InjuryTick+6 };
                 if (!hit || pose.Indoors || pose.InjuryIndoors || age<0 || age>5) return;
                 var along=pose.ImpactDirection==Vector2.zero ? pose.Facing : pose.ImpactDirection;
@@ -46,19 +47,22 @@ namespace Siltline
                     if (w.Loss is LostLimb.LeftLeg or LostLimb.RightLeg) height*=.43f;
                     effects.Spray(at.World(game.Map.Elevation(at)+height*f.Stature),along,w.Tick,down,w.Loss!=LostLimb.None);
                 }
-                effects.Stain(at,along,down ? .25f : .14f,.75f);
+                // Under a man who goes down it pools where the wound comes to lie (BodyContact).
+                if (!down) effects.Stain(at,along,.14f,.75f);
                 return;
             }
-            if (pose.Indoors || pose.Shouldered || pose.Dead || game.Ticks<w.NextDrop ||
-                pose.Health!=Condition.Injured && !pose.BeingDragged) return;
+            // Hands on the wound stop it.
+            if (pose.Health==Condition.Dead || pose.Health==Condition.Unable && pose.Aid==0) w.Bled+=Mathf.Max(0,game.Ticks-w.Seen);
+            w.Seen=game.Ticks;
+            if (pose.Indoors || pose.Health!=Condition.Injured && !pose.Crawling || game.Ticks<w.NextDrop) return;
             var delta=at-w.Last;
             float distanceSq=delta.sqrMagnitude;
             if (distanceSq<.045f) return;
             w.Last=at;
-            w.NextDrop=game.Ticks+(pose.BeingDragged ? 3 : 8+(w.Key&3));
+            w.NextDrop=game.Ticks+8+(w.Key&3);
             // No interpolated trail through a gap in observation.
-            if (distanceSq>9 || age>240 && !pose.BeingDragged) return;
-            effects.Stain(at,delta.normalized,pose.BeingDragged ? .21f : .092f,.73f);
+            if (distanceSq>9 || age>240) return;
+            effects.Stain(at,delta.normalized,.092f,.73f);
         }
 
         // After the pose solver. The hips can come to rest on either side
@@ -66,67 +70,100 @@ namespace Siltline
         void BodyContact(Figure f)
         {
             ref var w=ref f.Wound;
-            if (!w.Active || f.Hit.Contact<.68f || f.Shouldered) return;
+            if (!w.Active || f.Hit.Contact<.68f || f.Shouldered || f.Fall.Surface.InCab) return;
             bool pieceDue=w.Loss!=LostLimb.None && !w.Detached;
-            if (!pieceDue && (w.Soaked>=5 || f.Hit.Carried)) return;
-            int soak=1+Mathf.Min(4,Mathf.FloorToInt(Mathf.Max(0,f.Hit.Age-.38f)*2));
-            bool poolDue=!f.Hit.Carried && w.Soaked<soak;
-            if (!pieceDue && !poolDue) return;
-            var bones=f.Upper.Bones;
-            var hips=bones[0].parent.position;
+            if (!pieceDue && w.Bled==0) return;
+            var hips=f.Act.At(Takes.Hips);
             if (hips.y-f.Fall.Surface.Floor(hips)>.41f*f.Stature) return;
-            var chest=bones[1].position;
+            var chest=f.Act.At(Takes.Chest);
             var axis=(chest-hips).Ground().normalized;
             if (axis.sqrMagnitude<.5f) axis=(f.Bearing*Vector3.back).Ground().normalized;
             if (pieceDue && f.Fall.DetachedContact(out var piece))
             {
                 w.Detached=true;
-                effects.Stain(piece.Ground(),axis,.36f,.96f);
+                effects.Stain(piece.Ground(),axis,.22f,.96f);
             }
-            if (!poolDue) return;
-            w.Soaked=soak;
+            if (w.Bled==0) return;
             var wound=w.Loss switch {
-                LostLimb.LeftArm=>bones[6].position, LostLimb.RightArm=>bones[10].position,
-                LostLimb.LeftLeg=>f.Left.knee.position, LostLimb.RightLeg=>f.Right.knee.position,
-                _=>w.Head ? bones[3].position : chest
+                LostLimb.LeftArm=>f.Act.At(Takes.ForearmL), LostLimb.RightArm=>f.Act.At(Takes.ForearmR),
+                LostLimb.LeftLeg=>f.Act.At(Takes.ShinL), LostLimb.RightLeg=>f.Act.At(Takes.ShinR),
+                _=>w.Head ? f.Act.At(Takes.Head) : chest
             };
-            float size=(w.Loss!=LostLimb.None ? 1.09f : f.Hit.Dead ? .86f : .61f)*f.Stature;
-            var origin=wound.Ground();
-            effects.Stain(origin,axis,size*(.35f+.093f*soak),.96f);
-            if (soak==1) return;
-            // Pressure spreads the pool to one side and downhill.
-            var slope=f.Fall.Surface.Normal(wound,.23f).Ground();
-            var drift=Vector2.Perpendicular(axis)*(.22f*(f.Phase-.5f))+slope*.84f;
-            effects.Stain(origin+size*(axis*(.074f*soak)+drift),axis,size*(.12f+.066f*soak),.76f);
+            var at=wound.Ground();
+            if (f.Hit.Carried)
+            {
+                // Dragged, the wound wipes over the ground from the pool it lay in.
+                float far=(at-w.Last).magnitude;
+                if (far<.24f) return;
+                if (far<1.5f && w.Soaked>0) effects.Smear(w.Last,at);
+                w.Last=at;
+                return;
+            }
+            w.Last=at;
+            // Where no wound shows it is the commonest one, an arm, which lies beside the chest.
+            var site=w.Head ? Laws.Wound.Junction : w.Loss is LostLimb.LeftLeg or LostLimb.RightLeg ? Laws.Wound.Leg : Laws.Wound.Arm;
+            // A man killed outright has no pulse to drive it any more.
+            float most=f.Hit.Dead ? 500 : Laws.Shed(site,Laws.LossTicks(site,Laws.FatalLoss));
+            effects.Pool(ref w.Pool,ref w.Soaked,at,axis,site,Mathf.Min(most,Laws.Shed(site,w.Bled)),most);
         }
     }
 
     public sealed partial class FieldEffects
     {
-        internal void Powder(Vector3 at,Vector3 direction,float tick,float force)
-        {
-            if (Particles<=0 || force<=0) return;
-            bool heavy=force>.75f;
-            for (int i=0;i<(heavy ? 6 : 1);i++)
-            {
-                var away=heavy ? Spread() : direction;
-                Cloud(at+Vector3.up*.04f+away*(heavy ? .29f : .02f),away*(.68f+force)+Vector3.up*(.21f+force*.35f),
-                    tick,.42f+force*.31f,.046f+force*.07f,.36f+force*.29f,2.6f,new Color(.87f,.93f,1,force*.72f));
-                Clod(at+Vector3.up*.03f,away*(.49f+force)+Vector3.up*(.52f+force)+Scatter()*.21f,tick,at.y,
-                    .015f+.017f*force,new Color(.84f,.91f,.98f,.82f),.12f);
-            }
-        }
+        // Soaked into sand, half an hour old: a tenth of the sand's own light comes back, mostly red (FORMULAS.md).
+        static Color32 Blood(float wet) => new(19,8,5,(byte)(255*wet));
+        const int PoolSides=8, PoolCore=6;
+
+        bool Bleeds(Vector2 at) => map.Size.Inside(at,1) && !map.Sheltered(at);
 
         internal void Stain(Vector2 at,Vector2 axis,float width,float wet)
         {
-            if (!map.Size.Inside(at,1) || map.Sheltered(at)) return;
-            var p=at.World(map.Elevation(at)+.026f);
-            var forward=axis.World(0);
-            var side=Vector3.Cross(Vector3.up,forward);
-            int sides=width>.22f ? 8 : 4;
-            Mark(p,forward*1.21f,side,width*.65f,sides,new Color32(79,2,3,(byte)(246*wet)),0,true);
-            if (sides==8)
-                Mark(p,forward,side,width*.45f,6,new Color32(24,0,1,214),0,true);
+            if (!Bleeds(at)) return;
+            Mark(GroundPoint(map,at),axis.World(0)*1.21f,-Vector2.Perpendicular(axis).World(0),width*.65f,4,Blood(wet),0,true);
+        }
+
+        // One pool, which spreads as far as Laws.PoolReach says for what has been lost by now.
+        internal void Pool(ref int mark,ref float wide,Vector2 at,Vector2 axis,Laws.Wound site,float lost,float most)
+        {
+            bool sand=!map.Bridge(at) && Bare(at)>.5f;
+            float reach=Laws.PoolReach(site,lost,sand);
+            if (reach<Mathf.Max(.04f,1.04f*wide)) return;
+            if (wide==0)
+            {
+                if (!Bleeds(at)) return;
+                // Laid out at its last size, so that whatever digs here later finds all of it.
+                wide=Laws.PoolReach(site,most,sand);
+                mark=pocks.Written;
+                var centre=GroundPoint(map,at);
+                Vector3 along=axis.World(0), side=-Vector2.Perpendicular(axis).World(0);
+                Mark(centre,along*1.15f,side*.87f,wide*1.2f,PoolSides,Blood(.85f),0,true);
+                Mark(centre,along,side,wide*.84f,PoolCore,Blood(1),0,true);
+            }
+            Spread(mark,PoolSides+PoolCore,reach/wide);
+            wide=reach;
+        }
+
+        // Move the rim of ground marks that still have their place in the ring.
+        void Spread(int mark,int quads,float share)
+        {
+            if (pocks.Written-mark>PockCount) return;
+            for (int q=mark;q<mark+quads;q++)
+            {
+                int n=q%PockCount*4;
+                var centre=scarAt[n].Ground();
+                for (int k=n+2;k<n+4;k++) scarAt[k]=GroundPoint(map,centre+(scarAt[k].Ground()-centre)*share);
+                ScarRange(scarTints,n,4);
+            }
+        }
+
+        // What a dragged wound wipes over the ground between two points: broken, now wider and now nearly dry.
+        internal void Smear(Vector2 from,Vector2 to)
+        {
+            var way=to-from;
+            var side=Vector2.Perpendicular(way.normalized);
+            var middle=(from+to)*.5f+side*(.12f*(Noise()-.5f));
+            if (!Bleeds(middle)) return;
+            Mark(GroundPoint(map,middle),(way*(.54f+.5f*Noise())).World(0),-side.World(0)*(.05f+.06f*Noise()),1,5,Blood(.35f+.35f*Noise()),0,true);
         }
 
         internal void Spray(Vector3 at,Vector2 axis,float born,bool down,bool trauma)

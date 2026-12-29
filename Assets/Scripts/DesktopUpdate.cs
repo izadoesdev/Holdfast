@@ -49,8 +49,6 @@ namespace Siltline
         internal string ArchivePath => State==Phase.Ready ? archive : null;
         internal string Sha256 => State==Phase.Ready ? offer.Hash : null;
         internal bool NewsPending { get; private set; }
-        internal bool OfferPending => Version!=seenOffer &&
-            State is Phase.Available or Phase.Downloading or Phase.Ready;
 
         const int RangeBytes=2*1024*1024, RangeCount=3;
         const string Repository="izadoesdev/Holdfast";
@@ -61,7 +59,6 @@ namespace Siltline
         readonly string installed, archive;
         readonly bool fixture;
         bool checkedInstall;
-        string seenOffer;
         double nextCheck;
         Asset offer;
         Request active;
@@ -129,7 +126,7 @@ namespace Siltline
 
         string NewsKey => "UpdateNews-"+installed;
 
-#if UNITY_STANDALONE_OSX && !UNITY_EDITOR
+#if SILTLINE_CHECKS && UNITY_STANDALONE_OSX && !UNITY_EDITOR
         // Explicit headless check with a previously packaged, read-only ZIP.
         internal DesktopUpdate(string fixture)
         {
@@ -234,7 +231,8 @@ namespace Siltline
 #endif
         internal DesktopUpdate()
         {
-            if (Application.isEditor || SavedOptions.Check) return;
+            // A preview copy never turns itself into the public release.
+            if (Application.isEditor || SavedOptions.Check || Application.identifier.EndsWith(".preview",StringComparison.Ordinal)) return;
             string name=Application.platform switch {
                 RuntimePlatform.OSXPlayer => "Siltline-mac.zip",
                 RuntimePlatform.WindowsPlayer => "Siltline-windows.zip",
@@ -256,11 +254,6 @@ namespace Siltline
             NewsPending=false;
             SavedOptions.Write(NewsKey,1);
             SavedOptions.Save();
-        }
-
-        internal void MarkOfferSeen()
-        {
-            if (OfferPending) seenOffer=Version;
         }
 
         // A fresh launch always checks. At the title retry a failed lookup
@@ -415,7 +408,7 @@ namespace Siltline
                     if (request.Stopping)
                     {
                         if (State==Phase.Downloading) _=Run(selected);
-                        else if (selected.Remaining==0) Error="Download saved. Resume to finish verification.";
+                        else if (selected.Remaining==0) Error="Download saved. Resume to finish checking it.";
                         return;
                     }
                     State=Phase.Available;
@@ -426,13 +419,13 @@ namespace Siltline
                 if (e is InvalidDataException && selected?.Fallback!=null)
                 {
                     OfferFull();
-                    Error="Small update failed verification. Download the full game instead.";
+                    Error="The small update was damaged. Download the full game instead.";
                     return;
                 }
                 offer=null;
                 State=Phase.Failed;
                 Error=e is ArchiveBusy ? e.Message :
-                    e is InvalidDataException ? "Update could not be verified. Check again." :
+                    e is InvalidDataException ? "The update could not be checked. Try again." :
                     e is UnauthorizedAccessException ? "Cannot write to the updates folder." :
                     download ? "Download failed. Check your connection and free space." :
                     "Could not check for updates. Try again later.";
@@ -455,13 +448,13 @@ namespace Siltline
                 Timeout=TimeSpan.FromSeconds(15), MaxResponseContentBufferSize=1024*1024
             };
             client.DefaultRequestHeaders.UserAgent.ParseAdd("Siltline-Updater");
-#if UNITY_STANDALONE_OSX && !UNITY_EDITOR
+#if SILTLINE_CHECKS && UNITY_STANDALONE_OSX && !UNITY_EDITOR
             if (fixture)
             {
                 await CheckResume();
                 // A missing or invalid snapshot must fail the offline check, never fall back to GitHub.
                 if (SavedOptions.Flag("-update-metadata"))
-                    return Candidates(File.ReadAllText(PlayerCheck.Value("-update-metadata")),request);
+                    return Candidates(File.ReadAllText(SavedOptions.Value("-update-metadata")),request);
             }
 #endif
             if (selected!=null)

@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using System.Linq;
+using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
@@ -8,36 +10,49 @@ namespace Siltline
     // Terrain vertices and vegetation are rebuilt only where a new cut changed the ground.
     public sealed class Landscape
     {
-        internal static readonly Quaternion Afternoon=Quaternion.Euler(32,116,0);
-        static readonly int FieldSky=Shader.PropertyToID("_FieldSky");
-        static float warmth, night;
+        static readonly int FieldSky=Shader.PropertyToID("_FieldSky"), FieldLux=Shader.PropertyToID("_FieldLux"),
+            FieldOvercast=Shader.PropertyToID("_FieldOvercast"), FieldShade=Shader.PropertyToID("_FieldShade"),
+            LampLens=Shader.PropertyToID("_LampLens"), FieldLead=Shader.PropertyToID("_FieldLead");
+        static float warmth, night, lead, sunlit, lamplit;
         static bool overcast;
+        internal static float Extinction=.0003f;
         internal static float DaylightFactor => 1-night;
         internal static Vector3 LightRay { get; private set; }
 
-        internal static void Skylight(Light sun,float amber,float dark,bool diffuse=false)
+        // `ahead` is how far the stronger of sun and moon leads. They stand on opposite sides, so what only asks where the light
+        // comes from fades out and in again while they change places.
+        internal static void Skylight(Light sun,float amber,float dark,float lux,float kept,Color sky,Color shade,float ahead,bool clouded=false)
         {
+            Shader.SetGlobalFloat(FieldLead,lead=ahead);
             LightRay=sun.transform.forward;
             warmth=amber;
             night=dark;
-            overcast=diffuse;
-            RenderSettings.reflectionIntensity=.21f-.17f*night;
-            // Offsets from neutral, in linear light, for the materials with
-            // their own sky reflections and diffuse fill.
-            Shader.SetGlobalVector(FieldSky,diffuse ? new Vector4(.29f,.14f,-.04f,0) :
-                new Vector4(-.18f*amber-.90f*dark,
-                -.28f*amber-.83f*dark,-.06f*amber-.66f*dark,dark));
+            overcast=clouded;
+            Shader.SetGlobalFloat(FieldOvercast,clouded ? 1 : 0);
+            RenderSettings.reflectionIntensity=.28f-.23f*night;
+            // How the sky overhead and the light on an upright face in the shade differ from a clear noon, in linear light.
+            // The sky picture asks for the first; glass, smoke and haze, painted for a clear noon, for the second.
+            var (noon,upright)=(VideoSettings.NoonSky.linear,VideoSettings.NoonShade);
+            Shader.SetGlobalVector(FieldShade,new Vector4(shade.r/upright.r,shade.g/upright.g,shade.b/upright.b));
+            Shader.SetGlobalVector(FieldSky,new Vector4(sky.r/noon.r-1,sky.g/noon.g-1,sky.b/noon.b-1,dark));
+            Shader.SetGlobalFloat(FieldLux,sunlit=lux);
+            // A lit window is as bright as it gets once 33 lux are left. Then how bright as much lamplight as daylight would be.
+            Shader.SetGlobalVector(LampLens,new Vector4(Mathf.Min(1,Laws.Lens(lux/33,kept)),lamplit=Laws.Lamplit(lux,kept)));
         }
+
+        internal static float Lux => sunlit;
+
+        // The light of a lamp and of flames, and how brightly so many lux of it are drawn (Kindled in ReflectedSky.hlsl).
+        internal static readonly Color LampColour=new(1.46f,.904f,.591f), FlameColour=new(1.994f,.766f,.39f);
+        internal static Color Lit(Color by,float lux) => by*(lux/sunlit*lamplit*BattleMath.Pow(1+lux/sunlit,-2/3f));
 
         public static void Daylight(Light sun)
         {
             sun.type = LightType.Directional;
-            sun.transform.rotation = Afternoon;
             sun.useColorTemperature = false;
             sun.shadows = LightShadows.Soft;
             RenderSettings.sun = sun;
             RenderSettings.ambientMode = AmbientMode.Trilight;
-            Skylight(sun,0,0);
         }
 
         // Background and haze colour. FieldCamera sets the haze distances for each zoom.
@@ -60,33 +75,39 @@ namespace Siltline
             var toward=rotation*Vector3.forward;
             float glare=sun ? Mathf.Clamp01(Vector3.Dot(toward.Ground().normalized,
                 -sun.transform.forward.Ground().normalized)) : 0;
-            glare*=glare;
+            // Behind closed cloud the air is no brighter on the side of the sun.
+            glare=overcast ? 0 : lead*glare*glare;
             var sky=Color.Lerp(new Color(.49f,.576f,.635f),new Color(.89f,.764f,.558f),glare);
-            sky=Color.Lerp(sky,Color.Lerp(new Color(.535f,.483f,.61f),new Color(1,.605f,.31f),glare),warmth);
-            sky=Color.Lerp(sky,Color.Lerp(new Color(.134f,.195f,.302f),new Color(.32f,.439f,.623f),glare),night);
+            sky=Color.Lerp(sky,Color.Lerp(new Color(.574f,.605f,.694f),new Color(.978f,.742f,.514f),glare),warmth);
+            sky=Color.Lerp(sky,Color.Lerp(new Color(.206f,.247f,.352f),new Color(.473f,.555f,.761f),glare),night);
             var distant=Color.Lerp(DistantSky,new Color(.298f,.237f,.224f),warmth);
-            distant=Color.Lerp(distant,new Color(.074f,.105f,.172f),night);
-            if (overcast)
-            {
-                glare*=.22f;
-                sky=Color.Lerp(new Color(.534f,.596f,.65f),new Color(.82f,.845f,.86f),glare);
-                distant=new Color(.265f,.296f,.322f);
-            }
+            distant=Color.Lerp(distant,new Color(.108f,.134f,.202f),night);
             lens.backgroundColor=RenderSettings.fogColor=Color.Lerp(distant,sky,detail);
-            RenderSettings.fogStartDistance=distance+span*Mathf.Lerp(.29f,.14f,detail);
-            RenderSettings.fogEndDistance=distance+span*Mathf.Lerp(3.25f,2.8f-.52f*glare,detail);
+            // The lens takes the air before the middle of the picture as clear. What lies behind it fades with depth.
+            RenderSettings.fogStartDistance=distance;
+            RenderSettings.fogEndDistance=distance+1/Extinction;
         }
 
-        internal static readonly Vector3 Breeze=Battlefield.Breeze;
+        // The rules know one steady breeze. Before and in a dust wall the wind the picture shows is so many times that (DustView).
+        internal static float Rising=1;
+        internal static Vector3 Breeze => Battlefield.Breeze*Rising;
         internal const int Size = 32;
         internal FieldEffects Traffic;
         internal float Foliage=1, DrawDistance=1;
         const int Edges = Size * 2;
-        const int ApronColumns = 3;
-        internal const int ApronRows = 4;
+        // Tiles past the border that a cut inside it can still reach.
+        const int Apron = 1;
         readonly Battlefield field;
+        internal readonly Country Beyond;
         readonly Transform parent;
-        readonly Material turf, paint;
+        readonly Material turf;
+        internal readonly SnowTracks Snow;
+        internal void ShowTracks(Texture observed,bool reveal)
+        {
+            turf.SetTexture("_SnowObservation",observed);
+            turf.SetFloat("_Snow",reveal ? 2 : 1);
+        }
+        internal Material StreetSurface => turf;
         readonly Dictionary<Vector2Int, Tile> tiles = new Dictionary<Vector2Int, Tile>();
         // Actual cuts and the untouched survey tiles under the next metre of work.
         readonly List<Tile> changed = new List<Tile>();
@@ -95,13 +116,11 @@ namespace Siltline
         readonly Dictionary<Vector2Int, PlantBlock> plantBlocks = new();
         readonly List<List<Batch>> visiblePatches = new();
         List<Batch>[] patches;
-        uint[] visibleBits;
         readonly Dictionary<string, Kind> kinds = new Dictionary<string, Kind>();
         readonly Plane[] planes = new Plane[6];
-        static readonly int[] naturalTriangles = Triangles(Size,Size), fineTriangles = Triangles(Edges,Edges);
-        static readonly int[] surveyIndices=new int[naturalTriangles.Length];
+        static readonly int[] naturalTriangles = Triangles(Size,Size), fineTriangles = Triangles(Edges,Edges), broadTriangles = Triangles(Broad*Size,Broad*Size);
         bool distantGround;
-        static readonly int[] endTriangles = Triangles(Size,2), sideTriangles = Triangles(2,Size), cornerTriangles = Triangles(2,2);
+        static readonly int[] endTriangles = Triangles(Size,9), sideTriangles = Triangles(9,Size), cornerTriangles = Triangles(9,9);
         // The mesh owns the finished tile. Share one staging buffer across all
         // patches, copying only complete vertex records from the edited rows.
         internal static GroundVertex[] GroundBuffer() => new GroundVertex[(Edges+1)*(Edges+1)];
@@ -115,36 +134,51 @@ namespace Siltline
         readonly Light sun;
         readonly UniversalAdditionalLightData sunlight;
         readonly Texture2D cloudCover;
+        readonly Texture2D tracks;
         Vector2 cloudOffset;
         float? sceneryTime;
         static readonly int GlassDrift = Shader.PropertyToID("_SiltlineGlassDrift");
-        static readonly int FieldTime = Shader.PropertyToID("_FieldTime");
+        static readonly int Drought = Shader.PropertyToID("_Drought");
         static readonly Vector4 cutBlend=new(.045f,.46f,0,0);
 
-        int renderedCuts, renderedClearings, renderedHoles;
+        int renderedCuts, renderedScrapes, renderedClearings, renderedHoles;
         Texture2D clearedCrowns;
         bool crownsChanged;
-        static readonly int SceneryShadow=Shader.PropertyToID("_SceneryShadow");
-        readonly MaterialPropertyBlock shadowFade=new();
+        static readonly int Parting=Shader.PropertyToID("_Parting");
+        readonly MaterialPropertyBlock changing=new();
         internal const int BatchSize=511;
         readonly Matrix4x4[] windBatch = new Matrix4x4[BatchSize];
         float plantDetail;
-        int plantMask=-1;
+        bool replanted;
         (Matrix4x4 eye,Matrix4x4 projection,float size,float width) plantView;
 
-        // One 32 m patch of ground. A natural patch keeps the one-metre mesh it
-        // was built with. The first cut near it gives it half-metre vertices,
-        // which it keeps, so later cuts recompute only the ground they changed.
+        // One 32 m patch of ground. Natural ground lies in the block above it. The first
+        // cut near it gives it a mesh of its own with half-metre vertices, which it
+        // keeps, so later cuts recompute only the ground they changed.
         sealed class Tile
         {
             public Vector2Int Key;
+            public Block Under;
             public Mesh Mesh;
             public MeshFilter Filter;
-            public MeshRenderer Survey;
+            public float Low, High;
             // Whole metres (inclusive) to recompute, when Pending.
             public int X0, Z0, X1, Z1;
             public bool Pending, Fine;
         }
+
+        // Ground nobody has dug in, up to four patches a side in one mesh with a vertex per metre.
+        internal sealed class Block
+        {
+            public Vector2Int Key;
+            public int Side;
+            public Mesh Mesh;
+            public MeshRenderer Renderer;
+            // The lowest and highest ground of each patch.
+            public (float low,float high)[] Heights;
+        }
+        const int Broad=4;
+        readonly HashSet<Block> blocks=new();
 
         sealed class PlantBlock
         {
@@ -157,6 +191,7 @@ namespace Siltline
         sealed class Batch
         {
             public Kind Kind;
+            public List<int> Seeds;
             public Bounds Bounds;
             public readonly List<Matrix4x4> Poses = new List<Matrix4x4>();
             public bool InFrame;
@@ -167,8 +202,15 @@ namespace Siltline
         {
             public readonly Mesh Mesh, Far, Crown;
             public readonly Material Material;
-            public readonly bool Grass, Tree, Brush;
-            public bool InRange(float detail) => (!Grass || detail<=GrassLimit) && (!Brush || detail<=BrushLimit);
+            public MaterialPropertyBlock Soil;
+            public readonly bool Grass, Yard, Tree, Shrub;
+            // What a heavy vehicle leaves of it. Debris takes no wind.
+            public Kind Flat, Stub;
+            public readonly bool Debris;
+            public bool InRange(float detail) => !Grass || detail<=(Yard ? YardLimit : GrassLimit);
+            // What stands there at a zoom, and the same three one by one.
+            public Mesh Look(float detail) => Crown && TreeLevel(detail)>=2 ? Crown : Far && detail>=FarPlants ? Far : Mesh;
+            public Mesh Look(int step) => step==0 ? Mesh : step==1 ? Far : Crown;
             public Matrix4x4[] Visible;
             public bool Dirty;
             public int Count;
@@ -176,18 +218,24 @@ namespace Siltline
             public Bounds FallBounds;
             public Bounds Bounds;
 
-            public Kind(Vale.Prop p)
+            internal const string Supplies="Stores", DesertSupplies="SaltStores";
+
+            public Kind(string model,string piece=null) : this(new Vale.Prop { model=model,variety=piece }) => Debris=true;
+
+            public Kind(Vale.Prop p,string look=null)
             {
-                string species=Species(p);
-                string suffix=species==p.model ? "" : "_"+species;
-                var shape=Shape(p.model,suffix);
-                if (!shape) throw new System.InvalidOperationException($"Missing scenery mesh {p.model}{suffix}");
+                string species=look ?? (string.IsNullOrEmpty(p.variety) ? p.model : p.variety);
+                string model=species==DesertSupplies ? species : p.model;
+                string suffix=species==model ? "" : "_"+species;
+                var shape=Shape(model,suffix);
+                if (!shape) throw new System.InvalidOperationException($"Missing scenery mesh {model}{suffix}");
                 Tree=Battlefield.Tree(p.model);
-                Brush=p.model=="Brush";
+                Shrub=Battlefield.Shrub(p.model);
                 Grass=p.model=="Tuft";
+                Yard=Grass && species.StartsWith("Yard",System.StringComparison.Ordinal);
                 Mesh=shape.sharedMesh;
-                Far=Grass ? null : Shape(p.model,suffix+"_LOD1")?.sharedMesh;
-                Crown=Tree ? Shape(p.model,suffix+"_LOD2")?.sharedMesh : null;
+                Far=Grass ? null : Shape(model,suffix+"_LOD1")?.sharedMesh;
+                Crown=Grass ? null : Shape(model,suffix+"_LOD2")?.sharedMesh;
                 Material=shape.GetComponent<MeshRenderer>().sharedMaterial;
             }
         }
@@ -225,70 +273,145 @@ namespace Siltline
             return triangles;
         }
 
-        public Landscape(Battlefield map, Transform root, Material company)
+        // What a shell or a spade digs up, in linear light: soil that looks on the level as a ploughed field does on average, or desert sand.
+        internal static Color FreshEarth(Battlefield map) =>
+            map.Layout.Land.Desert ? new(.345f,.262f,.158f) : new(.087f,.07f,.061f);
+
+        // The random numbers behind every slow change of tone over the ground (`Slow` in ReflectedSky.hlsl): in each point those at
+        // the four corners of its cell. Worked out anew for every dot they were a sixth of the ground's arithmetic.
+        static Texture2D numbers;
+        static void Numbers()
         {
-            field = map;
-            parent = root;
-            paint = company;
-            turf = new Material(Resources.Load<Material>("Field/Meadow"));
-            if (map.Layout.Id==District.Foundry)
+            const int cells=512;
+            if (numbers) return;
+            var each=new float[cells*cells];
+            for (int i=0;i<each.Length;i++)
             {
-                string path=Vale.SurveyPath(map.Layout.Id);
+                float number=Mathf.Sin(127.1f*(i%cells)+311.7f*(i/cells))*43758.55f;
+                each[i]=number-Mathf.Floor(number);
+            }
+            var texels=new ushort[4*each.Length];
+            for (int i=0;i<texels.Length;i++)
+                texels[i]=Mathf.FloatToHalf(each[(i/4/cells+(i>>1&1))%cells*cells+(i/4+(i&1))%cells]);
+            numbers=new Texture2D(cells,cells,TextureFormat.RGBAHalf,false,true) { name="Cell numbers", filterMode=FilterMode.Point, hideFlags=HideFlags.HideAndDontSave };
+            numbers.SetPixelData(texels,0);
+            numbers.Apply(false,true);
+            Shader.SetGlobalTexture("_CellNumbers",numbers);
+        }
+
+        public Landscape(Battlefield map, Transform root)
+        {
+            Numbers();
+            field = map;
+            Beyond = new Country(map);
+            parent = root;
+            turf = new Material(Resources.Load<Material>("Field/Meadow"));
+            string path=Vale.SurveyPath(map.Layout.Id);
+            turf.SetFloat("_Country",Beyond.Span);
+            if (map.Layout.Id==District.Rimewater) Snow=new SnowTracks(map,turf);
+            bool desert=map.Layout.Land.Desert;
+            // The shared material holds no map of its own, or every match would load it.
+            Cover(("_Streets",path+"Streets"),("_Beyond",path+"Beyond"),("_BaseMap",path+"Ground"),("_Cover",path+"Cover"),
+                ("_Canopy",path+"Canopy"),("_Crust","Field/Crust"),("_Scree","Field/Scree"),("_Ledges","Field/Ledges"));
+            if (map.Layout.Id==District.Fallujah)
+            {
                 turf.SetFloat("_Urban",1);
-                turf.SetTexture("_BaseMap",Resources.Load<Texture2D>(path+"Ground"));
-                turf.SetTexture("_Cover",Resources.Load<Texture2D>(path+"Cover"));
-                turf.SetTexture("_Canopy",Resources.Load<Texture2D>(path+"Canopy"));
+                turf.SetFloat("_DryCity",1);
+                Cover(("_Floor","Field/Pan"),("_Tracks","Field/Tarmac"),("_Grit","Field/Grit"),("_Asphalt",path+"Wear"),("_Traffic",path+"Traffic"));
+            }
+            else if (desert) Cover(("_Floor","Field/Pan"),("_Tracks","Field/Tracks"),("_Market",path+"Market"));
+            else
+            {
+                turf.SetFloat("_Urban",1);
+                Cover(("_Floor","Field/Steppe"),("_Tracks","Field/Tarmac"),("_Grass","Field/Grass"),("_Grit","Field/Grit"),
+                    ("_Till","Field/Till"),("_Asphalt","Field/FoundryAsphalt"),("_Rails",path+"Tracks"),
+                    ("_Traffic",path+"Traffic"));
+                tracks=(Texture2D)turf.GetTexture("_Rails");
             }
             turf.SetVector("_CutBlend",cutBlend);
+            // The survey is padded to the north and east. Its footprint must survive texture quality changes.
+            turf.SetVector("_TrafficUV",new Vector4(1f/Mathf.NextPowerOfTwo(field.Width),1f/Mathf.NextPowerOfTwo(field.Height),0,0));
+            Shader.SetGlobalVector(Drought,desert ? new Vector4(1.02f,1.05f,.66f,.88f) : Vector4.zero);
             if (map.Layout.SurveyClearedTrees!=null)
             {
                 foreach (var tree in map.Layout.SurveyClearedTrees) ClearCrown(tree);
-                ApplyCrownChanges();
             }
             int span=field.Width+2*Battlefield.Border;
             Shader.SetGlobalVector("_Vale",new Vector4(field.Width,field.Height,span,Battlefield.Border));
+            Shader.SetGlobalVector("_FreshEarth",FreshEarth(map));
             sun=RenderSettings.sun;
             if (sun)
             {
                 sunlight=sun.GetUniversalAdditionalLightData();
-                sunlight.lightCookieSize=new Vector2(174,136);
+                // The clouds that cover most of a fair sky are 700 m wide, .58 of this pattern.
+                sunlight.lightCookieSize=new Vector2(1200,940);
                 cloudCover=CloudCover();
                 sun.cookie=cloudCover;
             }
             Trenches = new Trenchworks(map,root);
+
+            void Cover(params (string slot,string picture)[] pictures)
+            {
+                foreach (var (slot,picture) in pictures) turf.SetTexture(slot,Resources.Load<Texture2D>(picture));
+            }
         }
 
         // Move only immutable GPU meshes across a rematch, never the old renderers or battlefield.
         internal sealed class SurveyMeshes : System.IDisposable
         {
-            internal readonly Dictionary<Vector2Int,Mesh> Uncut;
+            internal readonly Dictionary<Vector2Int,Mesh> Rim, Country;
+            internal readonly Dictionary<(Vector2Int,int),Block> Uncut;
 
             internal SurveyMeshes(Landscape source)
             {
-                Uncut=new(source.tiles.Count);
+                Country=new(source.country);
+                source.country.Clear();
+                Rim=new();
                 foreach (var tile in source.tiles.Values)
                 {
                     if (tile.Fine || !tile.Mesh) continue;
                     Debug.Assert(!tile.Mesh.isReadable);
-                    Uncut.Add(tile.Key,tile.Mesh);
+                    Rim.Add(tile.Key,tile.Mesh);
                     tile.Mesh=null;
                 }
+                Uncut=new(source.blocks.Count);
+                foreach (var block in source.blocks)
+                {
+                    Debug.Assert(!block.Mesh.isReadable);
+                    block.Renderer=null;
+                    Uncut.Add((block.Key,block.Side),block);
+                }
+                source.blocks.Clear();
             }
 
             // The loader also disposes its iterator when interrupted partway through a new field.
             public void Dispose()
             {
-                foreach (var mesh in Uncut.Values) Object.Destroy(mesh);
+                foreach (var block in Uncut.Values) Object.Destroy(block.Mesh);
+                foreach (var mesh in Rim.Values) Object.Destroy(mesh);
+                foreach (var mesh in Country.Values) Object.Destroy(mesh);
                 Uncut.Clear();
+                Rim.Clear();
+                Country.Clear();
             }
         }
 
         // Bound work between loading frames, even when the district grows.
-        internal IEnumerable<string> Build(SurveyMeshes survey)
+        internal IEnumerable<object> Build(SurveyMeshes survey)
         {
             var clock=System.Diagnostics.Stopwatch.StartNew();
-            for (int z = -ApronRows; z < field.Height/Size+ApronRows; ++z)
-            for (int x = -ApronColumns; x < field.Width/Size+ApronColumns; ++x)
+            foreach (var step in Pieces(survey))
+            {
+                if (clock.ElapsedMilliseconds<FieldGame.LoadStep) continue;
+                yield return step;
+                clock.Restart();
+            }
+        }
+
+        IEnumerable<object> Pieces(SurveyMeshes survey)
+        {
+            for (int z = -Apron; z < field.Height/Size+Apron; ++z)
+            for (int x = -Apron; x < field.Width/Size+Apron; ++x)
             {
                 var key = new Vector2Int(x,z);
                 tiles.Add(key,new Tile { Key=key });
@@ -298,65 +421,95 @@ namespace Siltline
             foreach (var patch in tiles.Values)
             {
                 var key=patch.Key;
-                if (patch.Pending || survey==null || !survey.Uncut.Remove(key,out patch.Mesh))
+                if (field.Size.Inside((Vector2)key*Size)) continue;
+                if (patch.Pending) Fill(patch);
+                else
                 {
-                    patch.Mesh=new Mesh { name = $"Land {key.x}/{key.y}" };
-                    if (patch.Pending || field.Size.Inside((Vector2)key*Size)) Fill(patch,patch.Pending);
-                    else Border(field,key,patch.Mesh,vertices);
-                    patch.Pending=false;
-                    if (!patch.Fine) patch.Mesh.UploadMeshData(true);
+                    if (survey==null || !survey.Rim.Remove(key,out patch.Mesh))
+                    {
+                        patch.Mesh=new Mesh { name = $"Land {key.x}/{key.y}" };
+                        Border(Beyond,key,patch.Mesh,vertices);
+                        patch.Mesh.UploadMeshData(true);
+                    }
+                    patch.Filter=Lay(patch.Mesh).Item1;
                 }
-                var mesh=patch.Mesh;
-                var tile=new GameObject(mesh.name,typeof(MeshFilter),typeof(MeshRenderer));
-                tile.transform.SetParent(parent,false);
-                patch.Filter=tile.GetComponent<MeshFilter>();
-                patch.Filter.sharedMesh=mesh;
-                var renderer=tile.GetComponent<MeshRenderer>();
-                if (mesh.lodCount>1)
+                yield return null;
+            }
+            var bare=new List<Block>();
+            for (int z=0;z<field.Height/Size;z+=Broad)
+            for (int x=0;x<field.Width/Size;x+=Broad)
+            {
+                Part(new Vector2Int(x,z),Broad,bare);
+                yield return null;
+            }
+            foreach (var patch in changed) patch.Pending=false;
+            changed.Clear();
+            // The other processors measure a few blocks ahead of the one that is laid.
+            var measuring=new Queue<(Block block,System.Threading.Tasks.Task<Relief> relief)>();
+            var spare=new Stack<Relief>();
+            for (int next=0;next<bare.Count || measuring.Count>0;)
+            {
+                while (next<bare.Count && measuring.Count<8)
                 {
-                    patch.Survey=renderer;
-                    renderer.forceMeshLod=0;
+                    var wanted=bare[next++];
+                    if (survey!=null && survey.Uncut.Remove((wanted.Key,wanted.Side),out var ready)) Raise(ready,null);
+                    else
+                    {
+                        var into=spare.Count>0 ? spare.Pop() : new Relief();
+                        measuring.Enqueue((wanted,FieldGame.Beside(() => Measure(wanted,into))));
+                    }
                 }
-                renderer.sharedMaterial=turf;
-                renderer.shadowCastingMode=ShadowCastingMode.Off;
-                if (clock.ElapsedMilliseconds>=9)
-                {
-                    yield return "Surveying the valley";
-                    clock.Restart();
-                }
+                if (measuring.Count==0) break;
+                var (block,task)=measuring.Dequeue();
+                while (!task.IsCompleted) yield return null;
+                var relief=task.GetAwaiter().GetResult();
+                Raise(block,relief);
+                spare.Push(relief);
+                yield return null;
             }
 
-            changed.Clear();
+            foreach (var key in Beyond.Pieces())
+            {
+                if (survey==null || !survey.Country.Remove(key,out var mesh))
+                {
+                    mesh=new Mesh { name = $"Country {key.x}/{key.y}" };
+                    Beyond.Piece(key,mesh,vertices);
+                    mesh.UploadMeshData(true);
+                }
+                country.Add(key,mesh);
+                Lay(mesh);
+                yield return null;
+            }
+
             foreach (var p in field.Layout.props)
             {
-                if (clock.ElapsedMilliseconds>=9)
-                {
-                    yield return "Placing scenery";
-                    clock.Restart();
-                }
+                yield return null;
                 // Enterable buildings are separate objects so roofs can fade.
                 if (!field.Size.Inside(p.Point) || Structure.Enterable(p.model)) continue;
                 string species=Species(p);
                 if (!kinds.TryGetValue(species, out var kind))
-                    kinds.Add(species,kind=new Kind(p));
-                Vector2Int key = Chunk(p.Point);
-                if (!plants.TryGetValue(key, out var batches))
-                    plants.Add(key, batches = new List<Batch>());
-                Batch batch = null;
-                foreach (var group in batches)
-                    if (group.Kind == kind) { batch = group; break; }
-                if (batch == null)
                 {
-                    // The highest bare shelves can be above the entire valley's prop bounds.
-                    var bounds=tiles[key].Mesh.bounds;
-                    bounds.Expand(new Vector3(24,32,19));
-                    batch = new Batch { Kind = kind, Bounds = bounds };
-                    batches.Add(batch);
+                    kinds.Add(species,kind=new Kind(p,species));
+                    // Instances of the same model can straddle the step height.
+                    bool goods=Battlefield.Goods(p,anySize:true)!=null;
+                    bool flattens=goods || Battlefield.Flattens(p), wall=p.model=="Landmark" && !goods;
+                    string flat=(wall || species==p.model ? "" : p.model+"_")+species+"_Flat";
+                    if (flattens) kinds.Add(flat,kind.Flat=goods ? new Kind(p,species) :
+                        wall ? new Kind("WallBreaks",flat) : new Kind(flat));
+                    if (flattens && wall) kinds.Add(species+"_Stub",kind.Stub=new Kind("WallBreaks",species+"_Stub"));
                 }
-                if (kind.Grass && field.CutWeight(p.Point) > 0) continue;
-                bool planted=kind.Grass || kind.Tree || kind.Brush || p.model is "SplitRail" or "Stone";
-                Vector3 at = p.Point.World(planted ? RootHeight(field,p.Point) : field.Natural(p.Point));
-                if (!kind.Grass && !kind.Brush)
+                Vector2Int key = Chunk(p.Point);
+                var batch=PlantBatch(key,kind,out var batches);
+                if (kind.Grass && !kind.Yard && (field.CutWeight(p.Point)>0 || Harvested(p.Point))) continue;
+                bool planted=kind.Grass || kind.Tree || kind.Shrub || p.model is "SplitRail" or "Stone";
+                Vector3 at = p.Point.World(planted ? field.RootHeight(p.Point) : field.Natural(p.Point));
+                if (kind.Tree || kind.Shrub)
+                {
+                    var shape=kind.Mesh.bounds;
+                    tallest=Mathf.Max(tallest,shape.max.y*p.size);
+                    widest=Mathf.Max(widest,Mathf.Max(shape.extents.x,shape.extents.z)*p.size);
+                }
+                if (!kind.Grass && !kind.Shrub)
                 {
                     // Crowns and tall props can stand above the patch. The
                     // first batch also bounds the entire patch for culling.
@@ -369,21 +522,108 @@ namespace Siltline
                 if (p.Crop) scale=new Vector3(1,p.size,1.09f);
                 batch.Poses.Add(Matrix4x4.TRS(at,rotation,scale));
                 ++kind.Count;
+                if (kind.Flat==null) continue;
+                ++kind.Flat.Count;
+                if (kind.Stub!=null) ++kind.Stub.Count;
+                if (!Hedge(p)) continue;
+                if (torn==null) kinds.Add("Hedge_Torn",torn=new Kind("Hedge_Torn"));
+                ++torn.Count;
+                var run=(rotation*Vector3.right).Ground()*Battlefield.Reach(p);
+                hedgeEnds.Add((p.Point,p.Point-run));
+                hedgeEnds.Add((p.Point,p.Point+run));
             }
-            foreach (var kind in kinds.Values)
+            if (field.Layout.Id==District.Foundry)
             {
-                kind.Visible=new Matrix4x4[kind.Count];
-                kind.Count=0;
+                sward=Resources.Load<TextAsset>(Vale.SurveyPath(field.Layout.Id)+"Sward").bytes;
+                var soil=new MaterialPropertyBlock();
+                soil.SetTexture("_GrassBed",turf.GetTexture("_BaseMap"));
+                soil.SetFloat("_Pasture",1);
+                Kind Patch(string name) => new Kind(new Vale.Prop { model="Tuft",variety=name }) { Soil=soil };
+                var meadow=new[]{Patch("Tuft"),Patch("Thistle"),new Kind("Stone","Scree_LOD2")};
+                kinds.Add("Meadow",meadow[0]);
+                kinds.Add("MeadowThistle",meadow[1]);
+                kinds.Add("Fieldstone",meadow[2]);
+                for (int i=0;i<sward.Length;i+=5)
+                {
+                    var batch=PlantBatch(Chunk(Root(i)),meadow[sward[i+4]>>6],out _);
+                    (batch.Seeds??=new List<int>()).Add(i);
+                    if (i%5120==0) yield return null;
+                }
             }
+            foreach (var kind in kinds.Values) (kind.Visible,kind.Count)=(new Matrix4x4[kind.Count],0);
             IndexPlants();
             Trenches.Update();
+        }
+
+        Batch PlantBatch(Vector2Int key,Kind kind,out List<Batch> batches)
+        {
+            if (!plants.TryGetValue(key, out batches))
+                plants.Add(key, batches = new List<Batch>());
+            var batch=Of(batches,kind);
+            if (batch == null)
+            {
+                // The highest bare shelves can be above the entire valley's prop bounds.
+                var bounds=new Bounds();
+                var under=tiles[key];
+                bounds.SetMinMax(((Vector2)key*Size).World(under.Low),((Vector2)(key+Vector2Int.one)*Size).World(under.High));
+                bounds.Expand(new Vector3(24,32,19));
+                batch = new Batch { Kind = kind, Bounds = bounds };
+                batches.Add(batch);
+            }
+            return batch;
+        }
+
+        // View-only seed positions, in 32nds of a metre, then species and height in cm.
+        // Only open patches need transforms. After that they share the ordinary cut,
+        // traffic, fire, wind and instance paths of the field's original tufts.
+        byte[] sward;
+        Vector2 Root(int i) => new((sward[i]+256*sward[i+1])/32f,(sward[i+2]+256*sward[i+3])/32f);
+
+        void Grow(Batch batch)
+        {
+            var poses=batch.Poses;
+            poses.Capacity=poses.Count+batch.Seeds.Count;
+            var bounds=batch.Kind.Mesh.bounds;
+            float unit=.01f/bounds.max.y;
+            // At 35 cm the six central sprays occupy a disc of 6/5 m². Shorter fans spread less.
+            float spread=batch.Kind.Grass ? 2*Mathf.Sqrt(1.2f/Mathf.PI)/(35*bounds.size.x) : unit;
+            foreach (int i in batch.Seeds)
+            {
+                var p=Root(i);
+                if (field.CutWeight(p)>0 || Harvested(p)) continue;
+                int cm=sward[i+4]&63;
+                float width=cm*spread;
+                var turn=Quaternion.Euler(0,360*Scatter(p.x,p.y),0);
+                poses.Add(Matrix4x4.TRS(p.World(field.RootHeight(p)),turn,new Vector3(width,cm*unit,width)));
+            }
+            batch.Seeds=null;
+        }
+
+        bool Harvested(Vector2 point)
+        {
+            if (!tracks) return false;
+            // GetPixelBilinear puts texel centres at integer indices, half a texel before GPU sampling.
+            var uv=(point-field.Size.Center)/(field.Width+2*Battlefield.Border)+Vector2.one*(.5f-.5f/tracks.width);
+            var row=tracks.GetPixelBilinear(uv.x,uv.y);
+            return row.r==0 && Mathf.Abs(row.g-.5f)>.04f;
+        }
+
+        (MeshFilter,MeshRenderer) Lay(Mesh mesh)
+        {
+            var ground=new GameObject(mesh.name,typeof(MeshFilter),typeof(MeshRenderer));
+            ground.transform.SetParent(parent,false);
+            var filter=ground.GetComponent<MeshFilter>();
+            filter.sharedMesh=mesh;
+            var renderer=ground.GetComponent<MeshRenderer>();
+            renderer.sharedMaterial=turf;
+            renderer.shadowCastingMode=ShadowCastingMode.Off;
+            return (filter,renderer);
         }
 
         // Only the finished patch bounds include both shadow margins and tall crowns.
         void IndexPlants()
         {
             patches=new List<Batch>[plants.Count];
-            visibleBits=new uint[(plants.Count+31)/32];
             visiblePatches.Capacity=plants.Count;
             int index=0;
             foreach (var pair in plants)
@@ -430,7 +670,32 @@ namespace Siltline
 
         static Vector2Int Chunk(Vector2 p) => Vector2Int.FloorToInt(p/Size);
 
-        static string Species(Vale.Prop p) => string.IsNullOrEmpty(p.variety) ? p.model : p.variety;
+        // Scenery keeps its surveyed shape on every map. The city and the desert build it from their
+        // own materials, and a piece with several looks shows them in turn, so neighbours differ.
+        string Species(Vale.Prop p)
+        {
+            if (p.model==Kind.Supplies) return field.Layout.Land.Desert ? Kind.DesertSupplies : p.model;
+            if (string.IsNullOrEmpty(p.variety)) return p.model;
+            if (p.model!="Landmark") return p.variety;
+            if (!looks.TryGetValue(p.variety,out var set))
+            {
+                string local=(field.Layout.Land.Desert ? "Salt" : "City")+p.variety;
+                string look=Shape(p.model,"_"+local) ? local : p.variety;
+                var found=new List<string> { look };
+                for (char next='B';Shape(p.model,$"_{look}_{next}");next++) found.Add($"{look}_{next}");
+                // Taxi and minibus liveries belong to Fallujah. Rust red is scarce among the pale cars.
+                if (field.Layout.Id!=District.Fallujah) found.RemoveAll(name=>name is "Saloon_E" or "PanelVan_C");
+                else if (look=="Saloon")
+                {
+                    var shares=new[]{ 1,5,3,4,2 }; // rust, ivory, grey, sand, taxi
+                    for (int i=Mathf.Min(shares.Length,found.Count)-1;i>=0;i--)
+                        for (int n=1;n<shares[i];n++) found.Add(found[i]);
+                }
+                looks.Add(p.variety,set=found);
+            }
+            return set[Mathf.FloorToInt(set.Count*Scatter(p.x,p.z))];
+        }
+        readonly Dictionary<string,List<string>> looks=new();
 
         // The original and its cheaper levels share a material and a pivot.
         static MeshFilter Shape(string model, string level = "")
@@ -440,120 +705,312 @@ namespace Siltline
             return level == "" ? filters[0] : null;
         }
 
-        const float FarPlants=24, GrassLimit=27, BrushLimit=80, Cutaway=14;
+        const float FarPlants=24, GrassLimit=27, YardLimit=42, GrassReach=110;
 
-        // A tree changes level once within each band. Use its root, so the
-        // transition reverses exactly and never crawls when the camera pans.
+        // Within each band one stand after another changes its mesh, spray by spray. The root picks the
+        // stand, so the change reverses exactly and never crawls when the camera pans. The second band
+        // starts where a spray of the wide mesh stands two pixels past the one it replaces.
         internal static float TreeLevel(float detail) =>
-            Mathf.InverseLerp(21,32,detail)+Mathf.InverseLerp(52,84,detail);
+            Mathf.InverseLerp(21,32,detail)+Mathf.InverseLerp(110,170,detail);
 
-        static float TreePhase(float x,float z) => Mathf.Repeat(x*.754878f+z*.56984f,1);
+        // Even over any stretch of ground, from 0 to 1, and always the same at one root.
+        static float Scatter(float x,float z) => Mathf.Repeat(x*.754878f+z*.56984f,1);
 
-        internal static float RootHeight(Battlefield field,Vector2 p,float offset=0) => field.RootHeight(p,offset);
+        internal const int Stands=8;
+        internal static int Stand(in Matrix4x4 pose) =>
+            Mathf.Min(Stands-1,(int)(Scatter(pose.m03,pose.m23)*Stands));
 
-        // Keep Y at one so a bank's own profile can be added before normalization.
-        internal static Vector3 BedNormal(Battlefield field,Vector2 p) =>
-            new Vector3(field.Bed(p-Vector2.right)-field.Bed(p+Vector2.right),2,
-                field.Bed(p-Vector2.up)-field.Bed(p+Vector2.up))*.5f;
-
-        // Beyond the clamped survey, only the first metre still carries the rim's slope.
-        static readonly int[] lowEdge={0,Size-1,Size}, highEdge={0,1,Size}, profile=FullEdge();
-        static int[] FullEdge()
+        // The land past the border, for the view alone. Nothing is simulated on it.
+        // Art/ground.py surveys it, as finely as a piece along the border is drawn, in centimetres, south row first.
+        internal readonly struct Country
         {
-            var edge=new int[Size+1];
-            for (int i=0;i<edge.Length;i++) edge[i]=i;
-            return edge;
+            const int Rings=6;
+            readonly Battlefield field;
+            readonly TextAsset survey;
+            readonly NativeArray<short> samples;
+            readonly int side, step, rows, columns;
+            readonly Vector2 corner;
+            internal readonly int Span, Block;
+            internal FieldSize Bounds => this.field.Size;
+
+            internal Country(Battlefield map)
+            {
+                field=map;
+                (Block,step)=(Side(map),Step(map));
+                (columns,rows)=(map.Width/Block,map.Height/Block);
+                Span=map.Width+2*Reach(map);
+                side=Span/step+1;
+                corner=map.Size.Center-Vector2.one*(Span*.5f);
+                string path=Vale.SurveyPath(map.Layout.Id)+"BeyondHeights";
+                survey=Resources.Load<TextAsset>(path);
+                if (!survey || survey.dataSize!=side*side*sizeof(short))
+                    throw new System.InvalidOperationException("Missing or incorrectly sized land beyond the border: "+path);
+                samples=survey.GetData<short>();
+            }
+
+            // The larger the field, the wider the lens opens to hold it, and the more land it sees around it.
+            // Turned aslant in a 16:9 window it sees 1.36 widths past the middle. Four tiles north to south put the rim at least 1.7 widths away from the middle, behind the haze.
+            internal static int Reach(Battlefield map) => Rings*Side(map);
+            internal static int Step(Battlefield map) => Side(map)/Edges;
+            static int Side(Battlefield map) => map.Height/4;
+
+            internal IEnumerable<Vector2Int> Pieces()
+            {
+                for (int z=-Rings;z<rows+Rings;z++)
+                for (int x=-Rings;x<columns+Rings;x++)
+                    if (x<0 || z<0 || x>=columns || z>=rows) yield return new(x,z);
+            }
+
+            // Inside the border this is the ground itself. The first strides past it
+            // take up any difference from the surveyed rim, so the join is exact.
+            internal float Height(Vector2 p)
+            {
+                var rim=field.Size.Clamp(p,0);
+                if (rim==p) return field.Bed(p);
+                float past=Vector2.Distance(p,rim)/24;
+                return past>=1 ? Sample(p) : Sample(p)+(field.Bed(rim)-Sample(rim))*(1-Mathf.SmoothStep(0,1,past));
+            }
+
+            float Sample(Vector2 p)
+            {
+                p=(p-corner)/step;
+                int x=Mathf.Clamp((int)p.x,0,side-2), z=Mathf.Clamp((int)p.y,0,side-2);
+                int i=z*side+x;
+                float t=p.x-x;
+                return Mathf.Lerp(Mathf.Lerp(samples[i],samples[i+1],t),Mathf.Lerp(samples[i+side],samples[i+side+1],t),p.y-z)*.01f;
+            }
+
+            // Keep Y at one, as Battlefield.BedNormal does.
+            internal Vector3 Normal(Vector2 p,float reach=1) =>
+                new Vector3(Height(p-Vector2.right*reach)-Height(p+Vector2.right*reach),2*reach,
+                    Height(p-Vector2.up*reach)-Height(p+Vector2.up*reach))/(2*reach);
+
+            internal GroundVertex Vertex(Vector2 p,float reach) =>
+                new() { Position=p.World(Height(p)), Normal=Normal(p,reach).normalized };
+
+            // One broad piece. The apron already covers the first strip along the border.
+            internal void Piece(Vector2Int key,Mesh mesh,GroundVertex[] vertices)
+            {
+                var start=(Vector2)key*Block;
+                bool near=field.Size.Inside(start+Vector2.one*(Block*.5f),-Block);
+                int cells=near ? Edges : Size, stride=Block/cells, n=0;
+                for (int z=0;z<=cells;z++)
+                for (int x=0;x<=cells;x++)
+                    vertices[n++]=Vertex(start+new Vector2(x,z)*stride,stride);
+                var triangles=near ? fineTriangles : naturalTriangles;
+                if (near)
+                {
+                    var open=new List<int>(triangles.Length);
+                    for (int i=0;i<triangles.Length;i+=6)
+                    {
+                        int cell=triangles[i];
+                        var middle=start+(new Vector2(cell%(cells+1),cell/(cells+1))+Vector2.one*.5f)*stride;
+                        if (!field.Size.Inside(middle,-Apron*Size))
+                            for (int j=0;j<6;j++) open.Add(triangles[i+j]);
+                    }
+                    triangles=open.ToArray();
+                }
+                UploadGround(mesh,vertices,n,triangles);
+            }
         }
+        readonly Dictionary<Vector2Int,Mesh> country=new();
+
+        // The rim keeps the survey's metre detail. Past it the land has a sample every four.
+        static readonly int[] lowEdge={0,4,8,12,16,20,24,28,Size-1,Size}, highEdge={0,1,4,8,12,16,20,24,28,Size}, profile=Enumerable.Range(0,Size+1).ToArray();
 
         static int[] BorderAxis(float start,int limit) => start<0 ? lowEdge : start>=limit ? highEdge : profile;
 
-        internal static void Border(Battlefield field,Vector2Int key,Mesh mesh,GroundVertex[] vertices)
+        internal static void Border(in Country beyond,Vector2Int key,Mesh mesh,GroundVertex[] vertices)
         {
             Vector2 start = (Vector2)key*Size;
-            var xs=BorderAxis(start.x,field.Width);
-            var zs=BorderAxis(start.y,field.Height);
+            var size=beyond.Bounds;
+            var xs=BorderAxis(start.x,size.Width);
+            var zs=BorderAxis(start.y,size.Height);
             int count=0;
             foreach (int z in zs)
             foreach (int x in xs)
             {
                 var p=start+new Vector2(x,z);
-                ref var vertex=ref vertices[count++];
-                vertex.Position=p.World(field.Bed(p));
-                vertex.Mask=default;
-                // Match Recompute's slope across the join, even on the long axis.
-                vertex.Normal=BedNormal(field,p).normalized;
+                // Match Recompute's slope across the join, then widen to the coarser survey.
+                float past=Vector2.Distance(p,size.Clamp(p,0));
+                vertices[count++]=beyond.Vertex(p,Mathf.Clamp(past,1,4));
             }
             UploadGround(mesh,vertices,count,xs==profile ? endTriangles : zs==profile ? sideTriangles : cornerTriangles);
         }
 
-        void Fill(Tile patch,bool fine)
+        // The largest squares of a part of the field that nobody has dug in. What has been gets its fine mesh.
+        void Part(Vector2Int key,int side,List<Block> bare)
         {
-            patch.Fine=fine;
+            bool any=false, whole=true;
+            for (int z=0;z<side;z++)
+            for (int x=0;x<side;x++)
+            {
+                var at=key+new Vector2Int(x,z);
+                bool there=field.Size.Inside((Vector2)at*Size);
+                any|=there;
+                whole&=there && !tiles[at].Pending && !tiles[at].Fine;
+            }
+            if (!any) return;
+            if (whole) bare.Add(new Block { Key=key,Side=side });
+            else if (side==1) Fill(tiles[key]);
+            else
+                for (int i=0;i<4;i++) Part(key+new Vector2Int(i%2,i/2)*(side/2),side/2,bare);
+        }
+
+        // A cut takes its patch out of the block. The rest lies on in smaller ones.
+        void Dig(Tile patch)
+        {
+            if (patch.Under is not { } block) { Fill(patch); return; }
+            patch.Fine=true;
+            Object.Destroy(block.Renderer.gameObject);
+            Object.Destroy(block.Mesh);
+            blocks.Remove(block);
+            // Another cut of this frame in the same block is dug with it and brought up to date in its turn.
+            var bare=new List<Block>();
+            Part(block.Key,block.Side,bare);
+            foreach (var rest in bare) Raise(rest,Measure(rest,digging??=new()));
+        }
+        Relief digging;
+
+        void Fill(Tile patch)
+        {
+            patch.Fine=true;
+            patch.Under=null;
             Recompute(patch,0,0,Size,Size);
-            // A first excavation replaces a GPU-only survey tile with a writable fine mesh.
+            // A first excavation at the border replaces a GPU-only mesh with a writable fine one.
             var previous=patch.Mesh;
-            if (patch.Filter) patch.Mesh=new Mesh { name=previous.name };
-            UploadGround(patch.Mesh,vertices,fine);
+            patch.Mesh=new Mesh { name=$"Land {patch.Key.x}/{patch.Key.y}" };
+            UploadGround(patch.Mesh,vertices);
+            (patch.Low,patch.High)=(patch.Mesh.bounds.min.y,patch.Mesh.bounds.max.y);
             if (patch.Filter)
             {
-                if (patch.Survey)
-                {
-                    patch.Survey.forceMeshLod=0;
-                    patch.Survey=null;
-                }
                 patch.Filter.sharedMesh=patch.Mesh;
                 Object.Destroy(previous);
             }
+            else patch.Filter=Lay(patch.Mesh).Item1;
         }
 
-        internal static void UploadGround(Mesh mesh,GroundVertex[] vertices,bool fine)
+        // The vertices of a block and the triangles that are enough for it from far off.
+        internal sealed class Relief
         {
-            int side=(fine ? Edges : Size)+1;
-            UploadGround(mesh,vertices,side*side,fine ? fineTriangles : naturalTriangles);
-            if (fine) return;
+            internal readonly GroundVertex[] Points=new GroundVertex[(Broad*Size+1)*(Broad*Size+1)];
+            internal readonly int[] Far=new int[Broad*Size*Broad*Size*6];
+            internal int Count;
+            internal readonly float[] Heights=new float[(Broad*Size+3)*(Broad*Size+3)];
 
-            // Share vertices with the close mesh. Both sides of an edge make the
-            // same midpoint decision. The rim always matches a freshly dug tile.
-            int n=0;
-            for (int z=0;z<Size;z+=2)
-            for (int x=0;x<Size;x+=2)
+            // Share vertices with the close mesh. Both sides of an edge make the same midpoint
+            // decision. The rim always matches a freshly dug patch.
+            internal void Simplify(int edges)
             {
-                int a=z*side+x,b=a+side*2,c=b+2,d=a+2,center=a+side+1;
-                bool left=x==0 || Bent(a,b), top=z==Size-2 || Bent(b,c);
-                bool right=x==Size-2 || Bent(c,d), bottom=z==0 || Bent(d,a);
-                if (!(left || top || right || bottom || Bent(b,d)))
+                int side=edges+1, n=0;
+                for (int z=0;z<edges;z+=2)
+                for (int x=0;x<edges;x+=2)
                 {
-                    Triangle(a,b,d);
-                    Triangle(d,b,c);
-                    continue;
+                    int a=z*side+x,b=a+side*2,c=b+2,d=a+2,center=a+side+1;
+                    bool left=x==0 || Bent(a,b), top=z==edges-2 || Bent(b,c);
+                    bool right=x==edges-2 || Bent(c,d), bottom=z==0 || Bent(d,a);
+                    if (!(left || top || right || bottom || Bent(b,d)))
+                    {
+                        Triangle(a,b,d);
+                        Triangle(d,b,c);
+                        continue;
+                    }
+                    Edge(center,a,b,left);
+                    Edge(center,b,c,top);
+                    Edge(center,c,d,right);
+                    Edge(center,d,a,bottom);
                 }
-                Edge(center,a,b,left);
-                Edge(center,b,c,top);
-                Edge(center,c,d,right);
-                Edge(center,d,a,bottom);
-            }
-            mesh.lodCount=2;
-            mesh.SetTriangles(surveyIndices,0,n,0,1,false);
+                Count=n;
 
-            bool Bent(int a,int b) => Mathf.Abs(vertices[(a+b)/2].Position.y-
-                .5f*(vertices[a].Position.y+vertices[b].Position.y))>.06f;
-            void Edge(int center,int a,int b,bool split)
-            {
-                if (split)
+                bool Bent(int a,int b) => Mathf.Abs(Points[(a+b)/2].Position.y-
+                    .5f*(Points[a].Position.y+Points[b].Position.y))>.06f;
+                void Edge(int center,int a,int b,bool split)
                 {
-                    int mid=(a+b)/2;
-                    Triangle(center,a,mid);
-                    a=mid;
+                    if (split)
+                    {
+                        int mid=(a+b)/2;
+                        Triangle(center,a,mid);
+                        a=mid;
+                    }
+                    Triangle(center,a,b);
                 }
-                Triangle(center,a,b);
-            }
-            void Triangle(int a,int b,int c)
-            {
-                surveyIndices[n++]=a;
-                surveyIndices[n++]=b;
-                surveyIndices[n++]=c;
+                void Triangle(int a,int b,int c)
+                {
+                    Far[n++]=a;
+                    Far[n++]=b;
+                    Far[n++]=c;
+                }
             }
         }
+
+        // Asks nothing of Unity, so it runs beside the drawing thread.
+        Relief Measure(Block block,Relief relief)
+        {
+            var start=(Vector2)block.Key*Size;
+            int edges=block.Side*Size, side=edges+1, span=edges+3;
+            bool rim=!field.Size.Inside(start,1) || !field.Size.Inside(start+Vector2.one*edges,1);
+            var heights=relief.Heights;
+            for (int z=-1;z<=edges+1;z++)
+            for (int x=-1;x<=edges+1;x++)
+            {
+                var p=start+new Vector2(x,z);
+                heights[(z+1)*span+x+1]=rim ? Beyond.Height(p) : field.Bed(p);
+            }
+            block.Heights=new (float,float)[block.Side*block.Side];
+            System.Array.Fill(block.Heights,(float.PositiveInfinity,float.NegativeInfinity));
+            for (int z=0;z<=edges;z++)
+            for (int x=0;x<=edges;x++)
+            {
+                int c=(z+1)*span+x+1;
+                relief.Points[z*side+x]=new()
+                {
+                    Position=(start+new Vector2(x,z)).World(heights[c]),
+                    Normal=new Vector3(heights[c-1]-heights[c+1],2,heights[c-span]-heights[c+span]).normalized
+                };
+                // A vertex on a seam belongs to the patches on both sides.
+                for (int k=z/Size;k>=0 && k*Size>=z-Size;k--)
+                for (int i=x/Size;i>=0 && i*Size>=x-Size;i--)
+                {
+                    if (k==block.Side || i==block.Side) continue;
+                    ref var patch=ref block.Heights[k*block.Side+i];
+                    patch=(Mathf.Min(patch.low,heights[c]),Mathf.Max(patch.high,heights[c]));
+                }
+            }
+            relief.Simplify(edges);
+            return relief;
+        }
+
+        void Raise(Block block,Relief relief)
+        {
+            var (low,high)=(float.PositiveInfinity,float.NegativeInfinity);
+            for (int i=0;i<block.Heights.Length;i++)
+            {
+                var tile=tiles[block.Key+new Vector2Int(i%block.Side,i/block.Side)];
+                tile.Under=block;
+                (tile.Low,tile.High)=block.Heights[i];
+                (low,high)=(Mathf.Min(low,tile.Low),Mathf.Max(high,tile.High));
+            }
+            if (relief!=null)
+            {
+                block.Mesh=new Mesh { name=$"Land {block.Key.x}/{block.Key.y} x{block.Side}" };
+                UploadSurvey(block.Mesh,relief,block.Side*Size);
+                block.Mesh.UploadMeshData(true);
+            }
+            block.Renderer=Lay(block.Mesh).Item2;
+            block.Renderer.forceMeshLod=(short)(distantGround ? 1 : 0);
+            blocks.Add(block);
+        }
+
+        internal static void UploadSurvey(Mesh mesh,Relief relief,int edges)
+        {
+            UploadGround(mesh,relief.Points,(edges+1)*(edges+1),
+                edges==Size ? naturalTriangles : edges==Edges ? fineTriangles : broadTriangles);
+            mesh.lodCount=2;
+            mesh.SetTriangles(relief.Far,0,relief.Count,0,1,false);
+        }
+
+        internal static void UploadGround(Mesh mesh,GroundVertex[] vertices) =>
+            UploadGround(mesh,vertices,(Edges+1)*(Edges+1),fineTriangles);
 
         static void UploadGround(Mesh mesh,GroundVertex[] vertices,int count,int[] triangles)
         {
@@ -567,32 +1024,41 @@ namespace Siltline
             mesh.RecalculateBounds();
         }
 
-        internal Mesh[] GroundMeshesForCheck()
-        {
-            var meshes=new Mesh[tiles.Count];
-            int i=0;
-            foreach (var tile in tiles.Values) meshes[i++]=tile.Filter.sharedMesh;
-            return meshes;
-        }
+        internal Mesh[] GroundMeshesForCheck() => tiles.Values.Where(tile=>tile.Filter).Select(tile=>tile.Filter.sharedMesh)
+            .Concat(blocks.Select(block=>block.Mesh)).ToArray();
 
         internal void CheckGround()
         {
+            foreach (var block in blocks)
+            {
+                int edges=block.Side*Size;
+                var (mesh,bounds)=(block.Mesh,block.Mesh.bounds);
+                if (mesh.isReadable || mesh.vertexCount!=(edges+1)*(edges+1) || mesh.subMeshCount!=1 || mesh.lodCount!=2 ||
+                    mesh.GetIndexCount(0)!=6*edges*edges || block.Renderer.GetComponent<MeshFilter>().sharedMesh!=mesh ||
+                    Mathf.Abs(bounds.size.x-edges)>.01f || Mathf.Abs(bounds.size.z-edges)>.01f)
+                    throw new System.InvalidOperationException($"Missing ground at {block.Key}: {mesh.vertexCount} vertices, bounds {bounds}");
+            }
             int count=0;
             foreach (var patch in tiles.Values)
             {
                 var start=(Vector2)patch.Key*Size;
-                if (field.Size.Inside(start)) ++count;
-                else if (!patch.Fine) continue;
-                var mesh=patch.Mesh;
-                if (mesh.isReadable!=patch.Fine)
-                    throw new System.InvalidOperationException($"Unexpected CPU mesh storage at {patch.Key}, dug {patch.Fine}");
-                int edges=patch.Fine ? Edges : Size;
-                var bounds=mesh.bounds;
-                if (mesh.vertexCount!=(edges+1)*(edges+1) || mesh.subMeshCount!=1 ||
-                    mesh.GetIndexCount(0)!=6*edges*edges ||
-                    Mathf.Abs(bounds.size.x-Size)>.01f || Mathf.Abs(bounds.size.z-Size)>.01f)
-                    throw new System.InvalidOperationException($"Missing ground at {patch.Key}: {mesh.vertexCount} vertices, {mesh.subMeshCount} submeshes, bounds {bounds}");
+                if (field.Size.Inside(start))
+                {
+                    ++count;
+                    if (patch.Fine==(patch.Under!=null) || patch.Fine!=(bool)patch.Filter)
+                        throw new System.InvalidOperationException($"The ground at {patch.Key} lies twice or not at all, dug {patch.Fine}");
+                    if (patch.Under is { } block && (!blocks.Contains(block) || !new RectInt(block.Key,Vector2Int.one*block.Side).Contains(patch.Key)))
+                        throw new System.InvalidOperationException($"The ground at {patch.Key} went with its block");
+                }
                 if (!patch.Fine) continue;
+                var mesh=patch.Mesh;
+                const int edges=Edges;
+                var bounds=mesh.bounds;
+                const float slack=.75f; // Corners beside a trench can stand past the edge (Battlefield.DrawnCorner).
+                if (!mesh.isReadable || mesh.vertexCount!=(edges+1)*(edges+1) || mesh.subMeshCount!=1 ||
+                    mesh.GetIndexCount(0)!=6*edges*edges ||
+                    Mathf.Abs(bounds.size.x-Size)>slack || Mathf.Abs(bounds.size.z-Size)>slack)
+                    throw new System.InvalidOperationException($"Missing ground at {patch.Key}: {mesh.vertexCount} vertices, {mesh.subMeshCount} submeshes, bounds {bounds}");
                 // Compare partial uploads with a fresh mesh, including the edge shared with the apron.
                 Recompute(patch,0,0,Size,Size,true);
                 var points=mesh.vertices;
@@ -605,10 +1071,7 @@ namespace Siltline
                     var p=start+new Vector2(x,z)*.5f;
                     var edge=new Vector2(x%2,-(z%2))*.5f;
                     float weight=field.GroundWeight(p);
-                    float depth=Battlefield.Deformation(weight);
-                    float y=field.SurveyHeight(p)+depth;
-                    if (depth<0) y=Mathf.Lerp(y,field.Bed(p)+depth,depth/Battlefield.FloorDrop);
-                    if (points[i]!=p.World(y) || normals[i]!=vertices[i].Normal || mask[i].r!=SoilMask(weight) ||
+                    if (points[i]!=DrawnCorner(field,p,weight,out _) || normals[i]!=vertices[i].Normal || mask[i].r!=SoilMask(weight) ||
                         !mask[i].Equals(vertices[i].Mask))
                         throw new System.InvalidOperationException($"Ground disagrees with survey or fresh cut at {p}");
                     if (x<edges && z<edges && mask[i].r!=0)
@@ -616,7 +1079,13 @@ namespace Siltline
                         var mid=(points[i+1]+points[i+edges+1])*.5f;
                         var contact=mid.Ground();
                         float soil=(mask[i+1].r+mask[i+edges+1].r)*.5f/255;
-                        if (mid!=contact.World(DugHeight(field,contact)) || BareSoil(field,contact)!=(soil>=cutBlend.y))
+                        bool moved=false;
+                        foreach (var corner in new[]{p,p+Vector2.right*.5f,p+Vector2.up*.5f,p+Vector2.one*.5f})
+                        {
+                            DrawnCorner(field,corner,field.GroundWeight(corner),out bool there);
+                            moved|=there;
+                        }
+                        if (!moved && (mid!=contact.World(field.DugHeight(contact,true)) || BareSoil(field,contact)!=(soil>=cutBlend.y)))
                             throw new System.InvalidOperationException($"Contact missed the rendered cut at {mid}");
                     }
                     if (mask[i].r!=0 && (x==0 && !tiles[patch.Key+Vector2Int.left].Fine ||
@@ -626,7 +1095,7 @@ namespace Siltline
                         throw new System.InvalidOperationException($"Only one side of the ground was dug at {p}");
                     if (field.GroundWeight(p-Vector2.right*.5f)==0 && field.GroundWeight(p+Vector2.right*.5f)==0 &&
                         field.GroundWeight(p-Vector2.up*.5f)==0 && field.GroundWeight(p+Vector2.up*.5f)==0 &&
-                        normals[i]!=(BedNormal(field,p-edge).normalized+BedNormal(field,p+edge).normalized)*.5f)
+                        normals[i]!=(Beyond.Normal(p-edge).normalized+Beyond.Normal(p+edge).normalized)*.5f)
                         throw new System.InvalidOperationException($"Refinement changed the survey normal at {p}");
                 }
             }
@@ -661,7 +1130,6 @@ namespace Siltline
                     Debug.Assert(ProjectRoot(plantView.eye.GetRow(0),root)==view.x &&
                         ProjectRoot(plantView.eye.GetRow(1),root)==view.y);
                 }
-                if (kind.Tree && plantView.size<Cutaway) continue;
                 int index=0;
                 if (kind.InRange(plantDetail))
                 {
@@ -684,23 +1152,25 @@ namespace Siltline
         void Recompute(Tile patch, int x0, int z0, int x1, int z1, bool fullExcavation=false)
         {
             Vector2 start = (Vector2)patch.Key*Size;
-            int scale = patch.Fine ? 2 : 1;
-            int side = Size*scale+1;
+            const int side = Edges+1;
             int span = x1-x0+3;
+            bool rim = !field.Size.Inside(start,1) || !field.Size.Inside(start+Vector2.one*Size,1);
             for (int z = z0-1; z <= z1+1; ++z)
             for (int x = x0-1; x <= x1+1; ++x)
-                heights[(z-z0+1)*span+x-x0+1] = field.Bed(start+new Vector2(x,z));
+            {
+                var p=start+new Vector2(x,z);
+                heights[(z-z0+1)*span+x-x0+1] = rim ? Beyond.Height(p) : field.Bed(p);
+            }
             for (int z = z0; z <= z1; ++z)
             for (int x = x0; x <= x1; ++x)
             {
                 int c = (z-z0+1)*span+(x-x0+1);
-                int i = (z*side+x)*scale;
+                int i = (z*side+x)*2;
                 var p = start+new Vector2(x,z);
                 ref var vertex=ref vertices[i];
                 vertex.Position = p.World(heights[c]);
                 vertex.Normal = new Vector3(heights[c-1]-heights[c+1],2,heights[c-span]-heights[c+span]).normalized;
                 vertex.Mask=default;
-                if (!patch.Fine) continue;
                 if (x>x0) Midpoint(i-1,1);
                 if (z>z0) Midpoint(i-side,side);
                 if (x>x0 && z>z0) Midpoint(i-side-1,side-1);
@@ -730,7 +1200,12 @@ namespace Siltline
                 w.z*SoilMask(field.GroundWeight(c))>=cutBlend.y*255;
         }
 
-        internal static float DugHeight(Battlefield field,Vector2 p) => field.DugHeight(p,true);
+        static Vector3 DrawnCorner(Battlefield field,Vector2 p,float weight,out bool moved)
+        {
+            var at=field.DrawnCorner(p,weight,out float depth);
+            moved=at!=p || depth!=Battlefield.Deformation(weight);
+            return at.World(field.SurveyHeight(at)+field.ProfileOffset(at,depth));
+        }
 
         void Excavate(Vector2 start,int x0,int z0,int x1,int z1)
         {
@@ -747,7 +1222,9 @@ namespace Siltline
                 ref var vertex=ref vertices[z*side+x];
                 vertex.Mask.r=SoilMask(weight);
                 if (field.CutWeight(p)==0) vertex.Mask.g=(byte)Mathf.RoundToInt(weight*CraterBed.Precision);
-                vertex.Position.y+=depth;
+                var corner=DrawnCorner(field,p,weight,out bool moved);
+                if (moved) vertex.Position=corner;
+                else vertex.Position.y+=depth;
             }
             // Add the half-metre change in grade to the original triangle's slope.
             for (int z=z0;z<=z1;z++)
@@ -766,19 +1243,14 @@ namespace Siltline
             Recompute(patch,patch.X0,patch.Z0,patch.X1,patch.Z1);
             const int side=Edges+1;
             const MeshUpdateFlags keep=MeshUpdateFlags.DontRecalculateBounds;
-            int width=2*(patch.X1-patch.X0)+1;
-            int z0=2*patch.Z0, z1=2*patch.Z1;
+            int width=2*(patch.X1-patch.X0)+1, last=2*patch.Z1;
             // Between two partial rows the scratch buffer belongs to another
             // patch. Only full-width rows may be uploaded together.
-            if (width==side)
-            {
-                int start=z0*side;
-                patch.Mesh.SetVertexBufferData(vertices,start,start,(z1-z0+1)*side,0,keep);
-            }
-            else for (int z=z0;z<=z1;z++)
+            int rows=width==side ? last-2*patch.Z0+1 : 1;
+            for (int z=2*patch.Z0;z<=last;z+=rows)
             {
                 int start=z*side+2*patch.X0;
-                patch.Mesh.SetVertexBufferData(vertices,start,start,width,0,keep);
+                patch.Mesh.SetVertexBufferData(vertices,start,start,rows*width,0,keep);
             }
             patch.Mesh.RecalculateBounds();
         }
@@ -811,14 +1283,13 @@ namespace Siltline
                 if (!patch.Pending)
                 {
                     patch.Pending = true;
-                    patch.X0 = x0; patch.Z0 = z0; patch.X1 = x1; patch.Z1 = z1;
+                    (patch.X0,patch.Z0,patch.X1,patch.Z1) = (x0,z0,x1,z1);
                     changed.Add(patch);
                 }
-                else
-                {
-                    patch.X0 = Mathf.Min(patch.X0,x0); patch.Z0 = Mathf.Min(patch.Z0,z0);
-                    patch.X1 = Mathf.Max(patch.X1,x1); patch.Z1 = Mathf.Max(patch.Z1,z1);
-                }
+                patch.X0 = Mathf.Min(patch.X0,x0);
+                patch.Z0 = Mathf.Min(patch.Z0,z0);
+                patch.X1 = Mathf.Max(patch.X1,x1);
+                patch.Z1 = Mathf.Max(patch.Z1,z1);
             }
         }
 
@@ -826,27 +1297,23 @@ namespace Siltline
         // eight neighbours. Subdivide one untouched tile while the crew digs.
         void Rebuild(Camera camera,Skirmish game)
         {
-            var armies=game.Armies;
-            if (changed.Count==0)
-            {
-                int i=0;
-                while (i<armies.Count && armies[i].Works.Count==0) ++i;
-                if (i==armies.Count) return;
-            }
             // Count mandatory updates against the time for speculative work.
             // Every touched tile still finishes this frame, even over budget.
             clock.Restart();
             foreach (var patch in changed)
             {
                 if (patch.Fine) UpdateGround(patch);
-                else Fill(patch,true);
+                else Dig(patch);
                 patch.Pending = false;
                 RemoveGrass(patch);
             }
             changed.Clear();
             if (clock.Elapsed.TotalMilliseconds>=AheadMs) return;
             ahead.Clear();
-            for (int i=0;i<armies.Count;i++) Prepare(armies[i]);
+            foreach (var army in game.Armies)
+            foreach (var work in army.Works)
+                if (work.Type==Works.Trench && work.LastWorkTick==game.Ticks)
+                    foreach (var face in work.Faces) Mark(work.Along(face.Open),work.Along(face.Open+1),survey:true);
             if (ahead.Count == 0) return;
             var eye = camera.transform.position.Ground();
             Tile nearest=null;
@@ -856,14 +1323,7 @@ namespace Siltline
                 float d=((Vector2)tile.Key*Size+Vector2.one*(Size*.5f)-eye).sqrMagnitude;
                 if (d<best) { best=d; nearest=tile; }
             }
-            if (clock.Elapsed.TotalMilliseconds<AheadMs) Fill(nearest,true);
-
-            void Prepare(Force owner)
-            {
-                foreach (var work in owner.Works)
-                    if (work.Type==Works.Trench && work.LastWorkTick==game.Ticks)
-                        Mark(work.Along(work.Dug),work.Along(work.Dug+1),survey:true);
-            }
+            if (clock.Elapsed.TotalMilliseconds<AheadMs) Dig(nearest);
         }
 
         // Grass doesn't grow in a cut: drop the tufts the patch's new ground took.
@@ -873,37 +1333,48 @@ namespace Siltline
             Vector2 start = (Vector2)patch.Key*Size;
             Vector2 low = start+new Vector2(patch.X0,patch.Z0), high = start+new Vector2(patch.X1,patch.Z1);
             foreach (var b in list)
+                if (b.Kind.Grass && !b.Kind.Yard && b.Poses.RemoveAll(Lost)!=0) Refresh(list,b.Kind);
+
+            bool Lost(Matrix4x4 pose)
             {
-                if (!b.Kind.Grass) continue;
-                var poses = b.Poses;
-                int kept = 0;
-                for (int i = 0; i < poses.Count; ++i)
-                {
-                    var m = poses[i];
-                    var at = new Vector2(m.m03,m.m23);
-                    if (at.x >= low.x && at.x <= high.x && at.y >= low.y && at.y <= high.y && field.CutWeight(at) > 0) continue;
-                    if (kept!=i) poses[kept]=m;
-                    ++kept;
-                }
-                if (kept == poses.Count) continue;
-                poses.RemoveRange(kept,poses.Count-kept);
-                OnRemoval(list,b.Kind);
+                var at = new Vector2(pose.m03,pose.m23);
+                return at.x >= low.x && at.x <= high.x && at.y >= low.y && at.y <= high.y && field.CutWeight(at) > 0;
             }
         }
 
-        void FitCuts()
+        System.Action<Vector2,Vector2,float> disturbed;
+
+        internal void FollowGround(System.Action<Vector2,Vector2,float> observer)
         {
+            disturbed=observer;
+            // The first survey can already contain cuts and craters from a restored field.
+            renderedCuts=renderedScrapes=renderedHoles=0;
+            FitCuts(restored:true);
+        }
+
+        void FitCuts(bool restored=false)
+        {
+            void Changed(Vector2 a,Vector2 b,float reach)
+            {
+                if (!restored) Mark(a,b,reach:reach);
+                disturbed?.Invoke(a,b,reach);
+            }
+
             if (field.ViewedCraters is { } bed)
                 while (renderedHoles<bed.Holes.Count)
                 {
                     var hole=bed.Holes[renderedHoles++];
-                    Mark(hole.At,hole.At,reach:hole.Radius+1);
+                    Changed(hole.At,hole.At,hole.Radius+1);
                 }
+            while (renderedScrapes<field.Scrapes.Count)
+            {
+                var (a,b,_)=field.Scrapes[renderedScrapes++];
+                Changed(a,b,CutReach);
+            }
             while (renderedCuts < field.Cuts.Count)
             {
-                var (a,b,front) = field.Cuts[renderedCuts++];
-                Mark(a,b);
-                Trenches.Add(a,b,front);
+                var (a,b,_) = field.Cuts[renderedCuts++];
+                Changed(a,b,CutReach);
             }
         }
 
@@ -913,42 +1384,126 @@ namespace Siltline
 
         void RemoveScenery(int index,float tick,int viewer)
         {
-            var item=field.Cleared[index];
-            var prop=item.prop;
+            var (prop,since,side,direction,flat)=field.Cleared[index];
             var at=prop.Point;
-            if (!plants.TryGetValue(Chunk(at),out var batches)) return;
             var kind=kinds[Species(prop)];
-            foreach (var batch in batches)
+            // Works clear away whatever is still there, standing or flat.
+            if (kind.Flat!=null && Take(kind.Flat,at,Battlefield.Run(prop).at,out _) || !Take(kind,at,at,out var pose)) return;
+            if (Battlefield.Goods(prop) is { } mesh)
             {
-                if (batch.Kind!=kind) continue;
-                for (int i=batch.Poses.Count-1;i>=0;i--)
-                {
-                    var pose=batch.Poses[i];
-                    if (pose.m03!=at.x || pose.m23!=at.y) continue;
-                    if ((item.side==0 || item.side==viewer) && tick-item.tick<42 && falls.Count<64 &&
-                        (kind.Tree || kind.Brush || kind.Grass || prop.model=="SplitRail"))
-                    {
-                        float reach=Mathf.Max(.5f,kind.Mesh.bounds.size.y*pose.m11);
-                        float slope=RootHeight(field,at+item.direction*reach)-pose.m13;
-                        float duration=kind.Tree ? Mathf.Clamp(.38f*Mathf.Sqrt(reach),.8f,1.6f) :
-                            prop.model=="SplitRail" ? .32f : .2f;
-                        falls.Add((kind,pose,item.direction.World(0),item.tick,duration,
-                            90-Mathf.Atan2(slope,reach)*Mathf.Rad2Deg));
-                    }
-                    batch.Poses.RemoveAt(i);
-                    OnRemoval(batches,kind);
-                    break;
-                }
+                if (!flat) return;
+                // Leave the crushed stack under the tracks at the same ground contact and yaw.
+                pose.m11=Laws.RubbleStep/mesh.High.y;
+                Put(kind.Flat,at,pose);
+                return;
             }
+            if ((side==0 || side==viewer) && tick-since<42 && falls.Count<64 &&
+                (kind.Tree || kind.Shrub || kind.Grass || prop.model=="SplitRail"))
+            {
+                float reach=Mathf.Max(.5f,kind.Mesh.bounds.size.y*pose.m11);
+                float slope=field.RootHeight(at+direction*reach)-pose.m13;
+                falls.Add((kind,pose,direction.World(0),since,Mathf.Min(.38f*Mathf.Sqrt(reach),1.6f),
+                    90-Mathf.Atan2(slope,reach)*Mathf.Rad2Deg));
+            }
+            if (flat) Put(kind.Flat,at,Lie(prop,direction,kind.Flat.Mesh.bounds));
+            if (kind.Stub!=null) Put(kind.Stub,at,pose);
+            if (Hedge(prop)) Tear(at,flat);
             if (kind.Tree) ClearCrown(prop);
         }
 
-        void OnRemoval(List<Batch> groups,Kind kind)
+        static bool Hedge(Vale.Prop prop) => prop.model!="SplitRail" && Battlefield.Reach(prop)>0;
+
+        // The torn edge of a standing hedge. It goes with the section it belongs to.
+        Kind torn;
+        readonly List<(Vector2 piece,Vector2 at)> hedgeEnds=new();
+
+        void Tear(Vector2 piece,bool flat)
+        {
+            foreach (var own in hedgeEnds)
+            {
+                if (own.piece!=piece) continue;
+                Take(torn,piece,own.at,out _);
+                if (!flat) continue;
+                foreach (var next in hedgeEnds)
+                {
+                    if (next.piece==piece || (next.at-own.at).sqrMagnitude>.36f) continue;
+                    float yaw=Mathf.Atan2(next.at.y-piece.y,piece.x-next.at.x)*Mathf.Rad2Deg;
+                    Put(torn,next.piece,Matrix4x4.TRS(next.at.World(field.RootHeight(next.at)),Quaternion.Euler(0,yaw,0),Vector3.one));
+                }
+            }
+            hedgeEnds.RemoveAll(end=>end.piece==piece);
+        }
+
+        // Debris follows the ground under both its axes, keeping its height above it upright.
+        Matrix4x4 Lie(Vale.Prop prop,Vector2 travel,in Bounds shape)
+        {
+            var at=Battlefield.Run(prop).at;
+            var ahead=travel*prop.size;
+            var right=new Vector2(ahead.y,-ahead.x);
+            var pose=Matrix4x4.identity;
+            pose.SetColumn(0,right.World(Grade(right,shape.min.x,shape.max.x)));
+            pose.m11=prop.size;
+            pose.SetColumn(2,ahead.World(Grade(ahead,shape.min.z,shape.max.z)));
+            pose.m03=at.x;
+            pose.m13=field.RootHeight(at);
+            pose.m23=at.y;
+            return pose;
+
+            float Grade(Vector2 axis,float low,float high) =>
+                (field.RootHeight(at+axis*high)-field.RootHeight(at+axis*low))/(high-low);
+        }
+
+        // Loose goods under more than a step of rubble were crushed, and go when it is carted off. What only its toe reached still stands.
+        internal void ClearYard(Structure house)
+        {
+            var reach=Vector2.one*(house.Half.magnitude+house.Spill);
+            var first=Chunk(house.Center-reach);
+            var last=Chunk(house.Center+reach);
+            for (int z=first.y;z<=last.y;z++)
+            for (int x=first.x;x<=last.x;x++)
+            {
+                if (!plants.TryGetValue(new Vector2Int(x,z),out var batches)) continue;
+                foreach (var batch in batches)
+                    if (batch.Kind.Yard && batch.Poses.RemoveAll(p=>house.HeapUnder(new Vector2(p.m03,p.m23),float.MaxValue)>Laws.RubbleStep)!=0)
+                        Refresh(batches,batch.Kind);
+            }
+        }
+
+        bool Take(Kind kind,Vector2 patch,Vector2 at,out Matrix4x4 pose)
+        {
+            pose=default;
+            if (!plants.TryGetValue(Chunk(patch),out var batches)) return false;
+            var batch=Of(batches,kind);
+            int i=batch==null ? -1 : batch.Poses.FindIndex(p=>p.m03==at.x && p.m23==at.y);
+            if (i<0) return false;
+            pose=batch.Poses[i];
+            batch.Poses.RemoveAt(i);
+            Refresh(batches,kind);
+            return true;
+        }
+
+        static Batch Of(List<Batch> batches,Kind kind)
+        {
+            foreach (var batch in batches)
+                if (batch.Kind==kind) return batch;
+            return null;
+        }
+
+        void Put(Kind kind,Vector2 patch,in Matrix4x4 pose)
+        {
+            var batches=plants[Chunk(patch)];
+            var batch=Of(batches,kind);
+            if (batch==null) batches.Add(batch=new Batch { Kind=kind,Bounds=batches[0].Bounds });
+            batch.Poses.Add(pose);
+            Refresh(batches,kind);
+        }
+
+        void Refresh(List<Batch> groups,Kind kind)
         {
             // An offscreen patch contributes no poses until it enters the frame.
-            if (!groups[0].InFrame || kind.Count==0) return;
+            if (!groups[0].InFrame) return;
             kind.Dirty=true;
-            plantMask=-1;
+            replanted=true;
         }
 
         // Erase at the root so both overhead and projected shade disappear.
@@ -962,18 +1517,11 @@ namespace Siltline
                 turf.SetTexture("_ClearedCrowns",clearedCrowns);
             }
             var cleared=clearedCrowns.GetPixelData<byte>(0);
-            int r=Mathf.CeilToInt(prop.size*(prop.variety=="Willow" ? 3.4f : 2.8f));
+            int r=Mathf.CeilToInt(prop.size*2.8f);
             for (int z=Mathf.Max(0,(int)at.y-r);z<=Mathf.Min(field.Height-1,(int)at.y+r);z++)
             for (int x=Mathf.Max(0,(int)at.x-r);x<=Mathf.Min(field.Width-1,(int)at.x+r);x++)
                 if ((new Vector2(x+.5f,z+.5f)-at).sqrMagnitude<=r*r) cleared[z*field.Width+x]=255;
             crownsChanged=true;
-        }
-
-        void ApplyCrownChanges()
-        {
-            if (!crownsChanged) return;
-            clearedCrowns.Apply(false,false);
-            crownsChanged=false;
         }
 
         void CollectFalls(float size,float tick)
@@ -1006,8 +1554,7 @@ namespace Siltline
                 pose.m10*=1-sink; pose.m11*=1-sink; pose.m12*=1-sink;
                 pose.m13-=sink*.2f;
                 var kind=f.kind;
-                if (kind.Falling==0) kind.FallBounds=bounds;
-                else kind.FallBounds.Encapsulate(bounds);
+                Widen(ref kind.FallBounds,bounds,kind.Falling==0);
                 // Each transient replaces a removed pose, so the original capacity suffices.
                 kind.Visible[kind.Count+kind.Falling++]=pose;
             }
@@ -1043,9 +1590,6 @@ namespace Siltline
             pose.m11*=up;
         }
 
-        internal static float ShadowCoverage(float size) =>
-            1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(30,38,size));
-
         public void Render(Camera camera,float phase,float tick,Skirmish game,bool covered)
         {
             var gustMin=Vector2.positiveInfinity;
@@ -1066,7 +1610,8 @@ namespace Siltline
             long rebuilt=Timings.Now;
             while (renderedClearings<field.Cleared.Count)
                 RemoveScenery(renderedClearings++,tick,game.Viewer);
-            ApplyCrownChanges();
+            if (crownsChanged) clearedCrowns.Apply(false,false);
+            crownsChanged=false;
             if (field.ViewedCraters!=game.ObservedCraters)
             {
                 if (field.ViewedCraters is { } old)
@@ -1077,114 +1622,142 @@ namespace Siltline
             FitCuts();
             Rebuild(camera,game);
             rebuilt=Timings.Lap(Timings.Part.Earthworks,rebuilt);
-            Trenches.Update(camera);
+            Trenches.Update(camera,game.Ticks);
             Timings.Lap(Timings.Part.Trenches,rebuilt);
             if (covered) return;
-            float size=camera.orthographicSize, detail=size/DrawDistance;
-            bool distant=size*2>=camera.pixelHeight*(distantGround ? .26f : .30f);
+            float size=camera.orthographicSize, nearSize=FieldCamera.NearSize(camera), detail=nearSize/DrawDistance;
+            bool distant=nearSize*2>=camera.pixelHeight*(distantGround ? .26f : .30f);
             if (distant!=distantGround)
             {
                 distantGround=distant;
-                foreach (var tile in tiles.Values)
-                    if (tile.Survey) tile.Survey.forceMeshLod=(short)(distant ? 1 : 0);
+                foreach (var block in blocks) block.Renderer.forceMeshLod=(short)(distant ? 1 : 0);
             }
             UpdateVisibility(camera,size,detail);
             if (falls.Count!=0) CollectFalls(detail,tick);
-            var settings = new RenderParams(paint) { receiveShadows = true, camera = camera };
-            float coverage=ShadowCoverage(size);
-            if (coverage>0 && coverage<1)
-            {
-                // Scale the world grid to the shadow map once per draw group, independent of zoom.
-                var pipeline=UniversalRenderPipeline.asset;
-                float cells=pipeline.mainLightShadowmapResolution/Mathf.Max(1,2*pipeline.shadowDistance);
-                shadowFade.SetVector(SceneryShadow,new Vector4(coverage,cells,0,0));
-                settings.matProps=shadowFade;
-            }
+            var settings = new RenderParams(turf) { receiveShadows = true, camera = camera };
             // Terrain chunks include a generous tree-shadow margin. At close
             // zoom most ground cover in those chunks is outside the lens.
             var horizontal=plantView.eye.GetRow(0);
             var vertical=plantView.eye.GetRow(1);
             var wind=WindPhase(phase);
             float right=plantView.width+2,top=size+2;
-            float grassHeight=1-.96f*Mathf.SmoothStep(0,1,Mathf.InverseLerp(21,GrassLimit,detail));
-            float brushScale=1-.96f*Mathf.SmoothStep(0,1,Mathf.InverseLerp(56,BrushLimit,detail));
+            // The lens on a camp opens with the distance, and its last grass sinks into the ground far off.
+            var ahead=plantView.eye.GetRow(2);
+            float open=camera.orthographic ? 0 : Mathf.Tan(camera.fieldOfView*.5f*Mathf.Deg2Rad);
+            float grassReach=open>0 ? Mathf.Max(GrassReach,2*size/open) : GrassReach;
+            if (open>0) right=top=2;
+            bool deep=Seat(camera,ahead,open);
             float treeLevel=TreeLevel(detail);
             foreach (var kind in kinds.Values)
             {
                 int total=kind.Count+kind.Falling;
                 if (total==0) continue;
                 settings.material = kind.Material;
+                settings.matProps = kind.Soil;
                 var bounds=kind.Bounds;
                 if (kind.Falling>0)
                 {
-                    if (kind.Count==0) bounds=kind.FallBounds;
-                    else bounds.Encapsulate(kind.FallBounds);
+                    Widen(ref bounds,kind.FallBounds,kind.Count==0);
                     kind.Falling=0;
                 }
                 settings.worldBounds = bounds;
-                settings.shadowCastingMode = kind.Grass || coverage<=0 ? ShadowCastingMode.Off : ShadowCastingMode.On;
+                settings.shadowCastingMode = kind.Grass ? ShadowCastingMode.Off : ShadowCastingMode.On;
                 if (kind.Tree)
                 {
-                    DrawTrees(settings,kind,total,treeLevel,phase);
+                    if (deep) DrawWood(settings,kind,total,phase);
+                    else DrawTrees(settings,kind,kind.Visible,total,treeLevel,phase);
                     continue;
                 }
-                var mesh = kind.Far && detail >= FarPlants ? kind.Far : kind.Mesh;
-                if (!kind.Grass && !kind.Brush)
+                bool still=!kind.Grass && !kind.Shrub;
+                if (still && !deep)
                 {
-                    DrawInstances(settings,mesh,kind.Visible,total);
+                    DrawInstances(settings,kind.Look(detail),kind.Visible,total);
                     continue;
                 }
-                if (Foliage<=0) continue;
+                if (!still && Foliage<=0) continue;
                 // Shear the vertical axis only. Roots stay planted and cached
                 // transforms never accumulate drift. Gusts travel down-valley.
-                float flex=kind.Grass ? .32f : .085f;
-                bool scaleBrush=kind.Brush && brushScale<1;
-                int count=0;
-                for (int i=0;i<total;i++)
+                float limit=kind.Yard ? YardLimit : GrassLimit;
+                float grassHeight=1-.96f*Mathf.SmoothStep(0,1,Mathf.InverseLerp(limit-6,limit,detail));
+                float flex=still || kind.Debris || kind.Yard ? 0 : kind.Grass ? .32f : .085f;
+                for (int step=0;step<(deep ? 3 : 1);step++)
                 {
-                    ref readonly var rootPose=ref kind.Visible[i];
-                    if (Foliage<1 && Mathf.Repeat(rootPose.m03*7+rootPose.m23*13,1)>=Foliage) continue;
-                    if (kind.Grass && (Mathf.Abs(ProjectRoot(horizontal,rootPose))>right ||
-                        Mathf.Abs(ProjectRoot(vertical,rootPose))>top)) continue;
-                    // Keep the roots in the survey so a different seat cannot inherit this view.
-                    if (renderedHoles>0 && i<kind.Count &&
-                        field.ViewedCraters.Weight(new Vector2(rootPose.m03,rootPose.m23))>.13f) continue;
-                    var pose=rootPose;
-                    if (kind.Grass)
+                    var mesh=deep ? kind.Look(step) : kind.Look(detail);
+                    if (!mesh) continue;
+                    int count=0;
+                    for (int i=0;i<total;i++)
                     {
-                        pose.m11*=grassHeight;
-                        if (i<kind.Count && Traffic!=null) BendGrass(ref pose,phase);
+                        ref readonly var rootPose=ref kind.Visible[i];
+                        if (deep && kind.Look(DetailAt(kind,rootPose))!=mesh) continue;
+                        if (still)
+                        {
+                            windBatch[count++]=rootPose;
+                            if (count==windBatch.Length) Flush();
+                            continue;
+                        }
+                        if (Foliage<1 && Mathf.Repeat(rootPose.m03*7+rootPose.m23*13,1)>=Foliage) continue;
+                        float depth=open>0 ? -ProjectRoot(ahead,rootPose) : 0;
+                        if (kind.Grass && (depth>grassReach || Mathf.Abs(ProjectRoot(horizontal,rootPose))>right+depth*open*camera.aspect ||
+                            Mathf.Abs(ProjectRoot(vertical,rootPose))>top+depth*open)) continue;
+                        // Keep the roots in the survey so a different seat cannot inherit this view.
+                        if (renderedHoles>0 && i<kind.Count &&
+                            field.ViewedCraters.Weight(new Vector2(rootPose.m03,rootPose.m23))>.13f) continue;
+                        var pose=rootPose;
+                        if (kind.Grass)
+                        {
+                            pose.m11*=grassHeight*Mathf.InverseLerp(grassReach,.6f*grassReach,depth);
+                            if (i<kind.Count && Traffic!=null) BendGrass(ref pose,phase);
+                        }
+                        float gust=Gust(wind,pose.m03,pose.m23);
+                        pose.m01+=pose.m11*flex*gust;
+                        pose.m21+=pose.m11*flex*.36f*gust;
+                        if (flex>0 && pose.m03>=gustMin.x && pose.m03<=gustMax.x && pose.m23>=gustMin.y && pose.m23<=gustMax.y)
+                        {
+                            var root=new Vector2(pose.m03,pose.m23);
+                            Vector2 bend=default;
+                            foreach (var pulse in gusts)
+                                bend+=Deflection(root-pulse.point,(tick-pulse.born)*Skirmish.Step,pulse.radius);
+                            bend=Vector2.ClampMagnitude(bend,1)*(kind.Grass ? .88f : .23f);
+                            pose.m01+=pose.m11*bend.x;
+                            pose.m21+=pose.m11*bend.y;
+                            pose.m11*=1-.55f*bend.sqrMagnitude;
+                        }
+                        windBatch[count++]=pose;
+                        if (count==windBatch.Length) Flush();
                     }
-                    else if (scaleBrush)
+                    Flush();
+
+                    void Flush()
                     {
-                        pose.m00*=brushScale; pose.m01*=brushScale; pose.m02*=brushScale;
-                        pose.m10*=brushScale; pose.m11*=brushScale; pose.m12*=brushScale;
-                        pose.m20*=brushScale; pose.m21*=brushScale; pose.m22*=brushScale;
-                    }
-                    float gust=Gust(wind,pose.m03,pose.m23);
-                    pose.m01+=pose.m11*flex*gust;
-                    pose.m21+=pose.m11*flex*.36f*gust;
-                    if (pose.m03>=gustMin.x && pose.m03<=gustMax.x && pose.m23>=gustMin.y && pose.m23<=gustMax.y)
-                    {
-                        var root=new Vector2(pose.m03,pose.m23);
-                        Vector2 bend=default;
-                        foreach (var pulse in gusts)
-                            bend+=Deflection(root-pulse.point,(tick-pulse.born)*Skirmish.Step,pulse.radius);
-                        bend=Vector2.ClampMagnitude(bend,1)*(kind.Grass ? .88f : .23f);
-                        pose.m01+=pose.m11*bend.x;
-                        pose.m21+=pose.m11*bend.y;
-                        pose.m11*=1-.55f*bend.sqrMagnitude;
-                    }
-                    windBatch[count++]=pose;
-                    if (count==windBatch.Length)
-                    {
+                        if (count==0) return;
                         Graphics.RenderMeshInstanced(settings,mesh,0,windBatch,count);
                         count=0;
                     }
                 }
-                if (count!=0) Graphics.RenderMeshInstanced(settings,mesh,0,windBatch,count);
             }
         }
+
+        // A lens near the ground has a stone at its feet and a wood on the horizon in one picture. There everything is drawn as
+        // finely as in a flat view where it is as large. The field's own lens keeps one step for all it shows.
+        // The lens on a camp never stands quite still, so a small move changes nothing.
+        (Vector4 ahead,Vector3 eye,float open) seat;
+        bool Seat(Camera camera,Vector4 ahead,float open)
+        {
+            if (FieldCamera.Above(camera))
+            {
+                seat=default;
+                return false;
+            }
+            var eye=camera.transform.position;
+            if ((seat.eye-eye).sqrMagnitude>4 || ((Vector3)(seat.ahead-ahead)).sqrMagnitude>.006f || Mathf.Abs(seat.open-open)>.03f*open)
+                seat=(ahead,eye,open);
+            return true;
+        }
+        float DetailAt(Kind kind,in Matrix4x4 root) =>
+            Mathf.Max(0,-ProjectRoot(seat.ahead,root))*seat.open/(kind.Tree || kind.Shrub ? Aside*DrawDistance : DrawDistance);
+        // From above only the top of a crown shows. From the side one also sees its stems, and the sky between the leaves, which the
+        // wider meshes close. Side by side at the size drawn they look alike three times as far off. Stones look alike at once.
+        const float Aside=3;
 
         void AnimateScenery(float phase)
         {
@@ -1201,12 +1774,23 @@ namespace Siltline
                 sunlight.lightCookieOffset=(Vector2)light.InverseTransformPoint(center)+cloudOffset;
             }
             // Reflected cloud layer follows the same wind and pause clock as the sun cookie.
-            Shader.SetGlobalVector(GlassDrift,new Vector4(Breeze.x,Breeze.z,0,0)*phase);
-            // Local scenery follows the field clock. Lighting can change during pause.
-            if (!newTime) return;
+            Shader.SetGlobalVector(GlassDrift,new Vector4(Battlefield.Breeze.x,Battlefield.Breeze.z,0,0)*phase);
             sceneryTime=phase;
-            turf.SetFloat(FieldTime,phase);
         }
+
+        static void Widen(ref Bounds all,in Bounds more,bool first)
+        {
+            if (first) all=more;
+            else all.Encapsulate(more);
+        }
+
+        // What only throws a shadow needs no picture of its own. The ground's has no holes in it.
+        internal void Shade(Camera camera,Mesh mesh,Matrix4x4[] poses,int count) =>
+            DrawInstances(new RenderParams(turf)
+            {
+                camera=camera, shadowCastingMode=ShadowCastingMode.ShadowsOnly,
+                worldBounds=new Bounds(field.Size.Center.World(0),new Vector3(field.Width,400,field.Height))
+            },mesh,poses,count);
 
         internal static void DrawInstances(in RenderParams settings,Mesh mesh,Matrix4x4[] poses,int total)
         {
@@ -1214,65 +1798,134 @@ namespace Siltline
                 Graphics.RenderMeshInstanced(settings,mesh,0,poses,Mathf.Min(BatchSize,total-start),start);
         }
 
-        void DrawTrees(in RenderParams settings, Kind kind,int total,float level,float phase)
+        void DrawTrees(in RenderParams settings, Kind kind,Matrix4x4[] poses,int total,float level,float phase)
         {
             var middle=kind.Far ? kind.Far : kind.Mesh;
             var crown=kind.Crown ? kind.Crown : middle;
             if (level>=2)
             {
                 // Sway is subpixel here. Submit cached transforms directly.
-                DrawInstances(settings,crown,kind.Visible,total);
+                DrawInstances(settings,crown,poses,total);
                 return;
             }
             var near=level<1 ? kind.Mesh : middle;
             var far=level<1 ? middle : crown;
-            for (int start=0;start<total;start+=windBatch.Length)
+            float changed=(level<1 ? level : level-1)*Stands;
+            int stand=(int)changed;
+            float share=changed-stand, flex=.017f*Mathf.Min(1,2-level);
+            Draw(settings,far,0,stand);
+            Draw(settings,near,share>0 ? stand+1 : stand,Stands);
+            if (share<=0) return;
+            // The sprays of the wider mesh arrive in the order the others leave.
+            var parted=settings;
+            parted.matProps=changing;
+            changing.SetFloat(Parting,share);
+            Draw(parted,near,stand,stand+1);
+            changing.SetFloat(Parting,1-share);
+            Draw(parted,far,stand,stand+1);
+
+            void Draw(in RenderParams with,Mesh mesh,int from,int to)
             {
-                int count=Mathf.Min(windBatch.Length,total-start);
-                int split=TreeBatch(kind.Visible,start,count,windBatch,level,phase);
-                if (split>0) Graphics.RenderMeshInstanced(settings,near,0,windBatch,split);
-                if (split<count) Graphics.RenderMeshInstanced(settings,far,0,windBatch,count-split,split);
+                if (from>=to) return;
+                for (int next=0;next<total;)
+                {
+                    int count=TreeBatch(poses,ref next,total,windBatch,from,to,flex,phase);
+                    if (count>0) Graphics.RenderMeshInstanced(with,mesh,0,windBatch,count);
+                }
             }
         }
 
-        // Fill opposite ends of the scratch buffer. A tree is submitted
-        // exactly once, including while it falls or changes level.
-        internal static int TreeBatch(Matrix4x4[] poses,int start,int count,Matrix4x4[] output,float level,float phase)
+        // The same wood seen along the ground: each tree at its own distance's step. How far one has parted goes in eighths,
+        // so that all in the same eighth share a draw.
+        const int Parts=8;
+        readonly List<Matrix4x4>[] wood=System.Array.ConvertAll(new int[2*Parts+1],_=>new List<Matrix4x4>());
+
+        // From 0, the finest mesh, over the middle one at Parts to the crown at twice that. Between them it stands in both.
+        internal static int TreeStep(in Matrix4x4 root,float level)
         {
-            float blend=level<1 ? level : level-1;
-            float flex=.017f*Mathf.Min(1,2-level);
+            if (level>=2) return 2*Parts;
+            int band=(int)level;
+            return Parts*band+Mathf.RoundToInt(Parts*Mathf.Clamp01((level-band)*Stands-Stand(root)));
+        }
+
+        void DrawWood(in RenderParams settings,Kind kind,int total,float phase)
+        {
             var wind=WindPhase(phase);
-            int a=0,b=count;
-            for (int i=start;i<start+count;i++)
+            foreach (var trees in wood) trees.Clear();
+            for (int i=0;i<total;i++)
             {
-                var pose=poses[i];
-                float sway=pose.m11*flex*Gust(wind,pose.m03,pose.m23);
-                pose.m01+=sway;
-                pose.m21+=sway*.36f;
-                if (blend>0 && TreePhase(pose.m03,pose.m23)<blend) output[--b]=pose;
-                else output[a++]=pose;
+                var pose=kind.Visible[i];
+                float level=TreeLevel(DetailAt(kind,pose));
+                var trees=wood[TreeStep(pose,level)];
+                Sway(ref pose,.017f*Mathf.Clamp01(2-level),wind);
+                trees.Add(pose);
             }
-            return a;
+            var middle=kind.Far ? kind.Far : kind.Mesh;
+            var crown=kind.Crown ? kind.Crown : middle;
+            var parted=settings;
+            parted.matProps=changing;
+            for (int step=0;step<wood.Length;step++)
+            {
+                if (wood[step].Count==0) continue;
+                int band=step/Parts, part=step%Parts;
+                var mesh=band==0 ? kind.Mesh : band==1 ? middle : crown;
+                if (part==0)
+                {
+                    Draw(settings,mesh);
+                    continue;
+                }
+                changing.SetFloat(Parting,part/(float)Parts);
+                Draw(parted,mesh);
+                changing.SetFloat(Parting,1-part/(float)Parts);
+                Draw(parted,band==0 ? middle : crown);
+
+                void Draw(in RenderParams with,Mesh shape)
+                {
+                    var trees=wood[step];
+                    for (int start=0;start<trees.Count;start+=BatchSize)
+                        Graphics.RenderMeshInstanced(with,shape,0,trees,Mathf.Min(BatchSize,trees.Count-start),start);
+                }
+            }
+        }
+
+        static void Sway(ref Matrix4x4 pose,float flex,Vector2 wind)
+        {
+            float sway=pose.m11*flex*Gust(wind,pose.m03,pose.m23);
+            pose.m01+=sway;
+            pose.m21+=sway*.36f;
+        }
+
+        // The next trees of these stands, bent by the wind.
+        internal static int TreeBatch(Matrix4x4[] poses,ref int next,int total,Matrix4x4[] output,int from,int to,float flex,float phase)
+        {
+            var wind=WindPhase(phase);
+            int count=0;
+            for (;next<total && count<output.Length;next++)
+            {
+                var pose=poses[next];
+                int stand=Stand(pose);
+                if (stand<from || stand>=to) continue;
+                Sway(ref pose,flex,wind);
+                output[count++]=pose;
+            }
+            return count;
         }
 
         static Vector2 WindPhase(float phase) => new(phase*1.36f,phase*3.1f);
         internal static float Gust(float phase,float x,float z) => Gust(WindPhase(phase),x,z);
         static float Gust(Vector2 wind,float x,float z) =>
-            .42f+.38f*Mathf.Sin(wind.x-x*.23f-z*.09f)+.2f*Mathf.Sin(wind.y-x*.47f+z*.38f);
+            Rising*(.42f+.38f*Mathf.Sin(wind.x-x*.23f-z*.09f)+.2f*Mathf.Sin(wind.y-x*.47f+z*.38f));
 
         static float ProjectRoot(in Vector4 row,in Matrix4x4 pose) =>
             row.x*pose.m03+row.y*pose.m13+row.z*pose.m23+row.w;
 
-        // A stationary lens keeps both the patch set and the close tree cutaway.
-        // Clearing scenery or cutting grass invalidates plantMask even while parked.
+        // A stationary lens keeps its patch set. Clearing scenery or cutting grass counts even while parked.
         void UpdateVisibility(Camera camera,float size,float detail)
         {
             var view=(camera.worldToCameraMatrix,camera.projectionMatrix,size,size*camera.aspect);
-            int mask=(size<Cutaway ? 1 : 0) | (detail<=GrassLimit ? 2 : 0) | (detail<=BrushLimit ? 4 : 0);
             bool moved=!plantView.Equals(view);
-            if (!moved && mask==plantMask) return;
-            plantMask=mask;
-            bool cutaway=moved && (size<Cutaway || plantView.size<Cutaway);
+            if (!moved && detail==plantDetail && !replanted) return;
+            replanted=false;
             if (moved)
             {
                 plantView=view;
@@ -1283,7 +1936,7 @@ namespace Siltline
             foreach (var kind in kinds.Values)
             {
                 bool inRange=kind.InRange(detail);
-                kind.Dirty=inRange && (kind.Dirty || !kind.InRange(plantDetail) || kind.Tree && cutaway);
+                kind.Dirty=inRange && (kind.Dirty || !kind.InRange(plantDetail));
                 if (!inRange || kind.Dirty) kind.Count=0;
                 collect|=kind.Dirty;
             }
@@ -1307,7 +1960,6 @@ namespace Siltline
                     bool visible=overlaps && GeometryUtility.TestPlanesAABB(planes,patch.Bounds);
                     if (visible==patch.InFrame) continue;
                     patch.InFrame=visible;
-                    visibleBits[index/32]^=1u<<(index%32);
                     membershipChanged=true;
                     foreach (var batch in groups) batch.Kind.Dirty=true;
                 }
@@ -1315,49 +1967,64 @@ namespace Siltline
             if (!membershipChanged) return;
             // Spatial neighbours need not be adjacent in the original draw order.
             visiblePatches.Clear();
-            for (int word=0;word<visibleBits.Length;word++)
-            {
-                uint bits=visibleBits[word];
-                for (int i=word*32;bits!=0;i++,bits>>=1)
-                    if ((bits&1)!=0) visiblePatches.Add(patches[i]);
-            }
+            foreach (var groups in patches)
+                if (groups[0].InFrame) visiblePatches.Add(groups);
         }
 
         void Collect()
         {
-            float size=plantView.size;
-            var horizontal=plantView.eye.GetRow(0);
-            var vertical=plantView.eye.GetRow(1);
-            // Ease the inspection cutaway closed in world metres. Scenery
-            // quality must not change which trunks hide a selected unit.
-            float opening=4.1f*Mathf.SmoothStep(1,0,Mathf.InverseLerp(9,Cutaway,size));
             foreach (var groups in visiblePatches)
+            foreach (var batch in groups)
             {
-                foreach (var batch in groups)
-                {
-                    var kind = batch.Kind;
-                    if (!kind.Dirty) continue;
-                    if (kind.Count == 0) kind.Bounds = batch.Bounds;
-                    else kind.Bounds.Encapsulate(batch.Bounds);
-                    if (!kind.Tree || opening<=0)
-                    {
-                        batch.Poses.CopyTo(kind.Visible,kind.Count);
-                        kind.Count+=batch.Poses.Count;
-                        continue;
-                    }
-                    foreach (var pose in batch.Poses)
-                    {
-                        if (Mathf.Abs(ProjectRoot(horizontal,pose))<opening)
-                        {
-                            float y=ProjectRoot(vertical,pose);
-                            if (y<1.4f && y>-12) continue;
-                        }
-                        kind.Visible[kind.Count++]=pose;
-                    }
-                }
+                var kind=batch.Kind;
+                if (!kind.Dirty) continue;
+                Widen(ref kind.Bounds,batch.Bounds,kind.Count==0);
+                if (batch.Seeds!=null) Grow(batch);
+                int needed=kind.Count+batch.Poses.Count;
+                if (needed>kind.Visible.Length) System.Array.Resize(ref kind.Visible,Mathf.NextPowerOfTwo(needed));
+                batch.Poses.CopyTo(kind.Visible,kind.Count);
+                kind.Count+=batch.Poses.Count;
             }
             foreach (var kind in kinds.Values) kind.Dirty=false;
         }
+
+        // Whether a tree or a shrub may stand between a lens this way off and a point: as wide and as high as its mesh.
+        // With `fade`, trees give way instead: it takes the root of each whose crown stands before him, and only what stays counts.
+        internal bool Behind(Vector3 at,float radius,Vector2 toLens,float climb,System.Action<Vector2> fade=null)
+        {
+            var a=at.Ground();
+            var b=a+toLens*((tallest+radius)/climb);
+            var margin=Vector2.one*(widest+radius);
+            var first=Chunk(Vector2.Min(a,b)-margin);
+            var last=Chunk(Vector2.Max(a,b)+margin);
+            for (int z=first.y;z<=last.y;z++)
+            for (int x=first.x;x<=last.x;x++)
+            {
+                if (!plants.TryGetValue(new Vector2Int(x,z),out var batches)) continue;
+                foreach (var batch in batches)
+                {
+                    if (!batch.Kind.Tree && !batch.Kind.Shrub) continue;
+                    var shape=batch.Kind.Mesh.bounds;
+                    float wide=Mathf.Max(shape.extents.x,shape.extents.z);
+                    foreach (var pose in batch.Poses)
+                    {
+                        var root=new Vector2(pose.m03,pose.m23);
+                        float reach=wide*pose.m11+radius, along=Vector2.Dot(root-a,toLens);
+                        float side=(root-a-toLens*along).sqrMagnitude;
+                        if (along<-reach || side>reach*reach) continue;
+                        float top=shape.max.y*pose.m11;
+                        if (at.y-radius+Mathf.Max(0,along-reach)*climb>=pose.m13+top) continue;
+                        if (fade==null || !batch.Kind.Tree) return true;
+                        // A fir is a cone. The way to the lens comes nearest to its side where the cone is so wide.
+                        float slope=wide*pose.m11*climb/top, over=(at.y+along*climb-pose.m13)/top;
+                        if (along>0 && Mathf.Sqrt(side*Mathf.Max(0,1-slope*slope))<wide*pose.m11*(1-over)+radius) fade(root);
+                    }
+                }
+            }
+            return false;
+        }
+        // Of all trees and shrubs, in metres.
+        float tallest, widest;
 
         public void Dispose()
         {
@@ -1366,8 +2033,11 @@ namespace Siltline
             if (cloudCover) Object.Destroy(cloudCover);
             if (clearedCrowns) Object.Destroy(clearedCrowns);
             Trenches.Dispose();
+            Snow?.Dispose();
             Object.Destroy(turf);
             foreach (var patch in tiles.Values) if (patch.Mesh) Object.Destroy(patch.Mesh);
+            foreach (var block in blocks) Object.Destroy(block.Mesh);
+            foreach (var mesh in country.Values) Object.Destroy(mesh);
         }
     }
 }

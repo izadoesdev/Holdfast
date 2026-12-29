@@ -1,28 +1,36 @@
+using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Siltline
 {
     public sealed partial class FieldView
     {
-        // Distance increases into a doorway or up a flight. The floor under
-        // the pelvis is continuous; the two soles stand on separate boards.
-        // Use the observed position, so an exit retraces the same footholds.
+        // Use observed travel in both directions. The hips ride a continuous ramp while boots follow individual treads.
         internal readonly struct StepRun
         {
-            // Art/interior.py: eleven treads, each cap projects 25 mm and
-            // stands 24.5 mm proud. The hall beside the stairs is level.
-            const float Run=2.8f/11, Rise=Structure.Upstairs/11;
+            // Art/interior.py gives eleven treads with a 25 mm overhang and a 24.5 mm raised cap.
+            const float Length=2.8f, Run=Length/11, Rise=Structure.Upstairs/11, Overhang=.025f, CapThickness=.025f;
             public readonly Vector2 Along;
             public readonly float Distance, Offset, Width, Weight, Height;
-            readonly float bottom, deck, first, stride, phase;
-            readonly bool flight, porch;
+            readonly float bottom, deck, first, stride;
+            public readonly bool Flight;
+            readonly bool porch;
+            internal readonly FoleyTone Surface;
+
+            internal static FoleyTone SurfaceOf(Structure room,int storey,bool stairs=false) =>
+                room.Underfoot(storey) switch
+                {
+                    "tile"=>FoleyTone.Tile,
+                    "screed"=>FoleyTone.Concrete,
+                    _=>stairs ? FoleyTone.Stair : FoleyTone.Boards
+                };
 
             // Hinged doors sit on a concrete step, sliding doors on a slab.
             static float DoorDistance(Structure room,float depth) => depth+room.Half.y+(room.HasPorch ? .48f : .06f);
             static bool ReachedFirstStep(float distance) => distance>=0;
 
-            // The room is reserved out in the yard. Beyond the leg solver's
-            // range the boot still crosses the same edge, without a stair rig.
+            // Room reservations start outside. Even distant boots change surface only at the step.
             public static bool OnStructure(Battlefield map,Vector2 foot,int building,float storey)
             {
                 if (building<0) return false;
@@ -43,9 +51,10 @@ namespace Siltline
                 float up=2.275f-local.y;
                 float baseRise=room.HasTerrace && storey>Structure.Upstairs ? Structure.Upstairs : 0;
                 if (room.TwoStorey && Mathf.Abs(local.x+.26f)<.34f && up>-.36f && up<3.34f &&
-                    Mathf.Abs(baseRise+Mathf.Clamp01(up/2.8f)*Structure.Upstairs-storey)<.65f)
+                    Mathf.Abs(baseRise+Mathf.Clamp01(up/Length)*Structure.Upstairs-storey)<.65f)
                 {
-                    flight=true;
+                    Flight=true;
+                    Surface=SurfaceOf(room,baseRise>0 ? 2 : 1,true);
                     Along=(room.Doorway-room.Center).normalized;
                     Offset=-.26f-local.x;
                     Width=.34f;
@@ -62,6 +71,7 @@ namespace Siltline
                     float into=DoorDistance(room,local.y);
                     float end=porch ? 1.18f : .88f;
                     if (storey>0 || into>=end) return;
+                    Surface=FoleyTone.Tile;
                     Along=(room.Center-room.Doorway).normalized;
                     Offset=local.x;
                     Width=room.DoorHalfWidth;
@@ -73,169 +83,413 @@ namespace Siltline
                 }
                 // A level room needs no terrain probes. Only the doorway meets the yard.
                 if (map!=null) datum=map.Natural(room.Center);
-                bottom=flight ? datum+room.Floor+baseRise : map!=null ? map.Elevation(at) : yard;
-                deck=flight ? bottom+Structure.Upstairs : datum+room.Floor;
-                phase=(Distance-first)/stride;
-                int i=Mathf.FloorToInt(phase);
-                float ramp=Mathf.Lerp(Landing(i),Landing(i+1),phase-i);
-                Height=flight ? Mathf.Lerp(datum+room.Floor+storey,ramp,Weight) : ramp;
+                bottom=Flight ? datum+room.Floor+baseRise : map!=null ? map.Elevation(at) : yard;
+                deck=Flight ? bottom+Structure.Upstairs : datum+room.Floor;
+                Height=Ramp(Distance);
+                if (Flight) Height=Mathf.Lerp(datum+room.Floor+storey,Height,Weight);
             }
 
-            // Extend the supporting leg as the other boot comes through.
-            // At the changeover the downhill leg needs that reach back.
-            public float Transfer => flight ? .062f*Mathf.Cos(2*Mathf.PI*phase)+.015f : 0;
+            // What his hips ride over: a line through the middle of the boards.
+            public float Ramp(float distance)
+            {
+                float phase=(distance-first)/stride;
+                int i=Mathf.FloorToInt(phase);
+                return Mathf.Lerp(Landing(i),Landing(i+1),phase-i);
+            }
+
+            // Match the simulation's approach and departure to the staircase.
+            public float Ride(float distance) => Mathf.Lerp(bottom+Structure.Upstairs*Mathf.Clamp01((distance+.145f)/3.22f),
+                Ramp(distance),Stroke(distance,-.36f,.04f,2.82f,3.34f));
 
             public float Floor(float distance) => Floor(distance,out _);
+
+            // Below the projecting cap the sole still faces the previous board, up to the solid riser.
+            public float SoleGap(float distance,float height)
+            {
+                float top=Floor(distance);
+                if (Flight && distance>=0 && distance<Length && height<top-CapThickness)
+                    top=Floor(distance-Overhang);
+                return height-top;
+            }
 
             public float Floor(float distance,out bool onStructure)
             {
                 bool reached=ReachedFirstStep(distance);
-                onStructure=flight || reached;
+                onStructure=Flight || reached;
                 if (!reached) return bottom;
-                if (flight && distance<2.8f)
+                if (Flight && distance<Length)
                     return bottom+.0245f+Rise*(1+Mathf.FloorToInt(distance/Run));
                 return porch && distance<.4f ? deck-.23f : deck;
             }
 
-            float Landing(int i) => Floor(first+i*stride);
-
-            // Stairs are distance-driven, so a clip-based heel strike can
-            // sound while a shoe is still above the board. The half-stride
-            // boundary below is the same one that changes support in Foot.
-            public Beat Strike(float previous,bool swapped)
+            // The edge between these two distances, if there is one. Of a doorstep's two never more than one lies under a boot.
+            public float? Edge(float from,float to)
             {
-                if (stride<=0 || Mathf.Abs(Distance-previous)>=stride) return Beat.None;
-                int landed=Mathf.FloorToInt(phase+.5f);
-                if (Mathf.FloorToInt((previous-first)/stride+.5f)==landed) return Beat.None;
-                return ((landed&1)!=0)^swapped ? Beat.Right : Beat.Left;
+                for (int i=0;i<(Flight ? 12 : porch ? 2 : 1);i++)
+                {
+                    float at=i*(Flight ? Run : .4f);
+                    if (at>from && at<to) return at;
+                }
+                return null;
             }
 
-            // During support the world coordinate is constant. Lift the toe
-            // before passing a nosing and clear the heel before descending.
-            // No time accumulator or last-frame pin survives a camera cut.
-            public Vector2 Foot(bool odd)
+            float Landing(int i) => Floor(first+i*stride);
+        }
+
+        // One part of a man who lies there, by its bone and how thick it is with all he wears.
+        internal readonly struct Limb
+        {
+            readonly Vector2 from,along,middle;
+            readonly float low,rise,per;
+            public readonly float Radius,Reach;
+            public Limb(Vector3 a,Vector3 b,float radius)
             {
-                int lead=odd ? 1 : 0;
-                int i=2*Mathf.FloorToInt((phase+.5f-lead)*.5f)+lead;
-                float t=Mathf.Clamp01(phase-i-.5f);
-                if (t==0) return new Vector2(first+i*stride,Landing(i));
-                float swing=Mathf.SmoothStep(0,1,(t-.17f)/.66f);
-                // The first rise is shorter; at the top the landing comes
-                // just below the final cap. Follow the intervening tread.
-                float a=Landing(i),mid=Landing(i+1),b=Landing(i+2);
-                float ramp=swing<.5f ? Mathf.Lerp(a,mid,2*swing) : Mathf.Lerp(mid,b,2*swing-1);
-                float lift=Mathf.Min(.24f,.53f*Mathf.Abs(a-b))*Stroke(t,0,.17f,.83f,1);
-                float arc=Mathf.Sin(t*Mathf.PI);
-                float y=Mathf.Min(Mathf.Max(mid,Mathf.Max(a,b)),ramp+lift)+.05f*arc*arc;
-                return new Vector2(first+(i+2*swing)*stride,y);
+                (from,along,low,rise,Radius)=(a.Ground(),(b-a).Ground(),a.y,b.y-a.y,radius);
+                if (along==default) (low,rise)=(low+Mathf.Max(0,rise),0);
+                per=1/Mathf.Max(along.sqrMagnitude,1e-6f);
+                middle=from+along*.5f;
+                Reach=along.magnitude*.5f+radius;
+            }
+
+            public bool Near(Vector2 p,float within)
+            {
+                float x=p.x-middle.x,y=p.y-middle.y,most=Reach+within;
+                return x*x+y*y<most*most;
+            }
+
+            // How far a place on the ground is from its middle line, squared, and how high that is there.
+            public float Off(Vector2 p,out float high)
+            {
+                float x=p.x-from.x,y=p.y-from.y,t=(x*along.x+y*along.y)*per;
+                t=t<0 ? 0 : t>1 ? 1 : t;
+                high=low+rise*t;
+                x-=along.x*t;
+                y-=along.y*t;
+                return x*x+y*y;
+            }
+
+            public float Top(Vector2 p,float wide)
+            {
+                if (!Near(p,wide)) return float.NegativeInfinity;
+                float off=Off(p,out float high),most=Radius+wide;
+                if (off>=most*most) return float.NegativeInfinity;
+                off=Mathf.Max(0,Mathf.Sqrt(off)-wide);
+                return high+Mathf.Sqrt(Mathf.Max(0,Radius*Radius-off*off));
             }
         }
 
-        partial struct LiveContact
+        // The sole keeps its bearing throughout a search for a landing.
+        internal readonly struct BootSole
         {
-            // Sample clears the live solver beyond the contact zoom band.
-            // Only the pin belongs to the paused pose, never the old floor.
-            public Vector3? PalmAnchor
+            public const float HalfSole=.05f;
+            readonly Vector2 heel,toe;
+            readonly float width,reach;
+
+            public BootSole(float turned,float stature,float room=0)
             {
-                get => pinned ? anchor : null;
-                set
-                {
-                    if (Palm<=0 || !value.HasValue) return;
-                    anchor=value.Value;
-                    pinned=true;
-                }
+                var way=Turn.Ahead(turned).Ground()*stature;
+                heel=way*Takes.Heel;
+                toe=way*(Takes.Front+Takes.Tip);
+                width=HalfSole*stature+room;
+                reach=Reach(stature,room);
             }
 
-            void Approach(Figure f,Battlefield map,Structure room)
+            public static float Reach(float stature,float room=0) => (Takes.Front+Takes.Tip)*stature+(HalfSole*stature+room);
+
+            bool Blocks(in Limb limb,Vector2 at)
             {
-                bool following=stepWeight>.5f;
-                float previous=steps.Distance;
-                stepWeight=0;
-                if (room==null || !room.CanAdapt || f.LastPost>=0 || Low || f.WindowBlend) return;
-                var at=f.DisplayPoint.Ground();
-                steps=new StepRun(map,room,at,f.LastFloor);
-                if (steps.Along==Vector2.zero) return;
-                // Indoor motion starts out in the yard. Don't climb the full
-                // deck at the navigation point several metres before the door.
-                if (f.DisplayPoint.y!=steps.Height)
-                {
-                    f.DisplayPoint.y=steps.Height;
-                    f.Body.position=f.DisplayPoint;
-                }
-                if (!Walking(f)) return;
-                stepWeight=steps.Weight*Detail;
-                if (stepWeight<=0) return;
-                if (stepWeight>.5f && f.Action.AudibleStride)
-                {
-                    f.Action.Pending&=~(Beat.Left|Beat.Right);
-                    if (following) f.Action.Pending|=steps.Strike(previous,f.Person.Bias>0);
-                }
-                Grade=.27f*stepWeight*Vector2.Dot(steps.Along,f.Feet.Course.Ground());
-                f.Feet.Shift+=Vector3.up*(steps.Transfer*stepWeight*f.Stature);
+                if (!limb.Near(at,reach)) return false;
+                float r=limb.Radius+width;
+                return limb.Off(at,out _)<r*r || limb.Off(at-heel,out _)<r*r || limb.Off(at+toe,out _)<r*r;
             }
 
-            public bool Tread(Figure f,Vector3 point,out Vector3 at) => Tread(f,point,out at,out _);
-
-            public bool Tread(Figure f,Vector3 point,out Vector3 at,out bool onStructure)
+            public bool Crosses(ReadOnlySpan<Limb> limbs,Vector2 from,Vector2 to)
             {
-                at=point;
-                onStructure=false;
-                if (stepWeight<=0) return false;
-                at.y=steps.Floor(steps.Distance+Vector2.Dot((point-f.DisplayPoint).Ground(),steps.Along),out onStructure);
+                // The disc about the midpoint contains all nine sole positions.
+                var middle=(from+to)*.5f;
+                float radius=(to-from).magnitude*.5f+reach;
+                foreach (ref readonly var limb in limbs)
+                {
+                    if (!limb.Near(middle,radius)) continue;
+                    for (int i=0;i<=8;i++)
+                        if (Blocks(limb,Vector2.Lerp(from,to,i/8f))) return true;
+                }
+                return false;
+            }
+
+            public bool Free(ReadOnlySpan<Limb> limbs,Vector2 at)
+            {
+                foreach (ref readonly var limb in limbs) if (Blocks(limb,at)) return false;
                 return true;
             }
 
-            void Climb(Figure f)
+            // Inside a limb, even the closest edge is this far away. Entire inner rings can be skipped.
+            public float BlockedRadius(in Limb limb,Vector2 at)
             {
-                var axis=steps.Along.World(0);
-                var origin=f.Body.position;
-                var pelvis=f.Left.pelvis.position;
-                Step(f,f.Left,false,axis,origin,pelvis);
-                Step(f,f.Right,true,axis,origin,pelvis);
-                // Both gloves are occupied on CrouchWalk. Fold just the
-                // protruding elbow against the rail or jamb, about the grip.
-                var across=Vector3.Cross(axis,Vector3.up);
-                Tuck(f,5,across);
-                Tuck(f,9,across);
+                if (!limb.Near(at,reach)) return 0;
+                float off=Mathf.Min(limb.Off(at,out _),Mathf.Min(limb.Off(at-heel,out _),limb.Off(at+toe,out _)));
+                return limb.Radius+width-Mathf.Sqrt(off);
             }
 
-            void Step(Figure f,Leg leg,bool right,Vector3 axis,Vector3 origin,Vector3 pelvis)
+            public float Above(ReadOnlySpan<Limb> limbs,Vector2 at)
             {
-                leg.boot.GetPositionAndRotation(out var ankle,out var angle);
-                var goal=ankle;
-                var hip=leg.hip.position;
-                float side=Mathf.Sign(Vector3.Dot(hip-pelvis,f.Bearing*Vector3.right));
-                f.Feet.Place(f,right,side,ref goal,ref angle,origin);
-                var mark=steps.Foot(right ^ (f.Person.Bias>0));
-                // Keep the gait's yaw and lane. Centre the sole, not the
-                // ankle, on each narrow board with a small downhill overhang.
-                var flat=Quaternion.FromToRotation(angle*new Vector3(0,-.466f,.885f),Vector3.up)*angle;
-                var front=flat*new Vector3(0,.885f,.466f);
-                float toe=(.054f*Vector3.Dot(front,axis)+.024f)*f.Stature;
-                float along=steps.Distance+Vector3.Dot(goal-f.DisplayPoint,axis);
-                var target=goal+axis*(mark.x-toe-along);
-                target.y=mark.y+.095f*f.Stature;
-                // Keep at least 20 cm of reach in a folded leg, even on
-                // the shortest rig at the bottom of its crouch cycle.
-                float fold=.04f*f.Stature*f.Stature-(target-hip).Ground().sqrMagnitude;
-                if (fold>0) target.y=Mathf.Min(target.y,hip.y-Mathf.Sqrt(fold));
-                leg.Save();
-                if (FitChain(leg.hip,leg.knee,ankle,Vector3.Lerp(goal,target,stepWeight),leg:true))
-                    leg.boot.rotation=Quaternion.Slerp(angle,flat,stepWeight);
+                float top=float.NegativeInfinity;
+                foreach (ref readonly var limb in limbs)
+                {
+                    if (!limb.Near(at,reach)) continue;
+                    top=Mathf.Max(top,limb.Top(at,width));
+                    top=Mathf.Max(top,limb.Top(at-heel,width));
+                    top=Mathf.Max(top,limb.Top(at+toe,width));
+                }
+                return top;
+            }
+        }
+
+        // Find a clear landing first, then lift over intervening bodies.
+        internal sealed partial class Performer
+        {
+            // Lead toe clearance in metres over a 15 cm obstacle (Sensors 24:3387, Table 1).
+            const float Clears=.10f;
+            // How near the ankle comes to the hip with the knee bent as far as it goes, 135 degrees.
+            static readonly float Folds=Mathf.Sqrt(Takes.Thigh*Takes.Thigh+Takes.Shin*Takes.Shin+
+                2*Takes.Thigh*Takes.Shin*Mathf.Cos(135*Mathf.Deg2Rad));
+            // How far a knee that high turns out from the way he goes, in radians.
+            const float Turnout=.55f;
+            // How high his hips go to bring a leg over somebody: his legs all but straight.
+            const float Tallest=.88f;
+
+            // Each fallen man is indexed once, at the hips of the last pose that was drawn.
+            public sealed class FallenGrid
+            {
+                const float RangeSquared=6.8f;
+                static readonly float range=Mathf.Sqrt(RangeSquared);
+                static int Cell(float at) => Mathf.FloorToInt(at/(2*range));
+                readonly Dictionary<(int,int),int> heads=new();
+                readonly List<(Performer man,int next)> links=new();
+
+                public void Clear()
+                {
+                    heads.Clear();
+                    links.Clear();
+                }
+
+                public void Add(Performer man)
+                {
+                    man.RememberBody();
+                    var hips=man.fallenAt[Hips];
+                    var cell=(Cell(hips.x),Cell(hips.z));
+                    heads.TryGetValue(cell,out int next);
+                    links.Add((man,next));
+                    heads[cell]=links.Count;
+                }
+
+                public void Gather(Performer walker)
+                {
+                    if (links.Count==0) return;
+                    var p=walker.goal;
+                    int lastX=Cell(p.x+range),lastZ=Cell(p.z+range);
+                    for (int z=Cell(p.z-range);z<=lastZ;z++)
+                    for (int x=Cell(p.x-range);x<=lastX;x++)
+                    {
+                        if (!heads.TryGetValue((x,z),out int link)) continue;
+                        while (link!=0)
+                        {
+                            var (man,next)=links[link-1];
+                            link=next;
+                            var d=man.fallenAt[Hips]-p;
+                            if (man==walker || d.sqrMagnitude>=RangeSquared || Mathf.Abs(d.y)>=Structure.Upstairs*.5f) continue;
+                            if (walker.nearbyCount==walker.nearby.Length)
+                                Array.Resize(ref walker.nearby,Math.Max(1,walker.nearbyCount*2));
+                            walker.nearby[walker.nearbyCount++]=man.BodyParts();
+                        }
+                    }
+                }
             }
 
-            void Tuck(Figure f,int index,Vector3 across)
+            // All walkers read the same immutable body slices until the late pose pass.
+            const int MaxParts=2+4*2+1; // trunk and head, four limbs in two segments each, pack
+            ReadOnlyMemory<Limb>[] nearby=Array.Empty<ReadOnlyMemory<Limb>>();
+            Limb[] close=Array.Empty<Limb>(),bodyParts;
+            int nearbyCount,partCount;
+            FallenGrid pendingBodies;
+
+            bool AmongBodies()
             {
-                var bones=f.Upper.Bones;
-                var elbow=bones[index+1];
-                var p=elbow.position;
-                float side=steps.Offset+Vector3.Dot(p-f.DisplayPoint,across);
-                float overlap=Mathf.Abs(side)+.085f*f.Stature-steps.Width;
-                if (overlap<=0) return;
-                var inward=side<0 ? across : -across;
-                var grip=Reach.Glove(elbow,bones[index+2]);
-                FitChain(bones[index],elbow,grip,grip,inward,Vector3.Dot(p,inward)+Mathf.Min(.054f,overlap),stepWeight);
+                if (pendingBodies==null) return nearbyCount!=0;
+                pendingBodies.Gather(this);
+                pendingBodies=null;
+                return nearbyCount!=0;
             }
+
+            Vector3[] fallenAt;
+            Vector3 pack;
+            LostLimb loss;
+            bool packed;
+            float taller,tallerSpeed;
+
+            void Among(in Cue cue)
+            {
+                nearbyCount=0;
+                pendingBodies=cue.Fallen || down || vaults || ropes || steps.Flight || cue.Fresh ||
+                    cue.Tight && steps.Along==default ? null : cue.Laid;
+            }
+
+            void RememberBody()
+            {
+                bool wears=Owner.Person.Load!=FieldLoad.NoPack;
+                var offset=wears ? Turn.Rot(turn[Takes.Chest],Vector3.forward)*((Owner.Fall.Depth-.17f)*stature) : default;
+                if (fallenAt!=null && loss==Owner.Hit.Loss && packed==wears && pack.Equals(offset) &&
+                    at.AsSpan().SequenceEqual(fallenAt)) return;
+                fallenAt??=new Vector3[Takes.Bones];
+                Array.Copy(at,fallenAt,Takes.Bones);
+                (loss,packed,pack)=(Owner.Hit.Loss,wears,offset);
+                partCount=0;
+            }
+
+            internal const float HeadRadius=.13f;
+            // Build the contact shapes only when somebody comes within a stride of this snapshot.
+            ReadOnlyMemory<Limb> BodyParts()
+            {
+                if (partCount!=0) return bodyParts.AsMemory(0,partCount);
+                bodyParts??=new Limb[MaxParts];
+                void Part(int from,int to,float radius) => bodyParts[partCount++]=new Limb(fallenAt[from],fallenAt[to],radius*stature);
+                Part(Hips,Takes.Neck,.20f);
+                Part(Takes.Neck,Takes.Head,HeadRadius);
+                for (int s=0;s<2;s++)
+                {
+                    int arm=s==0 ? Takes.ArmL : Takes.ArmR,leg=s==0 ? Takes.LegL : Takes.LegR;
+                    Part(arm,arm+1,.07f);
+                    if (loss!=(s==0 ? LostLimb.LeftArm : LostLimb.RightArm)) Part(arm+1,arm+2,.055f);
+                    Part(leg,leg+1,.09f);
+                    if (loss!=(s==0 ? LostLimb.LeftLeg : LostLimb.RightLeg)) Part(leg+1,leg+2,.075f);
+                }
+                if (packed) bodyParts[partCount++]=new Limb(fallenAt[Takes.Chest]+pack,fallenAt[Takes.Neck]+pack,.17f*stature);
+                return bodyParts.AsMemory(0,partCount);
+            }
+
+            bool Crosses(Vector2 from,Vector2 to,float turned)
+            {
+                if (!AmongBodies()) return false;
+                var sole=new BootSole(turned,stature);
+                for (int i=0;i<nearbyCount;i++)
+                    if (sole.Crosses(nearby[i].Span,from,to)) return true;
+                return false;
+            }
+
+            bool Free(in BootSole sole,Vector2 point)
+            {
+                for (int i=0;i<nearbyCount;i++)
+                    if (!sole.Free(nearby[i].Span,point)) return false;
+                return true;
+            }
+
+            static readonly Vector2[] directions=System.Array.ConvertAll(new[]{0,-1,1,-2,2,-3,3,-4,4,-5,5,-6,6,-7,7,-8},
+                i=>new Vector2(Mathf.Cos(i*Mathf.PI/8),Mathf.Sin(i*Mathf.PI/8)));
+
+            // Keep only limbs that can reach any sample in this search.
+            ReadOnlySpan<Limb> Within(Vector2 centre,float radius)
+            {
+                if (!AmongBodies()) return default;
+                if (close.Length<nearbyCount*MaxParts) close=new Limb[nearby.Length*MaxParts];
+                int n=0;
+                for (int i=0;i<nearbyCount;i++)
+                    foreach (ref readonly var limb in nearby[i].Span)
+                        if (limb.Near(centre,radius)) close[n++]=limb;
+                return close.AsSpan(0,n);
+            }
+
+            // Prefer the current landing on this boot's side unless another is appreciably closer.
+            Vector2 Beside(Vector2 p,float turned,int hip)
+            {
+                if (!AmongBodies()) return p;
+                var sole=new BootSole(turned,stature,.02f);
+                if (Free(sole,p)) return p;
+                ref readonly var foot=ref hip==Takes.LegL ? ref left : ref right;
+                var ahead=Turn.Ahead(yaw).Ground();
+                var aside=Vector2.Perpendicular(ahead)*(hip==Takes.LegL ? 1 : -1);
+                var hips=at[Hips].Ground();
+                bool keeps=foot.Stepping && OnBoard(foot.To,turned)==foot.To && Free(sole,foot.To);
+                float kept=keeps ? (foot.To-p).magnitude-.12f : 9;
+                if (kept<=.05f) return foot.To;
+                var around=Within(p,(.7f+Takes.Front+Takes.Tip+BootSole.HalfSole)*stature+.02f);
+                float blocked=0;
+                foreach (ref readonly var limb in around)
+                    blocked=Mathf.Max(blocked,sole.BlockedRadius(limb,p));
+                for (int ring=1;ring<=14;ring++)
+                {
+                    float far=.05f*ring;
+                    if (kept<=far) return foot.To;
+                    if (far*stature<blocked) continue;
+                    foreach (var direction in directions)
+                    {
+                        // Straight on first, then a little more to either side.
+                        var q=p+(ahead*direction.x+aside*direction.y)*(far*stature);
+                        if (steps.Along!=default && (OnBoard(q,turned)!=q ||
+                            Mathf.Abs(steps.Offset+Vector2.Dot(q-goal.Ground(),Vector2.Perpendicular(steps.Along)))+BootSole.HalfSole*stature>steps.Width)) continue;
+                        if (Vector2.Dot(q-hips,aside)>-.04f*stature && sole.Free(around,q)) return q;
+                    }
+                }
+                return p;
+            }
+
+            // Use the known landing and flight time to schedule the lift and descent around the obstruction.
+            void Pass(ref Foot foot,Vector3 lands,float hip,bool open,ref float left,out float travels,out float waits,float dt)
+            {
+                const int Parts=10;
+                var p=new Vector3(foot.At.x,foot.At.y,foot.Yaw);
+                float most=Mathf.Max(0,hip-(Folds+Takes.Ankle)*stature-foot.Floor);
+                float swing=Mathf.Max(Swings((Vector2)(lands-p),(Vector2)foot.Pace,Vector2.zero,Hard),dt),falls=0,peak=0;
+                // Glide can arc beyond either end of the step. Bound the actual samples.
+                Span<Vector3> path=stackalloc Vector3[Parts];
+                Vector2 centre=(p+lands)*.5f;
+                float extent=0;
+                for (int i=0;i<Parts;i++)
+                {
+                    float due=(i+1f)/Parts*swing;
+                    var (q,v)=(p,foot.Pace);
+                    Glide(ref q,ref v,lands,Vector3.zero,swing,due);
+                    path[i]=q;
+                    extent=Mathf.Max(extent,((Vector2)q-centre).sqrMagnitude);
+                }
+                var across=Within(centre,Mathf.Sqrt(extent)+BootSole.Reach(stature));
+                Span<float> high=stackalloc float[Parts];
+                waits=0;
+                for (int i=0;i<Parts;i++)
+                {
+                    var q=path[i];
+                    float due=(i+1f)/Parts*swing;
+                    float clear=new BootSole(q.z,stature).Above(across,(Vector2)q)-foot.Floor+Clears*stature;
+                    if (clear<=0) { high[i]=0; continue; }
+                    foot.Short=Mathf.Max(foot.Short,clear-most+taller);
+                    high[i]=Mathf.Min(clear,most);
+                    if (high[i]>foot.Over) waits=Mathf.Max(waits,Rises(high[i]-foot.Over,foot.OverSpeed)-due);
+                    peak=Mathf.Max(peak,high[i]);
+                    falls=Mathf.Max(falls,Rises(high[i],0)-(swing-due));
+                }
+                // One that is on its way already does not stop for it.
+                if (((Vector2)foot.Pace).sqrMagnitude>.25f) waits=0;
+                if (open)
+                {
+                    left=Mathf.Max(left,Mathf.Max(waits+swing+falls,Rises(-foot.Over,foot.OverSpeed)));
+                    foot.StepTime=left/(1-foot.Step);
+                }
+                travels=Mathf.Max(0,left-waits-falls);
+                float force=-6*foot.Over/(left*left)-4*foot.OverSpeed/left;
+                for (int i=0;i<Parts;i++)
+                {
+                    float due=Mathf.Max(waits+(i+1f)/Parts*travels,.03f);
+                    if (high[i]>0) force=Mathf.Max(force,6*(high[i]-foot.Over)/(due*due)-4*foot.OverSpeed/due);
+                }
+                // No faster than he can still stop it at the top.
+                if (foot.OverSpeed>0 && foot.Over+foot.OverSpeed*(dt+foot.OverSpeed/(2*Hard))>peak)
+                    force=Mathf.Min(force,-foot.OverSpeed*foot.OverSpeed/(2*Mathf.Max(peak-foot.Over,.01f)));
+                force=Mathf.Clamp(force,-Hard,Hard);
+                foot.Over=left<=dt ? 0 : Mathf.Max(0,foot.Over+(foot.OverSpeed+.5f*force*dt)*dt);
+                foot.OverSpeed+=force*dt;
+            }
+
+            // The least time in which it is that much higher, or lower, and still again.
+            static float Rises(float high,float speed) => Swings(new Vector2(high,0),new Vector2(speed,0),Vector2.zero,Hard);
         }
     }
 }

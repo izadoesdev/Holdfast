@@ -49,8 +49,8 @@ class Harness
     {
         string folder = args[1], mode = args[0];
         DateTime now = new DateTime(2026,12,15,12,30,45,DateTimeKind.Utc);
-        var facts = new MatchFacts { Build="1.2", Platform="OSXPlayer", Session="solo",
-            District="Alder", BattleMode="TownControl", Difficulty="Regular" };
+        var facts = new MatchReport { build="1.2", platform="OSXPlayer", session="solo",
+            district="Alder", battle_mode="TownControl", difficulty="Regular" };
         bool flood = mode=="rotate";
         using var d = new FieldDiagnostics(mode=="off" ? null : folder, () => now,
             maxFileBytes:flood ? 512 : 512*1024, maxFiles:flood ? 3 : 8);
@@ -92,7 +92,7 @@ class Harness
         }
         if (mode=="writer")
         {
-            facts.Build=args[2];
+            facts.build=args[2];
             for (int i=1;i<=10;i++)
             {
                 d.BeginMatch(facts);
@@ -112,7 +112,7 @@ class Harness
             }
             return;
         }
-        if (mode=="private") { facts.Build="/home/private"; facts.Platform=new string('a',33); facts.Session=@"a\b"; }
+        if (mode=="private") { facts.build="/home/private"; facts.platform=new string('a',33); facts.session=@"a\b"; }
         d.BeginMatch(facts);
         if (mode=="io")
         {

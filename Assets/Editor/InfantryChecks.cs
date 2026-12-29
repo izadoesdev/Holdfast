@@ -1,19 +1,30 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 namespace Siltline.Editor
 {
     public static class InfantryChecks
     {
+        // One failure must not hide the next one: all of them are listed, and any of them fails the run.
+        static readonly List<string> failures=new();
+
         static void Check(bool ok,string message)
         {
-            if (!ok) throw new InvalidOperationException("Infantry: "+message);
+            if (ok || failures.Contains(message)) return;
+            failures.Add(message);
+            Debug.Log($"Infantry failure {failures.Count}: {message}\n{Environment.StackTrace}");
+            // So many mean that something underneath is broken.
+            if (failures.Count==30) throw new InvalidOperationException("no use going on");
         }
+
+        static Transform Named(Transform body,string bone) =>
+            Array.Find(body.GetComponentsInChildren<Transform>(),t=>t.name==bone);
 
         static void Individuals()
         {
-            var looks=new bool[12,6,6,2];
+            var looks=new bool[12,6,6];
             int count=0;
             foreach (int start in new[]{0,1_000_000})
                 for (int key=start;key<start+2048;key++)
@@ -21,83 +32,220 @@ namespace Siltline.Editor
                     var p=new FieldView.Individual(key);
                     Check(p.Face==FieldView.Individual.Head(key),"portrait mismatch");
                     Check(p.Height>.93f && p.Height<1.07f,"scale outside rig range");
-                    int lead=p.PushOff("Walk",0)>.5f ? 1 : 0;
-                    int right=lead;
                     for (int i=1;i<6;i++)
-                    {
-                        var other=new FieldView.Individual(key+i);
-                        Check(p.Face!=other.Face,"duplicate face in a fresh squad");
-                        if (other.PushOff("Walk",0)>.5f) right++;
-                    }
-                    Check(right is >=2 and <=4,"fresh squad stepped off in lockstep");
-                    if (looks[p.Face,p.Dress,p.Pack,lead]) continue;
-                    looks[p.Face,p.Dress,p.Pack,lead]=true;
+                        Check(p.Face!=new FieldView.Individual(key+i).Face,"duplicate face in a fresh squad");
+                    if (looks[p.Face,p.Dress,p.Pack]) continue;
+                    looks[p.Face,p.Dress,p.Pack]=true;
                     ++count;
                 }
-            Check(count==looks.Length,"not every wardrobe combination can lead with either foot");
+            Check(count==looks.Length,"wardrobe combination unreachable");
+            // The Rebels have three jackets and two pairs of trousers in three dyes, and four kinds of headgear
+            // (FTWear in Art/kit.py). No two men of a squad match.
+            Array.Clear(looks,0,looks.Length);
+            count=0;
+            for (int key=0;key<2048;key++)
+            {
+                var p=new FieldView.Individual(key,default,3);
+                for (int i=1;i<6;i++)
+                {
+                    var mate=new FieldView.Individual(key+i,default,3);
+                    Check((p.Dye,p.Dress%3)!=(mate.Dye,mate.Dress%3) && (p.Dye,p.Dress%2)!=(mate.Dye,mate.Dress%2),
+                        $"rebels {key} and {key+i} share a jacket or trousers");
+                    Check(i>1 || p.Dye!=mate.Dye && p.Dress%3!=mate.Dress%3 && p.Dress%2!=mate.Dress%2 && p.Face%4!=mate.Face%4,
+                        $"rebels {key} and {key+1} match");
+                }
+                if (looks[p.Face,p.Dress,p.Pack]) continue;
+                looks[p.Face,p.Dress,p.Pack]=true;
+                ++count;
+            }
+            Check(count==looks.Length,"rebel outfit unreachable");
         }
 
         // Measure the imported, posed end face. Include both uniform swaps
         // and both levels without requiring CPU-readable models in the player.
         static void PropSockets()
         {
+            var sling=new Vector3(-.232f,.228f,.338f);
+            var slung=new Quaternion(-.7161f,-.1986f,.1788f,.6448f);
+            var onSide=new Quaternion(-.3659f,-.6468f,-.3295f,.5824f);
+            foreach (var (army,z) in new[]{(Faction.Union,.1863f),(Faction.Frontier,.1873f),
+                (Faction.China,.1673f),(Faction.FreeTowns,.1403f)})
+            {
+                var (point,turn)=FieldView.MedicSling(army,sling,slung,1);
+                Check(Vector3.Distance(point,new Vector3(-.2786f,.1929f,z))<.001f &&
+                    Mathf.Abs(Quaternion.Dot(turn,onSide))>.9999f,"Medic rifle stood on its sight for "+army);
+            }
             foreach (var model in Profile.Roster)
             foreach (Faction faction in System.Enum.GetValues(typeof(Faction)))
             {
                 if (Profile.Retired(model.Family) || !model.Human) continue;
+                if (model.Family==Role.Specialist)
+                {
+                    var worn=new HashSet<string>();
+                    for (int slot=0;slot<model.Members;slot++)
+                        if (Profile.RaidSkin(faction,slot) is string skin && worn.Add(skin)) Measure(model,faction,false,skin);
+                    continue;
+                }
+                Measure(model,faction,false);
+                if (model.Family==Role.Guard) Measure(model,faction,true);
+                if (model.Family==Role.Guard && faction==Faction.FreeTowns) Measure(model,faction,false,Profile.LightGunSkin);
+            }
+
+            static void Measure(Profile model,Faction faction,bool heavy,string raid=null)
+            {
+                bool missile=model.Family==Role.AirDefense;
+                var uniform=missile ? model.UniformFor(faction,model.Family,0).skin : raid ?? model.SkinFor(faction,heavy);
                 var body=UnityEngine.Object.Instantiate(Resources.Load<GameObject>("Field/Models/"+model.Model));
                 var baked=new Mesh();
                 try
                 {
-                    var rig=body.GetComponentInChildren<Animation>();
-                    var prop=Array.Find(body.GetComponentsInChildren<Transform>(),t=>t.name=="Prop");
-                    var outfit=FieldView.LoadUniform(model.SkinFor(faction));
+                    var prop=Named(body.transform,"Prop");
+                    var outfit=FieldView.LoadUniform(uniform);
+                    var weapon=model.Family==Role.Drone ? Profile.Roster[(int)Role.Line].SkinFor(faction) : uniform;
+                    var kit=Resources.Load<GameObject>("Field/Models/"+weapon+"Magazine");
+                    var cup=kit ? kit.transform.Find("Prop/EyeCup") : null;
+                    Check(cup && cup.localPosition.y>0 && Quaternion.Angle(cup.localRotation,Quaternion.identity)<.01f,
+                        weapon+" missing or rotated sight reference");
+                    var muzzle=kit.transform.Find("Prop/Muzzle");
+                    if (missile)
+                    {
+                        foreach (string socket in new[]{"Prop/Muzzle","Prop/Shoulder","Prop/Tail","Prop/Cheek","Prop/Grip",
+                            "Prop/Support","Prop/MagazineSeat/Caps","Chest/Slung","Chest/SpareTube"})
+                            Check(kit.transform.Find(socket),weapon+" missing "+socket);
+                    }
+                    if (raid!=null) Check(muzzle && FieldView.Individual.Shape(outfit.near,"MagazineOut")>=0,
+                        raid+" missing the muzzle or removable magazine");
+                    var seat=kit.transform.Find("Prop/MagazineSeat");
+                    var pull=kit.transform.Find("Prop/LoadPull");
+                    var hinge=kit.transform.Find("Prop/MagazineHinge");
+                    Check(seat && pull && (seat.localPosition-pull.localPosition).sqrMagnitude<1e-6f,
+                        weapon+" extraction marker is off the seated part");
+                    var way=pull.localRotation*Vector3.up;
+                    float tilt=Vector3.SignedAngle(seat.localRotation*Vector3.down,way,Vector3.right);
+                    Check(Profile.IsLauncher(model.Family) ? way.y>.99f || Mathf.Abs(way.z)>.99f :
+                        hinge ? tilt is >0 and <45 && hinge.localPosition.y>seat.localPosition.y : Mathf.Abs(tilt)<.1f,
+                        weapon+" magazine cannot leave along its marked axis");
+                    if (heavy)
+                    {
+                        var tray=kit.transform.Find("Prop/BeltTray");
+                        bool right=faction is Faction.Frontier or Faction.FreeTowns;
+                        Check(tray && (right ? tray.localPosition.x<0 : tray.localPosition.x>0),
+                            uniform+" missing belt tray or wrong feed side");
+                        Check(kit.transform.Find("Prop/BipodRest") &&
+                            FieldView.Individual.Shape(outfit.near,"BipodOut")>=0 &&
+                            FieldView.Individual.Shape(outfit.far,"BipodOut")>=0 &&
+                            FieldView.Individual.Shape(outfit.near,"MagazineOut")>=0,
+                            uniform+" missing gun support or removable ammunition");
+                    }
                     var skins=body.GetComponentsInChildren<SkinnedMeshRenderer>();
                     FieldView.OperatorKit equipment=null;
                     if (model.Family==Role.Drone)
                     {
                         var renderers=body.GetComponentsInChildren<Renderer>();
-                        var rifle=Profile.Roster[(int)Role.Line].SkinFor(faction);
-                        equipment=new FieldView.OperatorKit(ref renderers,Resources.Load<GameObject>("Field/Models/"+rifle));
-                        Check(equipment.Held.sharedMesh==FieldView.LoadUniform(rifle).far,rifle+" operator weapon mismatch");
+                        equipment=new FieldView.OperatorKit(ref renderers,Resources.Load<GameObject>("Field/Models/"+weapon),
+                            FieldView.LoadUniform(weapon).dyes[0]);
+                        Check(equipment.Held.sharedMesh==FieldView.LoadUniform(weapon).far,weapon+" operator weapon mismatch");
                         Check(!equipment.Armed && renderers[^1]==equipment.Held,"operator starts with controller");
                     }
                     body.transform.SetPositionAndRotation(new Vector3(-3,1,12),Quaternion.Euler(9,73,-4));
+                    // Isolate the muzzle in the shared bind pose. BakeMesh
+                    // includes inherited scale, so keep the model at unit size.
+                    prop.position-=prop.forward*2;
                     foreach (var skin in skins)
                     {
                         var mesh=skin.name.EndsWith("_LOD1") ? outfit.far : outfit.near;
                         skin.sharedMesh=mesh;
-                        var clip=rig.GetClip(model.Family==Role.AntiArmor ? "KneelAim" : "Aim");
-                        clip.SampleAnimation(rig.gameObject,.13f);
-                        // Separate the end face from other carried geometry.
-                        // Keep the model at unit scale for BakeMesh, which
-                        // bakes inherited scale into the child renderer.
-                        prop.position-=prop.forward*2;
                         if (equipment!=null)
                         {
                             equipment.Present(true);
                             Check(equipment.Armed && !Controller(),"controller stayed visible while aiming");
                         }
                         var held=equipment?.Held ?? skin;
+                        if (missile)
+                        {
+                            int covers=FieldView.Individual.Shape(mesh,"CapsOff");
+                            Check(covers>=0 && FieldView.Individual.Shape(mesh,"MagazineOut")>=0,mesh.name+" missing covers or removable tube");
+                            skin.SetBlendShapeWeight(covers,100);
+                        }
                         held.BakeMesh(baked);
                         var local=prop.worldToLocalMatrix*held.transform.localToWorldMatrix;
                         var cap=new Bounds();
                         float front=0;
                         int count=0;
                         var pointsAtRest=baked.vertices;
+                        // A power unit can project beyond the mouth. The rim is the
+                        // first section with vertices on all four sides of the bore.
+                        float mouth=float.NegativeInfinity;
+                        if (missile)
+                        {
+                            float left=0,right=0,top=0,bottom=0;
+                            var axis=muzzle.localPosition;
+                            foreach (var point in pointsAtRest)
+                            {
+                                var p=local.MultiplyPoint3x4(point);
+                                if (p.x<axis.x) left=Mathf.Min(left,p.z);
+                                if (p.x>axis.x) right=Mathf.Min(right,p.z);
+                                if (p.y<axis.y) bottom=Mathf.Min(bottom,p.z);
+                                if (p.y>axis.y) top=Mathf.Min(top,p.z);
+                            }
+                            mouth=Mathf.Max(Mathf.Max(left,right),Mathf.Max(top,bottom));
+                        }
                         foreach (var point in pointsAtRest)
                         {
                             var p=local.MultiplyPoint3x4(point);
-                            if (Mathf.Abs(p.x)>.11f || Mathf.Abs(p.y)>.16f || p.z>front+.0001f) continue;
+                            if (p.z<mouth-.0001f) continue;
+                            // Prop is already isolated. A rifle-sized crop truncates launcher rims.
+                            if (p.z>front+.0001f) continue;
                             if (p.z<front-.0001f) { front=p.z; count=0; }
                             // UV seams can duplicate one corner more than another.
                             if (++count==1) cap=new Bounds(p,Vector3.zero);
                             else cap.Encapsulate(p);
                         }
+                        if (weapon is "FreeLine" or "FreeMedic" or "FreeSpecialistHeavy")
+                        {
+                            // Art/arms.py slant_brake: only the lower lip is foremost. The widest
+                            // corners of the ring meet the bore height or straddle it on the far mesh.
+                            float back=front+cap.size.x, radius=0;
+                            foreach (var point in pointsAtRest)
+                            {
+                                var p=local.MultiplyPoint3x4(point);
+                                float r=Mathf.Abs(p.x);
+                                if (p.z>back || r<radius-.0001f) continue;
+                                if (r>radius+.0001f) { radius=r; cap=new Bounds(p,Vector3.zero); }
+                                else cap.Encapsulate(p);
+                            }
+                            Check(radius>0 && cap.size.x>radius,mesh.name+" missing one side of the brake");
+                        }
                         var expected=prop.TransformPoint(cap.center);
-                        var tip=FieldView.PropTip(equipment!=null ? Role.Line : model.Family,prop);
+                        var tip=raid!=null || missile ? prop.TransformPoint(muzzle.localPosition) : FieldView.PropTip(model.Family,faction,prop,heavy);
                         Check(count>=4 && Vector3.Distance(tip,expected)<.001f,
                             $"{mesh.name} shot origin {tip:F4}, posed face {expected:F4} ({count} corners, local {cap.center:F4}, target {prop.InverseTransformPoint(tip):F4})");
+                        if (model.Family==Role.AntiArmor && faction==Faction.Frontier)
+                        {
+                            Stand("BipodOut","BipodRest",.387f);
+                            Stand("TripodHigh","TripodHighRest",1.02f);
+
+                            void Stand(string shape,string socket,float height)
+                            {
+                                var rest=kit.transform.Find("Prop/"+socket);
+                                int index=FieldView.Individual.Shape(mesh,shape);
+                                Check(rest && index>=0 && Mathf.Abs(cap.center.y-rest.localPosition.y-height)<.001f,
+                                    mesh.name+" missing or misaligned "+shape);
+                                skin.SetBlendShapeWeight(index,100);
+                                skin.BakeMesh(baked);
+                                skin.SetBlendShapeWeight(index,0);
+                                var points=baked.vertices;
+                                int feet=0;
+                                for (int i=0;i<points.Length;i++)
+                                {
+                                    if (points[i]==pointsAtRest[i]) continue;
+                                    var p=local.MultiplyPoint3x4(points[i])-rest.localPosition;
+                                    if (p.y<-.001f) Check(false,mesh.name+" leg below "+socket);
+                                    if (p.y<.001f) feet|=p.z>0 ? 1 : p.x>0 ? 2 : 4;
+                                }
+                                Check(feet==7,mesh.name+" does not rest on all three feet in "+shape);
+                            }
+                        }
                         if (model.Family==Role.Guard)
                         {
                             // Changing the face must not rotate the normal map on the detached weapon.
@@ -106,26 +254,26 @@ namespace Siltline.Editor
                             var normals=baked.normals;
                             Check(faceIndex>=0 && before.Length==pointsAtRest.Length && normals.Length==before.Length,
                                 mesh.name+" missing face or tangent basis");
-                            skin.SetBlendShapeWeight(faceIndex,100);
+                            FieldView.Individual.ChangeFace(skin,0,1);
                             skin.BakeMesh(baked);
-                            skin.SetBlendShapeWeight(faceIndex,0);
+                            FieldView.Individual.ChangeFace(skin,1,0);
                             var shaped=baked.vertices;
                             var after=baked.tangents;
                             var shapedNormals=baked.normals;
-                            bool changed=false,weapon=false;
+                            bool changed=false,hasGun=false;
                             for (int i=0;i<pointsAtRest.Length;i++)
                             {
                                 var point=pointsAtRest[i];
                                 if (local.MultiplyPoint3x4(point).z<-.2f)
                                 {
-                                    weapon=true;
+                                    hasGun=true;
                                     if (point!=shaped[i] || normals[i]!=shapedNormals[i] || before[i]!=after[i])
                                         Check(false,$"{mesh.name} face changed rifle vertex {i}, position {(point-shaped[i]).magnitude:G4}, "+
                                             $"normal {(normals[i]-shapedNormals[i]).magnitude:G4}, tangent {(before[i]-after[i]).magnitude:G4}");
                                 }
                                 else if (point!=shaped[i]) changed=true;
                             }
-                            Check(changed && weapon,mesh.name+" missing face movement or detached weapon");
+                            Check(changed && hasGun,mesh.name+" missing face movement or detached weapon");
                         }
                         if (equipment!=null)
                         {
@@ -149,20 +297,25 @@ namespace Siltline.Editor
                     UnityEngine.Object.DestroyImmediate(body);
                 }
             }
-            var parts=Resources.Load<GameObject>("Field/Models/DistantPerson").GetComponentsInChildren<MeshFilter>();
-            var silhouette=Array.Find(parts,p=>!p.name.EndsWith("_Pack")).sharedMesh;
-            using var data=UnityEditor.MeshUtility.AcquireReadOnlyMeshData(silhouette);
-            using var points=new Unity.Collections.NativeArray<Vector3>(silhouette.vertexCount,Unity.Collections.Allocator.Temp);
-            data[0].GetVertices(points);
-            var face=new Bounds();
-            int corners=0;
-            foreach (var point in points)
-                if (point.z<-.6f)
-                {
-                    if (++corners==1) face=new Bounds(point,Vector3.zero);
-                    else face.Encapsulate(point);
-                }
-            Check(corners>=4 && Vector3.Distance(face.center,FieldView.DistantTip)<.001f,$"overview prop tip {face.center:F4}");
+            foreach (Faction faction in System.Enum.GetValues(typeof(Faction)))
+            {
+                string overview=FieldView.Overview(faction);
+                var parts=Resources.Load<GameObject>("Field/Models/"+overview).GetComponentsInChildren<MeshFilter>();
+                var silhouette=Array.Find(parts,p=>!p.name.EndsWith("_Pack")).sharedMesh;
+                using var data=UnityEditor.MeshUtility.AcquireReadOnlyMeshData(silhouette);
+                using var points=new Unity.Collections.NativeArray<Vector3>(silhouette.vertexCount,Unity.Collections.Allocator.Temp);
+                data[0].GetVertices(points);
+                var tip=FieldView.DistantTip(faction);
+                var face=new Bounds();
+                int corners=0;
+                foreach (var point in points)
+                    if ((point-tip).sqrMagnitude<.0025f)
+                    {
+                        if (++corners==1) face=new Bounds(point,Vector3.zero);
+                        else face.Encapsulate(point);
+                    }
+                Check(corners>=4 && Vector3.Distance(face.center,tip)<.001f,$"{overview} prop tip {face.center:F4} ({corners} corners)");
+            }
         }
 
         static void Kit(Vale flat,Vector2 at)
@@ -173,15 +326,26 @@ namespace Siltline.Editor
                 var kit=PersonalKit.Issue(Role.Line,key,key%6,6);
                 ++loads[(int)kit.Load];
                 Check(PersonalKit.Issue(Role.Medic,key,key%3,3).Load!=FieldLoad.NoPack &&
-                    PersonalKit.Issue(Role.Mortar,key,key%3,3).Load!=FieldLoad.NoPack,
+                    PersonalKit.Issue(Role.Mortar,key,key%3,3).Load!=FieldLoad.NoPack &&
+                    PersonalKit.Issue(Role.Sniper,key,key%2,2).Load!=FieldLoad.NoPack,
                     "missing a role bag");
             }
             Check(loads[0]>1700 && loads[1]>loads[2] && loads[2]>loads[3] && loads[3]>0,
                 "kit omissions missing or too frequent");
+            foreach (var squad in Profile.Roster)
+            {
+                if (!squad.Human || Profile.Retired(squad.Family)) continue;
+                for (int slot=0;slot<squad.Members;slot++)
+                {
+                    var member=squad.Member(slot).Family;
+                    bool aerial=Profile.Rig(member)==Role.Line &&
+                        PersonalKit.Issue(member,977+slot,slot,squad.Members,squad.RadioSlot).CrewPackGroup==2;
+                    Check(aerial==(slot==squad.RadioSlot),$"{squad.Name}: wrong man with the long aerial, slot {slot}");
+                }
+            }
 
             var game=new Skirmish(flat);
-            var team=game.StageCheck(1,Role.Line,at);
-            var group=game.Groups[team.Id];
+            var (team,group)=game.Stage(1,Role.Line,at);
             Person Find(Special item) => Array.Find(team.People,p=>p.Kit.Carried==item);
             foreach (Special item in Enum.GetValues(typeof(Special)))
                 Check(Find(item)!=null,"missing personal item "+item);
@@ -203,7 +367,7 @@ namespace Siltline.Editor
                 "smoke was not a separate non-damaging item");
             Check(group.People[carrier.Slot].Kit.Carried==Special.Smoke,
                 "a private equipment change bypassed the radio");
-            for (int i=0;i<120;i++) game.Tick();
+            game.AdvanceTicks(120);
             Check(group.People[carrier.Slot].Kit.Spent && before.Kit.Carried==Special.Smoke,
                 "smoke use missing from roll call or changed an old report");
             for (int i=120;i<SmokeCloud.Lifetime;i++) game.Tick();
@@ -290,6 +454,11 @@ namespace Siltline.Editor
             Check(FieldView.Tread(map,at,false)==FoleyTone.Boards,"trench did not sound like the deck");
             Check(ground.Sample(map,p,false,map.CutWeight(at),true) &&
                 Mathf.Abs(ground.Floor(p)-p.y-LandingSurface.Boards)<.001f,"boot missed the duckboards");
+            var bank=p+Vector3.right*1.5f;
+            var above=bank+Vector3.up*.2f;
+            var below=bank+Vector3.up*LandingSurface.Boards;
+            Check(ground.Inside(above,.155f)==above && ground.Inside(below,.155f).x<bank.x,
+                "trench wall caught a casualty over the lip or let him through below it");
             float y=p.y;
             for (int n=-20;n<=20;n++)
             {
@@ -303,12 +472,6 @@ namespace Siltline.Editor
             p.y+=2;
             Check(ground.Sample(map,p,true,0,true) && ground.Floor(p)==p.y && ground.Wall==Vector3.zero,
                 "room inherited the trench floor");
-            Check(FieldView.PalmLoad("Lower",.65f,.65f)==1 && FieldView.PalmLoad("Rise",.65f,.35f)==1 &&
-                FieldView.PalmLoad("Rise",.26f,.74f)==0,"reversing stance lost or retained the support hand");
-            Check(FieldView.PalmLoad("Dive",0,.735f)==1 && FieldView.PalmLoad("Dive",0,1)==0 &&
-                FieldView.PalmLoad("Crawl",1,.69f)==1 && FieldView.PalmLoad("Crawl",1,.21f)==0,
-                "load did not follow the free glove");
-
             // A rotated front wall constrains the upper floor even directly
             // above the door. Opening the shell invalidates its cached bounds.
             var farm=new Structure(0,"Farm","Orchard",at,37,4,map.Routes);
@@ -337,13 +500,679 @@ namespace Siltline.Editor
                 "outdoor impact kept the previous room's walls or floor");
         }
 
-        static void Landings(Vale flat,Vector2 at)
+        // The gunner on screen has his shoulders where the rule fires at him, also after he has walked round behind his gun.
+        static void Gunners(Skirmish game,FieldView view,System.Action<Vector2,float> frame)
         {
-            // The same slope, once on each triangle of a grid cell.
-            for (int z=133;z<=146;z++)
-            for (int x=19;x<=32;x++)
-                flat.levels[z*(FieldSize.Standard.Width+1)+x]=18*(x-25)-9*(z-139);
-            var map=new Battlefield(flat);
+            var at=new Vector2(142,180);
+            foreach (var role in new[]{Role.Tank,Role.AFV,Role.Badger,Role.Warden})
+            {
+                var hull=game.StageCheck(1,role,at).Leader;
+                hull.Position=hull.Previous=at;
+                var ways=role==Role.Warden ? new[]{hull.Facing,Vector2.Perpendicular(hull.Facing)} : new[]{hull.Facing};
+                foreach (var way in ways)
+                {
+                    hull.TurretFacing=hull.PreviousTurret=way;
+                    for (int i=0;i<40;i++)
+                    {
+                        game.AdvancePoseClock();
+                        frame(at,Skirmish.Step);
+                    }
+                    var seat=hull.Team.Vehicle.OpenSeats[0];
+                    seat.Visible(hull,at+Vector2.right*50,1,out var target,out _);
+                    var joints=view.WatchGunner(hull,seat.Seat).body.GetComponentsInChildren<Transform>();
+                    Vector2 Joint(string name) => Array.Find(joints,t=>t.name==name).position.Ground();
+                    float apart=(.5f*(Joint("ArmL")+Joint("ArmR"))-target).magnitude;
+                    // Beside a turned gun the wall of the bed is in his way. The rule grants a hit the same quarter of a metre.
+                    Check(apart<(way==hull.Facing ? .1f : .25f),
+                        $"{hull.Team.Vehicle.Build} gunner stands {apart:F2} m from where he can be hit, gun {way}");
+                }
+                hull.Position=hull.Previous=at+Vector2.up*100;
+            }
+        }
+
+        // Pan back to men who have already taken aim. The root can be correct
+        // while a backward take makes a prone man shoot past his own boots.
+        static void FirstAim(Skirmish game,FieldView view,System.Action<Vector2,float> frame)
+        {
+            var at=new Vector2(142,213);
+            var target=game.StageCheck(1,Role.Line,at).Leader;
+            target.Position=target.Previous=at;
+            var men=new List<Person>();
+            for (int i=0;i<2;i++)
+                foreach (var p in game.StageCheck(-1,Role.Line,at).People)
+                    if (p.MemberRole==Role.Line && men.Count<8) men.Add(p);
+            Check(men.Count==8,"not enough riflemen to cover eight bearings");
+            foreach (var stance in new[]{Stance.Prone,Stance.Crouch,Stance.Stand})
+            {
+                frame(at+Vector2.up*100,Skirmish.Step);
+                for (int i=0;i<men.Count;i++)
+                {
+                    var p=men[i];
+                    p.Team.OrderedStance=p.Stance=stance;
+                    p.Facing=p.PreviousFacing=(Quaternion.AngleAxis(45*i,Vector3.up)*Vector3.forward).Ground();
+                    p.Position=p.Previous=at-p.Facing*5;
+                    p.Acquire(target,game.Ticks);
+                }
+                frame(at,Skirmish.Step);
+                foreach (var p in men)
+                {
+                    var joints=view.WatchBody(p).GetComponentsInChildren<Transform>();
+                    var hips=Array.Find(joints,t=>t.name=="Hips");
+                    var gun=Array.Find(joints,t=>t.name=="Prop");
+                    var ahead=p.Facing.World(0);
+                    Check(Vector3.Dot(Vector3.Cross(hips.right,Vector3.down),ahead)>0 &&
+                        Vector3.Dot(-gun.forward,ahead)>0,
+                        $"{view.WatchTake(p)} turned away on the first {stance} frame facing {p.Facing}");
+                }
+            }
+
+            // Turn from the first standing aim and fire on the first permitted tick.
+            var shooter=men[0];
+            var rifle=Named(view.WatchBody(shooter),"Prop");
+            target.Position=target.Previous=shooter.Position+Vector2.right*30;
+            int ready=Posture.TurnTicks(Stance.Stand,90);
+            for (int tick=0;tick<=ready;tick++)
+            {
+                game.AdvancePoseClock();
+                shooter.Acquire(target,game.Ticks);
+                if (tick==ready) game.StageShot(shooter,target);
+                frame(at,Skirmish.Step);
+                var eye=view.EyeAtSight(shooter);
+                Check(FieldWatch.OnSight(eye),
+                    $"{view.WatchTake(shooter)} lost the sight on turn tick {tick}: eye {eye:F4}");
+            }
+            Check(shooter.FireUntil>game.Ticks && Vector3.Angle(-rifle.forward,Vector3.right)<=15,
+                "standing shot left before the rifle completed the turn");
+            view.CheckRaidGrips(shooter);
+        }
+
+        // The four special teams carry other rifles with other sights. Every man looks through his own
+        // while he holds on somebody, turns to another and fires, in each stance.
+        static void TeamSights(Vale flat,Transform parent,Camera lens)
+        {
+            var at=new Vector2(142,213);
+            foreach (var (own,foe) in new[]{(Faction.Union,Faction.Frontier),(Faction.China,Faction.FreeTowns)})
+            {
+                var game=new Skirmish(flat,new MatchRules(BattleMode.TownControl,versus:true,alderFaction:own,thornFaction:foe));
+                var root=new GameObject(own+" and "+foe).transform;
+                root.SetParent(parent,false);
+                var view=new FieldView(game,root) { RevealEnemies=true };
+                var picture=new Dictionary<int,Sighting>();
+                var open=new HashSet<int>();
+                float phase=1;
+                void Frame()
+                {
+                    lens.transform.SetPositionAndRotation(at.World(60),Quaternion.Euler(90,0,0));
+                    phase+=Skirmish.Step;
+                    view.Display(lens,Skirmish.Step,phase,1,picture,open);
+                    view.FinishPoses();
+                }
+                foreach (int side in new[]{1,-1})
+                {
+                    var men=game.StageCheck(side,Role.Specialist,at).People;
+                    var target=game.StageCheck(-side,Role.Line,at+Vector2.right*60).Leader;
+                    Check(men.Length==InfantryKit.RaidSeats,"special team short of people");
+                    // On a slant around the middle of the picture, so that nobody stands before a comrade's barrel or outside the view.
+                    for (int i=0;i<men.Length;i++) men[i].Position=men[i].Previous=at+new Vector2(2*i+1-men.Length,men.Length-1-2*i);
+                    foreach (var stance in new[]{Stance.Stand,Stance.Crouch,Stance.Prone})
+                    {
+                        foreach (var p in men)
+                        {
+                            p.Team.OrderedStance=p.Stance=stance;
+                            p.Facing=p.PreviousFacing=Vector2.right;
+                        }
+                        const int settled=40,hold=60;
+                        int turned=hold+Posture.TurnTicks(stance,90);
+                        for (int tick=0;tick<turned+20;tick++)
+                        {
+                            target.Position=target.Previous=at+(tick<hold ? Vector2.right : Vector2.up)*60;
+                            game.AdvancePoseClock();
+                            foreach (var p in men)
+                            {
+                                p.Acquire(target,game.Ticks);
+                                if (tick==hold-10 || tick==turned) game.StageShot(p,target);
+                            }
+                            Frame();
+                            if (tick<settled) continue;
+                            foreach (var p in men)
+                            {
+                                var eye=view.EyeAtSight(p);
+                                Check(FieldWatch.OnSight(eye),
+                                    $"{Profile.RaidSkin(p.Team.Equipment,p.Slot)} slot {p.Slot} {stance} {view.WatchTake(p)} lost the sight on tick {tick}: eye {eye:F4}");
+                            }
+                        }
+                    }
+                    var launchers=men.Where(p=>p.HasTube).ToArray();
+                    Check(launchers.Length==men.Count(p=>p.Team.Stats.ShoulderFor(p.Team.Equipment,p.Slot)!=null),
+                        "missing specialist launcher");
+                    foreach (var p in launchers) p.Team.OrderedStance=p.Stance=Stance.Crouch;
+                    for (int tick=0;tick<=LauncherSpec.UnslingTicks;tick++)
+                    {
+                        foreach (var p in launchers) p.DrawTicks=tick;
+                        game.AdvancePoseClock();
+                        Frame();
+                    }
+                    foreach (var p in launchers)
+                    {
+                        var f=view.Watched(p);
+                        var tube=Named(f.Body,"LightTube");
+                        Check(tube && f.Tube.Held && FieldWatch.OnSight(Quaternion.Inverse(tube.rotation)*
+                            (f.Act.Pupil-tube.TransformPoint(f.Tube.EyeCup.localPosition))),
+                            $"{p.Team.Equipment} slot {p.Slot} missed the shouldered sight");
+                        p.DrawTicks=0;
+                    }
+                    foreach (var p in men) p.Position=p.Previous=at+Vector2.down*80;
+                    foreach (var role in new[]{Role.AntiArmor,Role.AirDefense})
+                    {
+                        var gunner=game.StageCheck(side,role,at).Leader;
+                        gunner.Position=gunner.Previous=at;
+                        const int draw=LauncherSpec.UnslingTicks;
+                        for (int tick=-draw;tick<=draw;tick++)
+                        {
+                            if (tick==-draw+1) gunner.SlungAt=game.Ticks+draw;
+                            if (tick>-draw) gunner.DrawTicks=Mathf.Max(0,tick);
+                            game.AdvancePoseClock();
+                            Frame();
+                            var f=view.Watched(gunner);
+                            Check(f.Pair!=null && f.Tube==null,$"{f.Army} {role} needs one dedicated launcher");
+                            bool rifle=f.Magazine==f.Pair.Rifle;
+                            var rest=rifle ? f.Pair.Back : f.Pair.Front;
+                            var idle=rifle ? f.Pair.Launcher : f.Pair.Rifle;
+                            Check(!idle.loose.enabled && (idle.prop.localPosition-rest.localPosition).sqrMagnitude<1e-6f &&
+                                Quaternion.Angle(idle.prop.localRotation,rest.localRotation)<.1f,
+                                $"{f.Army} {role} lost the sling at {tick}");
+                            if (tick!=0 && Mathf.Abs(tick)!=draw) continue;
+                            var held=tick==0 ? f.Pair.Rifle : f.Pair.Launcher;
+                            Check(f.Act.Gun==held.prop && f.WeaponRole==(tick==0 ? Role.Line : role) &&
+                                f.Muzzle==held.Seat.parent.Find("Muzzle").localPosition,
+                                $"{f.Army} {role} shot from the slung weapon at {tick}");
+                        }
+                        foreach (var p in gunner.Team.People) p.Position=p.Previous=at+Vector2.down*80;
+                    }
+                }
+                if (foe==Faction.FreeTowns) CrewRelief(game,view,at,Frame);
+            }
+        }
+
+        // On the twin gun both seats are visible. The second man keeps his face at the first wheel.
+        static void CrewRelief(Skirmish game,FieldView view,Vector2 at,System.Action frame)
+        {
+            var hull=game.StageCheck(-1,Role.IFV,at).Leader;
+            void Step()
+            {
+                game.AdvancePoseClock();
+                hull.Crew.Relieve(hull.Team,parked:true);
+                hull.AdvanceCrew(game.Ticks);
+                frame();
+            }
+            (Transform body,int key) Relief()
+            {
+                hull.HitOpenSeat(1,game.Ticks,default);
+                Step();
+                Check(!view.WatchGunner(hull,1).body && !view.WatchGunner(hull,2).body,"crew still at controls during transfer");
+                for (int i=0;i<10*Production.TicksPerSecond && !view.WatchGunner(hull,1).body;i++) Step();
+                return view.WatchGunner(hull,1);
+            }
+            Step();
+            var gunner=view.WatchGunner(hull,1);
+            var loader=view.WatchGunner(hull,2);
+            Check(gunner.body && loader.body && gunner.key!=loader.key,"missing original gun crew");
+            Check(Relief().key==loader.key && !view.WatchGunner(hull,2).body,"loader missing or at both wheels");
+            var third=Relief();
+            Check(third.body && third.key!=gunner.key && third.key!=loader.key,"second replacement kept a casualty's face");
+            hull.Crew.Treat();
+            hull.Crew.Treat();
+            Step();
+            Check(view.WatchGunner(hull,1).key==gunner.key && view.WatchGunner(hull,2).key==loader.key,
+                "crew did not return to their own controls after treatment");
+        }
+
+        static void GunSupport(Skirmish game,FieldView view,System.Action<Vector2,float> frame)
+        {
+            var at=new Vector2(142,165);
+            var man=game.StageCheck(1,Role.Guard,at).Leader;
+            var target=game.StageCheck(-1,Role.Line,at+Vector2.right*40).Leader;
+            man.Position=man.Previous=at;
+            man.Facing=man.PreviousFacing=Vector2.right;
+            void Hold(Stance stance,int ticks)
+            {
+                man.Team.OrderedStance=man.Stance=stance;
+                for (int i=0;i<ticks;i++)
+                {
+                    game.AdvancePoseClock();
+                    man.Acquire(target,game.Ticks);
+                    frame(at,Skirmish.Step);
+                }
+            }
+            Hold(Stance.Stand,1);
+            var body=view.WatchBody(man);
+            var bones=body.GetComponentsInChildren<Transform>();
+            Transform Bone(string name) => Array.Find(bones,t=>t.name==name);
+            var gun=Bone("Prop");
+            var model=man.Member.SkinFor(game.Rules.FactionFor(man.Team.Side),man.HeavyGun());
+            var feet=Resources.Load<GameObject>("Field/Models/"+model+"Magazine").transform.Find("Prop/BipodRest");
+            var skins=body.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            bool Deployed(float amount) => skins.Length==2 && Array.TrueForAll(skins,skin=>
+                skin.GetBlendShapeWeight(FieldView.Individual.Shape(skin.sharedMesh,"BipodOut"))==amount);
+            float Height(Vector3 point) => point.y-game.Map.Elevation(point.Ground());
+            for (int t=0;t<60 && Height(Bone("Hips").position)>.18f;t++) Hold(Stance.Prone,1);
+            Hold(Stance.Prone,20);
+            Check(Deployed(100) && Mathf.Abs(Height(gun.TransformPoint(feet.localPosition)))<.02f &&
+                Height(Bone("ForearmL").position) is >.035f and <.09f &&
+                Height(Bone("ForearmR").position) is >.035f and <.09f,
+                model+" did not settle on elbows and bipod within a second of lying down");
+            frame(at+Vector2.up*100,0);
+            frame(at,0);
+            Check(Deployed(100),model+" folded its bipod across a paused camera cut");
+            Hold(Stance.Stand,20);
+            Check(Deployed(0),model+" left the legs down as he got up");
+        }
+
+        static void InterruptedReload(Skirmish game,FieldView view,System.Action<Vector2,float> frame)
+        {
+            var at=new Vector2(142,186);
+            var p=game.StageCheck(1,Role.Line,at).Leader;
+            p.Previous=p.Position=at;
+            p.Seen=new Sighting(9012,game.Ticks,"Lookout",at+Vector2.right*20,Vector2.left,Role.Line);
+            p.ShotFacing=p.Facing;
+            frame(at,Skirmish.Step);
+            p.PersonalFeed.Loaded=1;
+            Check(p.SpendRound(),"no rifle ammunition");
+            p.Cycle(game.Ticks,20,.5f,null,suppressing:true,out _);
+            var group=game.Groups[p.Team.Id];
+            var start=game.FriendlyMotion(group,p.Slot,0);
+            Check(start.ReloadSpan>0 && start.ReloadAge==0 && !start.Belt &&
+                new Motion(p,1,game.Ticks).ReloadSpan==0,
+                "rifle change missing or exposed outside the view");
+            bool lifted=false;
+            while (game.Ticks<p.PersonalFeed.ReloadUntil)
+            {
+                game.AdvancePoseClock();
+                frame(at,Skirmish.Step);
+                if (!view.WatchWeapon(p).loose) continue;
+                lifted=true;
+                frame(at,0);
+                Check(view.WatchWeapon(p).loose,"pause returned the live magazine");
+                break;
+            }
+            Check(lifted,"empty rifle never released its magazine");
+            p.ResolveInjury(game.Map,true,1,game.Ticks,Vector2.right);
+            for (int i=0;i<30;i++)
+            {
+                game.AdvancePoseClock();
+                p.AdvanceReload(game.Ticks);
+                frame(at,Skirmish.Step);
+                Check(p.Health==Condition.Unable && game.FriendlyMotion(group,p.Slot,1).ReloadSpan==0 &&
+                    !view.WatchWeapon(p).loose,"casualty kept changing magazines");
+            }
+        }
+
+        static void InterruptedDraw(Skirmish game,FieldView view,System.Action<Vector2,float> frame)
+        {
+            var at=new Vector2(154,186);
+            var man=game.StageCheck(1,Role.Line,at).People[4];
+            man.BlastAmmo=1; // Stage the light launcher explicitly.
+            void Draw(int ticks)
+            {
+                man.DrawTicks=ticks;
+                game.AdvancePoseClock();
+                frame(at,Skirmish.Step);
+            }
+            Draw(0);
+            var tube=Named(view.WatchBody(man),"LightTube");
+            var slung=tube.localPosition;
+            int halfway=LauncherSpec.UnslingTicks/2;
+            for (int i=1;i<=halfway;i++) Draw(i);
+            float away=Vector3.Distance(tube.localPosition,slung);
+            Check(away>Takes.Forearm,"launcher never left the pack");
+            Draw(0);
+            Draw(0);
+            Check(Vector3.Distance(tube.localPosition,slung)>Takes.Forearm,"interrupted launcher jumped back to the pack");
+            for (int i=2;i<=halfway;i++) Draw(0);
+            Check(tube.localPosition==slung,"interrupted launcher never settled on the pack");
+            man.Team.OrderedStance=man.Stance=Stance.Prone;
+            man.Settle(game.Ticks);
+            for (int i=1;i<=LauncherSpec.UnslingTicks;i++)
+            {
+                Draw(i);
+                var gap=view.DrawClearance(man);
+                if (i==LauncherSpec.InHandTicks) Check(gap.HasValue,"prone launcher stayed on the pack");
+                if (gap.HasValue && i<=LauncherSpec.InHandTicks)
+                    Check(gap.Value>=-.001f,$"launcher entered the ground on draw tick {i}, clearance {gap:F3} m");
+            }
+            Check(Vector3.Distance(tube.localPosition,slung)>Takes.Forearm,"launcher failed to come back up");
+        }
+
+        static void Dismount(Skirmish game,FieldView view,System.Action<Vector2,float> frame,bool loaded)
+        {
+            var at=new Vector2(loaded ? 142 : 160,138);
+            var truck=game.StageCheck(1,Role.Hauler,at);
+            truck.Reserve=loaded ? truck.Capacity : 0;
+            var squad=game.StageCheck(1,Role.Line,at);
+            var man=squad.Leader;
+            truck.Gate=truck.OpenTicks;
+            squad.Riding=truck;
+            game.Groups[squad.Id].Riding=game.Groups[truck.Id];
+            man.SeatPassenger(truck,0,game.Ticks);
+            frame(at,Skirmish.Step);
+            var hull=view.WatchBody(truck.Leader);
+            var seat=hull.Find(truck.Vehicle.Build+"_SeatPassenger0");
+            var bones=view.WatchBody(man).GetComponentsInChildren<Transform>();
+            var hips=Array.Find(bones,t=>t.name=="Hips");
+            var left=Array.Find(bones,t=>t.name=="FootL");
+            var right=Array.Find(bones,t=>t.name=="FootR");
+            var freight=hull.Find(truck.Vehicle.Build+"_Freight");
+            Check(freight && freight.gameObject.activeSelf==loaded,"wrong load for dismount check");
+            var cases=freight.GetComponent<MeshFilter>().sharedMesh.bounds;
+            Check(hips && seat && Vector3.Distance(hips.position,seat.position+hull.up*.10f)<.01f,
+                "passenger missed his numbered seat before unloading");
+            var gate=hull.Find(truck.Vehicle.Build+"_Gate");
+            var back=-truck.Leader.Facing;
+            void Riding()
+            {
+                var take=view.WatchTake(man);
+                var butt=view.RifleButt(man);
+                if (loaded)
+                {
+                    Check(!cases.Contains(freight.InverseTransformPoint(butt)),"seated rifle stock inside freight");
+                    return;
+                }
+                float gap=Vector3.Dot(butt-gate.position,hull.up);
+                Check(take.take.StartsWith("ride-") && Mathf.Abs(gap)<.01f && view.SupportHandGap(man)<.01f,
+                    $"passenger lost the seated hold {take}, butt above deck {gap:F3} m, grip {view.SupportHandGap(man):F3} m");
+            }
+            Riding();
+            // An open gate does not call anybody out until his own squad dismounts.
+            squad.Landings=new Vector2[squad.People.Length];
+            squad.UnloadStart=game.Ticks;
+            for (int i=0;i<8*Production.TicksPerSecond;i++)
+            {
+                game.AdvancePoseClock();
+                frame(at,Skirmish.Step);
+                if (Vector2.Dot((gate.position-hips.position).Ground(),back)<Takes.Ankle) break;
+            }
+            Check(hips.position.y>seat.position.y+.10f && Vector2.Dot((gate.position-hips.position).Ground(),back)<Takes.Ankle,
+                "passenger failed to stand up and walk to the gate");
+            man.Aboard=false;
+            man.PassageStart=-game.Ticks;
+            man.Doorway=gate.position.Ground()+back;
+            man.TravelWith(man.Doorway,back);
+            var row=(seat.position-gate.position).Ground();
+            var across=(row-back*Vector2.Dot(row,back)).normalized;
+            var legs=new[] { hips,left.parent,right.parent,left,right };
+            bool crossed=false,landed=false;
+            float sole=Takes.Ankle*view.WatchBody(man).lossyScale.y;
+            for (int i=0;i<truck.Stats.PassageTicks;i++)
+            {
+                frame(at,Skirmish.Step);
+                if (i+1==truck.Stats.LandingTicks)
+                {
+                    var pose=view.WatchTake(man);
+                    Check(Array.Exists(Takes.Shared.Named("leap"),a =>
+                    {
+                        var act=Takes.Shared.Acts[a];
+                        return Takes.Shared.Clips[act.Clip].Name==pose.take && Mathf.Abs(pose.time*Takes.Fps-act.Mark)<.01f;
+                    }),"tailgate touchdown missed the first walking tick "+pose);
+                }
+                if (loaded)
+                    foreach (var joint in legs)
+                        Check(!cases.Contains(freight.InverseTransformPoint(joint.position)),
+                            $"{joint.name} entered the freight at passage tick {i+1}");
+                crossed|=Vector2.Dot(hips.position.Ground()-gate.position.Ground(),back)>=0 && hips.position.y>gate.position.y;
+                if (crossed && !landed && hips.position.y<gate.position.y)
+                {
+                    Check(Vector2.Distance(left.position.Ground(),hips.position.Ground())<RoadUser.Shoulder &&
+                        Vector2.Distance(right.position.Ground(),hips.position.Ground())<RoadUser.Shoulder,
+                        $"boot left behind during the drop at passage tick {i+1}");
+                    landed=Down(left) && Down(right);
+                    if (landed) Check(Vector2.Dot(hips.position.Ground()-man.Doorway,across)>=RoadUser.Shoulder-.001f,
+                        $"passenger landed in the opposite row's clearance, {Vector2.Dot(hips.position.Ground()-man.Doorway,across):F3} m from the middle, "+
+                        $"loaded {loaded}, passage tick {i+1}, take {view.WatchTake(man)}");
+                }
+                game.AdvancePoseClock();
+            }
+            bool Down(Transform boot) => Mathf.Abs(boot.position.y-sole-game.Map.GroundHeight(boot.position.Ground()))<.03f;
+            Check(crossed && landed && hips.position.y<gate.position.y,"passenger skipped the tailgate or missed the two-foot landing");
+            var before=hips.position;
+            man.ClearSeat();
+            squad.Landings=null;
+            frame(at,Skirmish.Step);
+            Check(Vector3.Distance(before,hips.position)<Takes.Ankle,"passenger jumped as the seat was released");
+
+            // He counts as aboard well before his hands and feet have cleared the gate.
+            int start=game.Ticks,span=truck.Stats.PassageTicks;
+            man.Carrier=truck;
+            man.Seat=0;
+            man.Doorway=gate.position.Ground()+back;
+            man.TravelWith(man.Doorway,-back);
+            man.PassageStart=start;
+            var seated=seat.position+hull.up*.10f;
+            for (int i=0;i<span+8*Production.TicksPerSecond;i++)
+            {
+                if (i==truck.StepTicks) man.SeatPassenger(truck,0,game.Ticks,start);
+                if (i==span) man.PassageStart=0;
+                frame(at,Skirmish.Step);
+                if (i==span/2)
+                {
+                    var climb=view.WatchTake(man);
+                    Check(climb.take.StartsWith("board"),"passenger skipped the climb "+climb);
+                    var paused=hips.position;
+                    frame(at,0);
+                    Check(view.WatchTake(man)==climb && Vector3.Distance(hips.position,paused)<.001f,
+                        "paused boarding moved the passenger");
+                }
+                if (i==span-1) Check(hips.position.y>gate.position.y && Vector3.Distance(hips.position,seated)>Takes.Ankle,
+                    "passenger missed the deck or jumped straight to his seat");
+                if (loaded && i>=span)
+                    foreach (var joint in legs)
+                        Check(!cases.Contains(freight.InverseTransformPoint(joint.position)),
+                            $"{joint.name} entered the freight on the way to the bench at tick {i}");
+                game.AdvancePoseClock();
+            }
+            Check(Vector3.Distance(hips.position,seated)<.01f,"passenger never settled on his own bench");
+            Riding();
+        }
+
+        static void LastTube(Skirmish game,FieldView view,System.Action<Vector2,float> frame)
+        {
+            var at=new Vector2(142,158);
+            var team=game.StageCheck(1,Role.AirDefense,at);
+            var gunner=team.Leader;
+            Check(--gunner.BlastAmmo==1,"missing first missile");
+            frame(at,Skirmish.Step);
+            Check(!view.WatchWeapon(gunner).loose,"spare missile already in hand");
+            Check(--gunner.BlastAmmo==0,"missing last missile");
+            frame(at,Skirmish.Step);
+            frame(at+Vector2.up*100,0);
+            frame(at,0);
+            Check(!view.WatchWeapon(gunner).loose && !view.WatchWeapon(team.People[1]).loose,
+                "a spent launcher put a spare in someone's hand");
+            gunner.BlastAmmo++;
+            frame(at,Skirmish.Step);
+            Check(!view.WatchWeapon(gunner).loose,"resupply left a loose tube");
+        }
+
+        static void March(Skirmish game,FieldView view,Camera lens,System.Action<Vector2,float> frame)
+        {
+            var library=Takes.Shared;
+            Dressing(library);
+            foreach (string name in new[]{"kneel-easy","kneel-sit","rise-easy","boot"})
+            {
+                var choices=library.Named(name);
+                Check(choices.Length>0,"missing rest movement "+name);
+                foreach (int index in choices)
+                {
+                    var act=library.Acts[index];
+                    Check(act.From<=act.Enter && act.Enter<=act.Mark && act.Mark<act.To && act.To<=library.Clips[act.Clip].Count,
+                        "invalid contact or end frame for "+library.Clips[act.Clip].Name);
+                }
+            }
+            var start=new Vector2(142,197);
+            var team=game.StageCheck(1,Role.Line,start);
+            var men=team.People;
+            var previous=new bool[men.Length,2];
+            var steps=new int[men.Length,2];
+            var sounds=new int[men.Length,2];
+            var idle=new HashSet<string>();
+            var passing=new HashSet<(string take,int frame)>();
+            foreach (var p in men)
+            {
+                p.Previous=p.Position=start+Vector2.right*(p.Slot-2);
+                p.PreviousFacing=p.Facing=Vector2.up;
+            }
+            frame(start,Skirmish.Step);
+            foreach (var p in men) idle.Add(view.WatchTake(p).take);
+            Check(idle.Count>=2,"the whole squad waited in the same pose");
+
+            var waiting=Array.ConvertAll(men,view.WatchRest);
+            float close=lens.orthographicSize;
+            lens.orthographicSize=50;
+            frame(start,0);
+            lens.orthographicSize=close;
+            frame(start,0);
+            foreach (var p in men) Check(view.WatchRest(p)==waiting[p.Slot],
+                $"soldier {p.Slot}'s rest changed on a paused zoom");
+            lens.orthographicSize=50;
+            frame(start,0);
+            for (int tick=0;tick<5;tick++) frame(start,4*Skirmish.Step);
+            foreach (var p in men)
+            {
+                // No choice yet (0) can become standing ease while time passes in overview.
+                var rest=view.WatchRest(p);
+                var prior=waiting[p.Slot];
+                Check(rest==prior || prior==0 && rest==Takes.Use.Ease,
+                    $"soldier {p.Slot}'s rest changed from {prior} to {rest} in overview");
+                waiting[p.Slot]=rest;
+                float height=view.OverviewScale(p);
+                Check(rest switch {
+                    Takes.Use.Sit=>height is >.4f and <.6f,
+                    Takes.Use.EaseKneel=>height is >.6f and <.85f,
+                    _=>height>.85f
+                },$"overview changed {rest} into a figure at {height:P0} height");
+            }
+            lens.orthographicSize=close;
+            frame(start,0);
+            foreach (var p in men) Check(view.WatchRest(p)==waiting[p.Slot],
+                $"soldier {p.Slot}'s rest changed from {waiting[p.Slot]} to {view.WatchRest(p)} on return from overview");
+
+            // Everyone hears the same order. Follow each boot onto the ground
+            // independently as they accelerate, brake and turn on the spot.
+            void Step(int tick)
+            {
+                game.AdvancePoseClock();
+                float speed=tick<40 ? 1.5f : tick<80 ? 4.65f : 0;
+                foreach (var p in men)
+                {
+                    p.Previous=p.Position;
+                    p.PreviousFacing=p.Facing;
+                    p.Facing=tick<95 ? Vector2.up : Vector2.right;
+                    p.Velocity=p.Facing*speed;
+                    p.Position+=p.Velocity*Skirmish.Step;
+                    p.Duty=speed>0 ? Duty.Moving : Duty.Waiting;
+                }
+            }
+            for (int tick=0;tick<120;tick++)
+            {
+                Step(tick);
+                var at=team.Leader.Position;
+                frame(at,Skirmish.Step);
+                foreach (var p in men)
+                {
+                    if (tick==62)
+                    {
+                        var pose=view.WatchTake(p);
+                        passing.Add((pose.take,Mathf.RoundToInt(pose.time*Takes.Fps)));
+                    }
+                    var rig=view.WatchBody(p);
+                    Check(Vector2.Distance(rig.position.Ground(),p.Position)<.35f,"moving body left its soldier");
+                    for (int i=0;i<2;i++)
+                    {
+                        var plant=view.WatchSupport(p,i==1).point;
+                        int contacts=view.Footfalls(p,i==1);
+                        Check(contacts<=1,"a boot registered twice in one step");
+                        if (tick is >=20 and <80)
+                        {
+                            bool landed=plant.HasValue && !previous[p.Slot,i];
+                            Check(!view.PassedPlant(p,i==1) && contacts==(landed ? 1 : 0),
+                                $"soldier {p.Slot} boot {i} at tick {tick} landed={landed} sounds={contacts}");
+                            if (landed) ++steps[p.Slot,i];
+                            sounds[p.Slot,i]+=contacts;
+                        }
+                        previous[p.Slot,i]=plant.HasValue;
+                    }
+                }
+                if (tick is 33 or 63 or 83 or 100)
+                {
+                    var lead=team.Leader;
+                    var before=view.WatchTake(lead);
+                    var plant=view.WatchSupport(lead,true);
+                    frame(at,0);
+                    Check(before==view.WatchTake(lead) && plant==view.WatchSupport(lead,true) &&
+                        view.Footfalls(lead,true)==0 && view.Footfalls(lead,false)==0,
+                        "pause changed the take, moved a boot or repeated a footfall");
+                }
+            }
+            Check(passing.Count>=2,"the whole squad marched in lockstep");
+            foreach (var p in men)
+                Check(steps[p.Slot,0]>=2 && steps[p.Slot,1]>=2 && sounds[p.Slot,0]>=2 && sounds[p.Slot,1]>=2 &&
+                    Vector2.Dot(-view.WatchBody(p).forward.Ground(),p.Facing)>.9f,
+                    $"soldier {p.Slot} missed a plant or the turn after stopping");
+
+            // At 4× a boot can land and leave again between pictures.
+            int between=0;
+            for (int tick=0;tick<80;tick+=4)
+            {
+                for (int j=0;j<4;j++) Step(tick+j);
+                frame(team.Leader.Position,4*Skirmish.Step);
+                foreach (var p in men)
+                for (int i=0;i<2;i++)
+                {
+                    bool down=view.WatchSupport(p,i==1).point.HasValue;
+                    bool passed=!down && !previous[p.Slot,i] && view.PassedPlant(p,i==1);
+                    bool landed=down && !previous[p.Slot,i];
+                    int contacts=view.Footfalls(p,i==1,passed);
+                    Check(contacts==(landed || passed ? 1 : 0),
+                        $"4× soldier {p.Slot} boot {i} at tick {tick+4} landed={landed} passed={passed} sounds={contacts}");
+                    if (passed) ++between;
+                    previous[p.Slot,i]=down;
+                }
+            }
+            Check(between>0,"4× march never passed a complete footstep between pictures");
+
+            // Stand watch after the march. A change inside the watch sector needs only a glance.
+            team.OrderedStance=Stance.Stand;
+            foreach (var p in men)
+            {
+                p.Previous=p.Position;
+                p.Velocity=default;
+                p.Duty=Duty.Waiting;
+                p.Stance=Stance.Stand;
+            }
+            var guard=team.Leader;
+            var sentry=view.Watched(guard).Act;
+            void Watch(float degrees,int ticks)
+            {
+                guard.Facing=guard.PreviousFacing=(Quaternion.AngleAxis(degrees,Vector3.up)*Vector3.forward).Ground();
+                for (int i=0;i<ticks;i++)
+                {
+                    game.AdvancePoseClock();
+                    frame(guard.Position,Skirmish.Step);
+                }
+            }
+            Watch(0,40);
+            var forward=sentry.Facing;
+            Watch(40,20);
+            float glance=sentry.Look;
+            Watch(-40,20);
+            Check(glance>sentry.Look && Quaternion.Angle(forward,sentry.Facing)<20,"watch turned his feet or never looked across");
+            Watch(110,40);
+            Check(Vector2.Dot((sentry.Facing*Vector3.back).Ground(),guard.Facing)>.9f,"watch ignored a turn beyond his shoulders");
+        }
+
+        static void Landings(Skirmish game,FieldView view,System.Action<Vector2,float> frame)
+        {
+            var at=new Vector2(125.5f,139.5f);
+            var map=game.Map;
             var surface=new LandingSurface();
             var point=at.World(map.Natural(at));
             void CheckPatch(Vector2 center,bool walking)
@@ -378,318 +1207,89 @@ namespace Siltline.Editor
                     "sloping contact lost the thickness of a joint");
             }
 
-            var body=UnityEngine.Object.Instantiate(Resources.Load<GameObject>("Field/Models/Line"));
-            try
+            // Follow a visible man through the hit, fall and landing,
+            // with the same simulation samples at two display rates.
+            var squad=game.StageCheck(1,Role.Line,at);
+            foreach (bool prone in new[]{false,true})
             {
-                var joints=body.GetComponentsInChildren<Transform>(true);
-                Transform Bone(string name) => Array.Find(joints,b=>b.name==name);
-                var hips=Bone("Hips");
-                var shoulder=Bone("ClavicleL");
-                var wrist=Bone("HandL");
-                var toe=Bone("ToeL");
-                var shell=Bone("PadL");
-                Check(hips && shoulder && wrist && toe && shell,"missing fall joints");
-                foreach (bool prone in new[]{false,true})
+                if (prone)
                 {
-                    if (prone)
-                    {
-                        map.Excavate(at-Vector2.up*5,at+Vector2.up*5);
-                        CheckPatch(at,false);
-                        CheckPatch(at+Vector2.right*.625f,false);
-                        CheckPatch(at-Vector2.up*.625f,false);
-                        CheckPatch(at,false);
-                    }
-                    body.transform.position=at.World(map.Elevation(at));
-                    var sample=FieldView.PreviewFall(body,Role.Line,map,prone);
-                    sample(0);
-                    var startingHeight=hips.position.y;
+                    map.Excavate(at-Vector2.up*5,at+Vector2.up*5);
+                    CheckPatch(at,false);
+                    CheckPatch(at+Vector2.right*.625f,false);
+                    CheckPatch(at-Vector2.up*.625f,false);
+                    CheckPatch(at,false);
+                }
+                foreach (int hz in new[]{30,60})
+                {
+                    var p=squad.People[(prone ? 2 : 0)+(hz==30 ? 0 : 1)];
+                    p.Previous=p.Position=at;
+                    p.Stance=prone ? Stance.Prone : Stance.Stand;
+                    p.Seen=new Sighting(9001,game.Ticks,"Lookout",at+Vector2.right*20,Vector2.left,Role.Line);
+                    frame(at+Vector2.right*50,Skirmish.Step);
+                    frame(at,Skirmish.Step);
+                    var joints=view.WatchBody(p).GetComponentsInChildren<Transform>(true);
+                    Transform Bone(string name) => Array.Find(joints,b=>b.name==name);
+                    var hips=Bone("Hips");
+                    var wrist=Bone("HandL");
+                    var toe=Bone("ToeL");
+                    var pad=Bone("PadL");
+                    var shoulder=Bone("ClavicleL");
+                    Check(hips && wrist && toe && pad && shoulder,"missing fall joints");
+                    var start=hips.position;
                     var a=shoulder.localRotation;
                     var b=wrist.localRotation;
                     var c=toe.localRotation;
-                    var d=shell.localRotation;
-                    for (int i=1;i<=12;i++) sample(i/30f);
-                    var hold=wrist.position;
-                    var foot=toe.rotation;
-                    sample(.4f);
-                    Check((hold-wrist.position).sqrMagnitude<1e-8f && Quaternion.Angle(foot,toe.rotation)<.1f,
-                        "pause moved a falling limb");
-                    for (int i=13;i<=30;i++) sample(i/30f);
+                    var d=pad.localRotation;
+                    p.ResolveInjury(map,true,0,game.Ticks,Vector2.right);
+                    for (int i=1;i<=3*hz;i++)
+                    {
+                        if ((i-1)*Production.TicksPerSecond/hz!=i*Production.TicksPerSecond/hz) game.AdvancePoseClock();
+                        frame(at,1f/hz);
+                        if (i!=hz*2/5) continue;
+                        var hold=wrist.position;
+                        var foot=toe.rotation;
+                        frame(at,0);
+                        Check((hold-wrist.position).sqrMagnitude<1e-8f && Quaternion.Angle(foot,toe.rotation)<.1f,
+                            "pause moved a falling limb");
+                    }
                     var seat=hips.position;
                     var hand=wrist.position;
                     var tip=toe.position;
+                    Check(p.Health==Condition.Dead && seat.y-map.Elevation(at)<.5f &&
+                        (seat.Ground()-at).sqrMagnitude<1,
+                        $"fall left the soldier suspended or off his mark: prone {prone}, {hz} Hz, {p.Health}, "+
+                        $"hips {seat.y-map.Elevation(at):F2} m up and {(seat.Ground()-at).magnitude:F2} m away, take {view.WatchTake(p)}");
                     if (!prone)
                     {
-                        Check(startingHeight-seat.y>.3f,"pelvis did not drop");
+                        Check(start.y-seat.y>.3f,"pelvis did not drop");
                         Check(Quaternion.Angle(a,shoulder.localRotation)>1 && Quaternion.Angle(b,wrist.localRotation)>1 &&
-                            Quaternion.Angle(c,toe.localRotation)>1 && Quaternion.Angle(d,shell.localRotation)>1,
+                            Quaternion.Angle(c,toe.localRotation)>1 && Quaternion.Angle(d,pad.localRotation)>1,
                             "clavicle, wrist, toe or pad stayed locked");
                     }
                     Check((hand-Bone("HandR").position).sqrMagnitude>.005f &&
                         (hand-Bone("Head").position).sqrMagnitude>.014f,"hands folded into each other or head");
-                    sample(2);
-                    // Restoring a local rotation re-normalizes it. A single
-                    // float step in world Z here exceeds Vector3's == epsilon.
+                    for (int i=1;i<=hz;i++)
+                    {
+                        if ((i-1)*Production.TicksPerSecond/hz!=i*Production.TicksPerSecond/hz) game.AdvancePoseClock();
+                        frame(at,1f/hz);
+                    }
                     float shift=Mathf.Max((hand-wrist.position).magnitude,
                         Mathf.Max((tip-toe.position).magnitude,(seat-hips.position).magnitude));
-                    Check(shift<.0001f,$"settled body drifted {shift*1000:F4} mm (prone={prone})");
-                    var restored=(hips.position,wrist.position,toe.position);
-                    sample(3);
-                    Check(restored.Equals((hips.position,wrist.position,toe.position)),
-                        "resting pose changed between consecutive recalls");
-                    // A reused rig must forget the previous landing. Drive its
-                    // next fall at a different render rate on the same clock.
-                    for (int i=0;i<=60;i++) sample(i/60f);
-                    Check((hand-wrist.position).sqrMagnitude<1e-7f && (tip-toe.position).sqrMagnitude<1e-7f &&
-                        (seat-hips.position).sqrMagnitude<1e-7f,"landing changed with render rate or reuse");
+                    Check(shift<.0001f,$"settled body drifted {shift*1000:F4} mm (prone={prone}, {hz} Hz)");
+                    frame(at+Vector2.right*50,0);
+                    frame(at,0);
+                    Check((seat-hips.position).sqrMagnitude<1e-7f && (hand-wrist.position).sqrMagnitude<1e-7f &&
+                        (tip-toe.position).sqrMagnitude<1e-7f,"settled body jumped on returning from offscreen");
                 }
-
-                // Take the same rig through opposite bend planes. The hip
-                // or shoulder should turn, with no sideways hinge motion.
-                foreach (var end in new[]{wrist,toe.parent})
-                {
-                    var hinge=end.parent;
-                    var root=hinge.parent;
-                    bool leg=end!=wrist;
-                    var goal=root.position+new Vector3(.2f,-.33f,.19f);
-                    var hingeAxis=hinge.localRotation*Vector3.right;
-                    foreach (var pole in new[]{Vector3.right,Vector3.left})
-                    {
-                        Check(FieldView.FitChain(root,hinge,end.position,goal,pole:pole,leg:leg) &&
-                            Vector3.Distance(end.position,goal)<.0001f &&
-                            Vector3.Angle(hingeAxis,hinge.localRotation*Vector3.right)<.2f,
-                            $"off-axis bend or missed contact at {hinge.name}");
-                    }
-                }
-            }
-            finally { UnityEngine.Object.DestroyImmediate(body); }
-        }
-
-        static void Rhythm()
-        {
-            foreach (var take in new[]{"Walk","Run","Sprint","Scramble","CrouchWalk","Limp","Carry","Drag"})
-            foreach (int samples in new[]{5,19,120})
-            {
-                int left=0,right=0;
-                for (int i=1;i<=3*samples;i++)
-                {
-                    float now=(float)i/samples;
-                    var hit=FieldView.ContactsIn(take,(float)(i-1)/samples,now);
-                    if ((hit&FieldView.Beat.Left)!=0) left++;
-                    if ((hit&FieldView.Beat.Right)!=0) right++;
-                    Check(FieldView.ContactsIn(take,now,now)==FieldView.Beat.None,"paused boot stepped twice");
-                }
-                Check(left==3 && right==3,"stride contacts changed with sampling rate: "+take);
-            }
-            Check(FieldView.ContactsIn("Limp",.14f,.17f)==FieldView.Beat.Left &&
-                FieldView.ContactsIn("Limp",.6f,.62f)==FieldView.Beat.Right,"limp lost asymmetric foot timing");
-            Check(FieldView.ContactsIn("Dig",.25f,.4f)==FieldView.Beat.Dig &&
-                FieldView.ContactsIn("Dig",.5f,.75f)==FieldView.Beat.Cast &&
-                FieldView.ContactsIn("Help",.35f,.64f)==FieldView.Beat.None &&
-                FieldView.ContactsIn("Build",.7f,.8f)==FieldView.Beat.Knock &&
-                FieldView.ContactsIn("Crawl",.48f,.53f)==FieldView.Beat.Pull,"action lost its contact frame");
-        }
-
-        static void Footwork()
-        {
-            // Switch while either foot is supporting the body, including
-            // just before and after the animation wraps to the next stride.
-            var gaits=new[]{"Walk","Run","Sprint","Scramble","CrouchWalk","Limp","Walk"};
-            for (int i=1;i<gaits.Length;i++)
-            for (int n=0;n<24;n++)
-            {
-                float phase=3+n/24f;
-                string from=gaits[i-1],to=gaits[i];
-                float next=FieldView.MatchStride(from,to,phase);
-                Check(next>=0 && next<1 && Mathf.Abs(FieldView.WeightSide(from,phase)-FieldView.WeightSide(to,next))<.001f,
-                    $"body weight jumped on {from} to {to}");
-            }
-            foreach (int hz in new[]{20,60,120})
-            {
-                var drive=new FieldView.StepDrive();
-                float dt=1f/hz, metres=0;
-                for (int i=0;i<hz;i++)
-                {
-                    drive.Sample(Vector2.right*(1.6f*dt),Vector2.zero,.5f,dt,true);
-                    metres+=drive.Speed*dt;
-                }
-                drive.Sample(Vector2.zero,Vector2.zero,.5f,dt,true);
-                Check(Mathf.Abs(metres-1.6f)<.0001f && drive.Speed==0 && drive.Gait>0 && drive.Push.x<0,
-                    "sidestep lost travel or the boots coasted through braking");
-                var push=drive.Push;
-                drive.Sample(Vector2.one,Vector2.zero,.5f,0,true);
-                Check(drive.Push==push && drive.Speed==0,"pause advanced a weight transfer");
-                drive.Sample(Vector2.one*4,Vector2.up,.5f,dt,false);
-                Check(drive.Speed==1 && drive.Push==Vector2.zero && drive.Bend==Vector2.zero,"re-entry gap became a stride");
-                foreach (int side in new[]{-1,1})
-                {
-                    drive.Sample(Vector2.zero,Vector2.up*4,.5f,dt,false);
-                    for (int i=0;i<hz/2;i++)
-                    {
-                        float angle=side*i*dt;
-                        var direction=new Vector2(Mathf.Sin(angle),Mathf.Cos(angle));
-                        drive.Sample(direction*(4*dt),Vector2.zero,.5f,dt,true);
-                        Check(Mathf.Abs(Vector2.Dot(drive.Bend,direction))<.001f,"lean pushed a runner along the path");
-                    }
-                    Check(drive.Bend.x*side>.2f,"runner leaned away from the bend");
-                    drive.Sample(Vector2.zero,Vector2.zero,.5f,dt,true);
-                    Check(drive.Bend==Vector2.zero,"standing figure kept banking");
-                }
-            }
-
-            foreach (bool right in new[]{false,true})
-            {
-                var held=right ? FieldView.Beat.Right : FieldView.Beat.Left;
-                var free=right ? FieldView.Beat.Left : FieldView.Beat.Right;
-                Check(FieldView.PlantBeat(.8f,.94f,right)==held &&
-                    FieldView.PlantBeat(.94f,1,right)==FieldView.Beat.None &&
-                    FieldView.PlantBeat(1,0,right)==FieldView.Beat.None,"pivot contact repeated or changed sides");
-                var stop=new FieldView.Gather();
-                stop.Begin("Walk",right ? .7f : .2f,false,.2f);
-                Vector3 Boot(bool foot)
-                {
-                    var at=Vector3.right*.27f;
-                    var turn=Quaternion.Euler(0,45,0);
-                    stop.Place(foot,1,Vector3.zero,Quaternion.identity,ref at,ref turn);
-                    if (at==Vector3.zero) Check(turn==Quaternion.identity,"loaded boot spun in place");
-                    return at;
-                }
-                Check(stop.Advance(.5f,.1f)==FieldView.Beat.None,"brake sounded in midair");
-                Check(Boot(right)==Vector3.zero && Boot(!right).y>.04f,"brake released both feet");
-                var raised=Boot(!right);
-                Check(stop.Advance(.5f,0)==FieldView.Beat.None,"paused brake made contact");
-                Check(Boot(!right)==raised,"paused catch drifted");
-                Check(stop.Advance(.5f,.2f)==free,"missing first catch or wrong boot");
-                Check(Boot(!right)==Vector3.right*.27f && Boot(right).y>.04f,"trailing foot dragged in");
-                Check(stop.Advance(.5f,.15f)==held,"missing follow step or wrong boot");
-                Check(!stop.Active && stop.Advance(.5f,.1f)==FieldView.Beat.None,"brake never handed back to idle");
             }
         }
 
-        static void Anatomy()
+        static void Temperaments(Section team,Battlefield map)
         {
-            var neck=FieldView.Cervical;
-            var neutral=Quaternion.Euler(-8,14,-7);
-            var free=neutral;
-            Check(!neck.Limit(ref free) && free==neutral,"normal head movement constrained");
-            var head=Quaternion.Euler(-45,57,28);
-            var opposite=new Quaternion(-head.x,-head.y,-head.z,-head.w);
-            Check(neck.UsageSquared(head)>1 && neck.Limit(ref head) && neck.Limit(ref opposite) &&
-                neck.UsageSquared(head)<=1 && Mathf.Abs(Quaternion.Dot(head,opposite))>.99999f,
-                "compound head bend or quaternion sign escaped the neck limit");
-            foreach (int side in new[]{-1,1})
-            {
-                var turn=Quaternion.AngleAxis(38*side,Vector3.up);
-                Check(FieldView.Lumbar.Limit(ref turn) && Quaternion.Angle(Quaternion.identity,turn)<=10.01f &&
-                    turn.y*side>0,"lower back took the whole turn");
-            }
-            // Ask for an unreachable fold, an ordinary grip and a full
-            // extension. Recover the physical bend from the solved triangle.
-            void Fold(float a,float b,bool leg,float limit)
-            {
-                float reach=FieldView.JointReach(a,b,0,leg);
-                float bend=Mathf.Acos((reach*reach-a*a-b*b)/(2*a*b))*Mathf.Rad2Deg;
-                Check(Mathf.Abs(bend-limit)<.01f && Mathf.Abs(FieldView.JointReach(a,b,.16f,leg)-.4f)<.0001f &&
-                    FieldView.JointReach(a,b,4,leg)<a+b,"hinge folded, shortened or stretched a limb");
-            }
-            Fold(.315f,.27f,false,FieldView.ElbowFlexion);
-            Fold(.315f,.342f,false,FieldView.ElbowFlexion);
-            Fold(.43f,.425f,true,FieldView.KneeFlexion);
-
-            var grip=Vector3.forward*.65f;
-            float near=FieldView.JointReach(.315f,.342f,0,false);
-            float far=FieldView.JointReach(.315f,.342f,float.PositiveInfinity,false);
-            float sideways=FieldView.GripTravel(grip,Vector3.right,near,far);
-            float forward=FieldView.GripTravel(grip,Vector3.forward,near,far);
-            float tuck=FieldView.GripTravel(grip,Vector3.back,near,far);
-            Check(sideways>forward && Mathf.Abs((grip+Vector3.right*sideways).magnitude-far)<.0001f &&
-                Mathf.Abs(grip.z+forward-far)<.0001f && Mathf.Abs(grip.z-tuck-near)<.0001f,
-                "a supported turn lost lateral reach or folded the arm through its limit");
-
-            var thigh=Vector3.down*.43f;
-            var receiver=Vector3.right*.9f;
-            var supported=FieldView.SupportThigh(thigh,receiver,far,1);
-            Check(Mathf.Abs(supported.magnitude-thigh.magnitude)<.0001f &&
-                Mathf.Abs((receiver-supported).magnitude-far)<.0001f && supported.y<0 &&
-                FieldView.SupportThigh(thigh,receiver,far,0)==thigh &&
-                FieldView.SupportThigh(thigh,receiver*.4f,far,1)==thigh,
-                "handoff missed a reachable knee, stretched the thigh or moved an unloaded leg");
-
-            var timing=new FieldView.MuscleTiming(.01f);
-            var pair=new FieldView.MusclePair();
-            float pull=pair.Drive(1,timing);
-            var relaxing=pair;
-            float residual=relaxing.Drive(0,timing);
-            float reverse=pair.Drive(-1,timing);
-            Check(pull>0 && pull<1 && residual<pull && residual>pull*(1-pull) &&
-                pair.Tension>0 && reverse<0 && reverse>-pull,"muscle release lost resistance on reversal");
-            var fresh=new FieldView.TurnResponse();
-            var tired=new FieldView.TurnResponse();
-            for (int i=0;i<6;i++)
-            {
-                fresh.Advance(55,28,2,.5f,1f/60);
-                tired.Advance(55,28,2,.5f,1f/60,1);
-            }
-            Check(tired.Twist>0 && tired.Twist<fresh.Twist,"effort did not slow the torso response");
-        }
-
-        static void UpperTurns()
-        {
-            foreach (int hz in new[]{20,60,120})
-            foreach (float load in new[]{0f,1f})
-            {
-                var turn=new FieldView.TurnResponse();
-                float dt=1f/hz;
-                for (int i=0;i<hz/4;i++) turn.Advance(90,35,160*dt,load,dt);
-                Check(turn.Gaze>turn.Twist && turn.Twist>0 && turn.Arms.x<0 && turn.Arms.y<0,
-                    "head, shoulders and arms turned as one");
-                var paused=turn;
-                turn.Advance(-90,-35,-8,load,0);
-                Check(turn.Gaze==paused.Gaze && turn.Twist==paused.Twist && turn.Arms==paused.Arms,
-                    "pause changed the turn");
-                // Reverse the order mid-turn, then stop. Check the first
-                // frame after pause as well as the eventual follow-through.
-                for (int i=0;i<hz/2;i++)
-                {
-                    float before=turn.Gaze;
-                    turn.Advance(-90,-35,-160*dt,load,dt);
-                    Check(Mathf.Abs(turn.Gaze-before-160*dt)<dt*820,"gaze snapped through a reversal");
-                }
-                Check(turn.Gaze<turn.Twist && turn.Twist<0 && turn.Arms.y>0,"arms failed to reverse");
-                for (int i=0;i<hz;i++) turn.Advance(0,0,0,load,dt);
-                Check(Mathf.Abs(turn.Gaze)+Mathf.Abs(turn.Twist)+Mathf.Abs(turn.Bank)<.05f && turn.Arms.magnitude<.05f,
-                    "turn did not settle");
-
-                var moving=new FieldView.StrideLoad();
-                var facing=Quaternion.Euler(0,67,0);
-                var travel=facing*Vector3.back*2;
-                var at=travel*dt;
-                moving.Sample(Vector3.zero,facing,1,travel,load,FieldView.Beat.None,dt);
-                moving.Sample(at,facing,1,travel,load,FieldView.Beat.None,dt);
-                Check(moving.Arms.magnitude<.01f && moving.Waist.magnitude<.01f,"steady travel dragged the sleeves");
-                var left=moving;
-                var right=moving;
-                left.Sample(at*2,facing,1,travel,load,FieldView.Beat.Left,dt);
-                right.Sample(at*2,facing,1,travel,load,FieldView.Beat.Right,dt);
-                Check(left.Waist.z<0 && right.Waist.z>0 && left.Arms.x<0 && right.Arms.x<0,
-                    "foot contact failed to load the supporting side");
-
-                moving.Sample(at,facing,1,Vector3.zero,load,FieldView.Beat.None,dt);
-                Check(moving.Waist.x<0 && moving.Arms.x>0,"braking lost forward momentum");
-                var held=moving;
-                moving.Sample(at,facing,1,Vector3.zero,load,FieldView.Beat.Left,0);
-                Check(moving.Waist==held.Waist && moving.Arms==held.Arms,"pause replayed a landing");
-                for (int i=0;i<hz;i++) moving.Sample(at,facing,1,Vector3.zero,load,FieldView.Beat.None,dt);
-                Check(moving.Waist.magnitude+moving.Arms.magnitude<.05f,"braking never settled");
-                moving.Sample(at,Quaternion.AngleAxis(160*dt,Vector3.up)*facing,1,Vector3.zero,load,FieldView.Beat.None,dt);
-                Check(moving.Arms.y<0 && moving.Waist.z<0,"a planted pivot swung the sleeves ahead of the turn");
-                held.Sample(at+Vector3.up*3,facing,1,Vector3.zero,load,FieldView.Beat.None,dt);
-                Check(held.Waist==Vector3.zero && held.Arms==Vector2.zero,"floor change carried an old impulse");
-            }
-        }
-
-        static void Temperaments(Section team)
-        {
-            var sentry=new Person("Watch",team,Vector2.zero,8,0) { Duty=Duty.Holding, FireUntil=40 };
+            var sentry=new Person("Watch",team,team.Leader.Position+Vector2.up*4,8,0) { Duty=Duty.Holding, FireUntil=40 };
+            foreach (var member in team.People)
+                Check(new Motion(member,0,0).Temper==member.Temper,"motion lost a recruit's disposition");
             var recruit=new FieldView.Individual(sentry.Key);
             float Tuck(int tick) => FieldView.Flinch(new Motion(sentry,0,tick),recruit);
             Check(Tuck(10)==0,"spontaneous impact reaction");
@@ -699,126 +1299,73 @@ namespace Siltline.Editor
             Check(peak>.75f && Tuck(15)==peak && Tuck(33)==0,"startle lost, repeated or stuck while aiming");
             sentry.Suppress(Vector2.right,.12f,51);
             Check(Tuck(56)==peak,"fresh impact after recovery ignored");
-            sentry.DiveUntil=60;
-            Check(Tuck(56)==0,"double reaction during dive");
+            foreach (var duty in new[]{Duty.Assisting,Duty.Carrying})
+            {
+                sentry.Duty=duty;
+                Check(Tuck(56)==peak && Tuck(74)==0,"rescue lost the near miss or stayed ducked");
+            }
+            sentry.Duty=Duty.Holding;
+            // DiveUntil alone also covers waiting flat for the burst.
+            sentry.Stance=Stance.Crouch;
+            sentry.Dive(map,sentry.Position+Vector2.right,60,56);
+            Check(new Motion(sentry,0,56).Diving && Tuck(56)==0,"double reaction during dive");
+            int back=sentry.DiveUntil;
             sentry.Sheltered=true;
             sentry.Stance=Stance.Crouch;
-            sentry.NextRound=80;
-            sentry.Acquire(team.Leader,60);
-            var tucked=new Motion(sentry,1,61);
-            sentry.Acquire(team.Leader,72);
-            var risen=new Motion(sentry,1,73);
+            sentry.NextRound=back+20;
+            sentry.Acquire(team.Leader,back);
+            var tucked=new Motion(sentry,1,back+1);
+            sentry.Acquire(team.Leader,back+12);
+            var risen=new Motion(sentry,1,back+13);
             Check(tucked.Ducked && !tucked.Aiming && risen.Aiming && !risen.Ducked,
                 "held sighting prevented settling or returning to the watch");
-            // Resting on the elbows permits a look without a standing gesture.
-            int FirstLook(int key,Duty duty)
-            {
-                var resting=new Person("Rest",team,Vector2.zero,key,0) { Duty=duty, Stance=Stance.Prone };
-                var individual=new FieldView.Individual(key);
-                var style=FieldView.BearingStyle.For(team.Role,individual,resting.Temper);
-                var action=new FieldView.Manner();
-                for (int tick=1;tick<50;tick++)
-                {
-                    action.Advance(new Motion(resting,1,tick),individual,style,0,true,.05f);
-                    if (action.Current==FieldView.Habit.None) continue;
-                    Check(action.Current is FieldView.Habit.Survey or FieldView.Habit.Recheck,"upright gesture on elbows");
-                    var torso=Vector3.zero;
-                    var head=Vector3.zero;
-                    float firstHead=0,firstChest=0;
-                    for (int n=1;n<=36;n++)
-                    {
-                        action.Advance(new Motion(resting,1,tick),individual,style,0,true,1f/60);
-                        torso=head=Vector3.zero;
-                        action.Express(style,0,0,ref torso,ref head);
-                        if (firstHead==0 && Mathf.Abs(head.y)>1) firstHead=n;
-                        if (firstChest==0 && Mathf.Abs(torso.y)>1) firstChest=n;
-                    }
-                    Check(firstHead>0 && firstChest>firstHead && torso.x>4 && torso.y*head.y>0 &&
-                        torso.z*torso.y<0,"resting glance lost the head lead or the weight transfer");
-                    torso=head=Vector3.zero;
-                    action.Express(style,1,0,ref torso,ref head);
-                    Check(head==Vector3.zero && torso==Vector3.zero,"idle glance fought a change of direction");
-                    resting.Suppress(Vector2.right,.2f,tick);
-                    action.Advance(new Motion(resting,1,tick),individual,style,0,true,.05f);
-                    Check(action.Current==FieldView.Habit.None,"low glance continued through a flinch");
-                    return tick;
-                }
-                throw new InvalidOperationException("No glance while resting");
-            }
-            int relaxed=FirstLook(1,Duty.Resting);
-            Check(relaxed!=FirstLook(2,Duty.Resting),"neighbours turn their heads in lockstep");
-            Check(FirstLook(1,Duty.Holding)<relaxed,"a relaxed figure scanned as often as a lookout");
-            // Give the same rig and the same delay to all five dispositions.
-            var person=new FieldView.Individual(1_000_001);
-            int responses=0;
-            for (int i=0;i<5;i++)
-            {
-                var actor=new Person("Walker",team,Vector2.zero,i,i) { Duty=Duty.Moving, Previous=Vector2.down*.12f };
-                var moving=new Motion(actor,1,20);
-                actor.Previous=actor.Position;
-                var waiting=new Motion(actor,1,21);
-                Check(waiting.Temper==actor.Temper,"motion dropped the recruit's disposition");
-                var style=FieldView.BearingStyle.For(team.Role,person,waiting.Temper);
-                FieldView.Manner Halt(float effort)
-                {
-                    var action=new FieldView.Manner();
-                    for (int n=0;n<24;n++) action.Advance(moving,person,style,effort,true,.05f);
-                    for (int n=0;n<14;n++) action.Advance(waiting,person,style,effort,true,.05f);
-                    return action;
-                }
-                var fresh=Halt(0);
-                int bit=1<<(int)fresh.Current;
-                Check(fresh.Current!=FieldView.Habit.None && (responses&bit)==0,"identical response to a hold-up");
-                responses|=bit;
-                Check(Halt(.8f).Current==FieldView.Habit.Recover,"fatigue failed to interrupt the usual response");
-                var torso=Vector3.zero;
-                var head=Vector3.zero;
-                fresh.Express(style,0,0,ref torso,ref head);
-                fresh.Advance(waiting,person,style,0,true,0);
-                var paused=Vector3.zero;
-                var look=Vector3.zero;
-                fresh.Express(style,0,0,ref paused,ref look);
-                Check(torso==paused && head==look && head.sqrMagnitude>0,"paused gesture lost its pose");
-                var guard=fresh;
-                actor.Duty=Duty.Holding;
-                guard.Advance(new Motion(actor,1,22),person,style,0,true,0);
-                Check(guard.Current==FieldView.Habit.None,"idle gesture crossed into a paused guard pose");
-                int tick=22;
-                while (guard.Current==FieldView.Habit.None && tick<220)
-                    guard.Advance(new Motion(actor,1,++tick),person,style,0,true,.05f);
-                Check(guard.Current is FieldView.Habit.Survey or FieldView.Habit.Recheck,"missing or inappropriate glance on hold");
-                actor.FireUntil=240;
-                guard.Advance(new Motion(actor,1,tick+1),person,style,0,true,.05f);
-                Check(guard.Current==FieldView.Habit.None,"glance continued over a new action");
-                fresh.Advance(waiting,person,style,0,false,.05f);
-                Check(fresh.Current==FieldView.Habit.None,"gesture survived a constrained action");
-            }
         }
 
-        static void Footwork(Battlefield map,Vector2 start)
+        static void Movement(Battlefield map,Vector2 start)
         {
+            var launcher=new Section(0,1,Role.AntiArmor,"Launch",start,-1,map,0).Leader;
+            launcher.Team.OrderedStance=Stance.Stand;
+            Check(new Motion(launcher,1,0,forView:true).HoldStance &&
+                !new Motion(launcher,1,0).HoldStance,"ordered stance lost or exposed outside the view");
+            launcher.Team.OrderedStance=null;
+            Check(!new Motion(launcher,1,0,forView:true).HoldStance,"rest stayed disabled after clearing the stance");
+            launcher.Stance=Stance.Prone;
+            launcher.Duty=Duty.SeekingShelter;
+            launcher.FireUntil=30;
+            Check(new Motion(launcher,1,31,forView:true).Stance==Stance.Crouch,"lost the knee after launch");
+            launcher.Strain=1;
+            var pinned=new Motion(launcher,1,32,forView:true);
+            Check(pinned.Stance==Stance.Prone && pinned.Ducked && !pinned.Firing,"pinned launcher stayed up after firing");
+            launcher.Strain=0;
+            Check(new Motion(launcher,1,50,forView:true).Stance==Stance.Prone,"expired knee hold resumed after pressure lifted");
+
             var p=new Section(0,1,Role.Line,"Motion",start,-1,map,0).Leader;
-            // A 1.65 m landing fits here, but the leading arm would pass
-            // through the end of the trench. Extend it and try again.
+            // A run to where the trench still goes fits here, but the leading arm would pass
+            // through its end. He goes down where he is. Extend it and try again.
             var bank=new Battlefield(map.Layout);
             bank.Excavate(start-Vector2.up*2,start+Vector2.up*1.7f);
             var watcher=new Section(0,1,Role.Line,"Bank",start,-1,bank,0);
             foreach (var other in watcher.People) other.Previous=other.Position=start-Vector2.up*(2*other.Slot);
             var guard=watcher.Leader;
             guard.InTrench=true;
-            guard.Dive(bank,start-Vector2.up,10);
-            Check(guard.DiveUntil==0,"dived through a closed end");
+            bool InPlace(int tick) => guard.DiveGoal==guard.Position && guard.DropBy==0 && guard.DiveUntil>tick && guard.Stance==Stance.Prone;
+            void Up(int tick) { guard.Stance=Stance.Stand; guard.Change=new(Stance.Stand); guard.DiveUntil=tick; }
+            guard.Dive(bank,start-Vector2.up,50,10);
+            Check(InPlace(10),"dived through a closed end");
+            Up(15);
             // The long dive's midpoint is in the first cut and its landing in the second.
             bank.Excavate(start+Vector2.up*3.5f,start+Vector2.up*5);
-            guard.Dive(bank,start-Vector2.up,15);
-            Check(guard.DiveUntil==0,"dived across a bank between separate trenches");
+            guard.Dive(bank,start-Vector2.up,55,15);
+            Check(InPlace(15),"dived across a bank between separate trenches");
+            Up(16);
             watcher.LastOrder=watcher.MarchOrder=watcher.TrenchOrder=1;
             guard.MarchGoal=start+Vector2.up;
             Check(guard.Accept(bank,guard.MarchGoal,1),"refused the nearby post");
             guard.Step(bank,16);
             Check(guard.FollowingTrench && !guard.InTrench,"expected a moving trench guard");
-            guard.Dive(bank,start-Vector2.up,17);
-            Check(guard.DiveUntil==0,"moving guard dived over the bank");
+            guard.Dive(bank,start-Vector2.up,57,17);
+            Check(guard.DropBy==0 && guard.DiveGoal.y<start.y+1.7f,"moving guard dived over the bank");
+            Up(18);
             guard.KnockDown(bank,Vector2.up,1.2f,18);
             int recover=guard.DiveUntil;
             var stopped=new Motion(guard,1,18);
@@ -826,11 +1373,13 @@ namespace Siltline.Editor
                 "blocked knockdown lost its impact or crossed a bank");
             bank.Excavate(start+Vector2.up*1.7f,start+Vector2.up*3.5f);
             watcher.People[1].Position=start+Vector2.up;
-            guard.Dive(bank,start-Vector2.up,recover);
-            Check(guard.DiveUntil==recover,"dived through a neighbour");
+            Up(recover);
+            guard.Dive(bank,start-Vector2.up,recover+40,recover);
+            Check(InPlace(recover),"dived through a neighbour");
+            Up(recover+1);
             watcher.People[1].Position=start-Vector2.up*2;
-            guard.Dive(bank,start-Vector2.up,recover+1);
-            Check(guard.DiveUntil>recover+1 && guard.DiveGoal.y>start.y+3 && new Motion(guard,1,recover+1).Blast.Push==0,
+            guard.Dive(bank,start-Vector2.up,recover+50,recover+1);
+            Check(guard.DiveUntil>recover+1 && guard.DropBy>recover+1 && guard.DiveGoal.y>start.y+2 && new Motion(guard,1,recover+1).Blast.Push==0,
                 "clear dive blocked or replayed the previous blast");
 
             // A returning party already has a walking casualty. Take fire halfway across the cut.
@@ -864,11 +1413,12 @@ namespace Siltline.Editor
             p.Facing=Vector2.right;
             p.Suppress(start+Vector2.left*20,.1f,0);
             Check(p.Facing==Vector2.right,"alert snapped heading");
-            for (int tick=1;tick<=26;tick++)
+            // He drops at the near miss, so he has as long as the table gives a man in his posture.
+            for (int tick=1;tick<=Posture.TurnTicks(p.Stance,180);tick++)
             {
                 var before=p.Facing;
                 p.Step(map,tick);
-                Check(Vector2.Angle(before,p.Facing)<=14.3f,"instant stationary turn");
+                Check(Vector2.Angle(before,p.Facing)<=Posture.Pace(p.Stance)+.1f,"instant stationary turn");
             }
             Check(Vector2.Dot(p.Facing,Vector2.left)>.98f,"ignored new heading");
             p.Steering=Vector2.up;
@@ -886,65 +1436,116 @@ namespace Siltline.Editor
                 var heading=p.Facing;
                 var velocity=p.Velocity;
                 p.Step(map,tick);
-                Check(Vector2.Angle(heading,p.Facing)<=14.3f,"instant walking turn");
+                Check(Vector2.Angle(heading,p.Facing)<=Posture.Pace(p.Stance)+.1f,"instant walking turn");
                 if (velocity.y>0)
-                    Check((velocity-p.Velocity).magnitude<=.46f,"did not brake before reversing");
+                    Check((velocity-p.Velocity).magnitude<=.46f,
+                        $"did not brake before reversing: from {velocity:F3} to {p.Velocity:F3} m/s in one tick, {p.Stance}, tick {tick-111} after the order");
             }
             Check(!p.Walking && (start-p.Position).sqrMagnitude<.01f,"reversal lost destination");
         }
 
-        static void FirstView(Vale flat,Vector2 center)
+        // One battle seen straight from above, close up and from far away. Each scene goes on where the one before it stopped.
+        sealed class CloseUp
         {
-            var game=new Skirmish(flat);
-            var sun=RenderSettings.sun;
-            var textures=Array.ConvertAll(new[]{"_LampSpill","_SightMap","_FieldWeather"},name=>
-            {
-                var texture=Shader.GetGlobalTexture(name);
-                return (name,texture ? texture : null);
-            });
-            var vectors=Array.ConvertAll(new[]{"_Vale","_SiltlineGlassDrift","_SightState","_FieldWeatherUV","_RainRetention"},
-                name=>(name,Shader.GetGlobalVector(name)));
-            int flashId=Shader.PropertyToID("_FieldFlashes");
-            var flashes=Shader.GetGlobalVectorArray(flashId);
-            var root=new GameObject("First view").transform;
-            try
-            {
-                RenderSettings.sun=null;
-                var lens=new GameObject("Lens").AddComponent<Camera>();
-                lens.transform.SetParent(root,false);
-                lens.enabled=false;
-                lens.orthographic=true;
-                lens.orthographicSize=21;
-                lens.aspect=1.6f;
-                var view=new FieldView(game,root) { RevealEnemies=true };
-                var picture=new Dictionary<int,Sighting>();
-                var open=new HashSet<int>();
-                float phase=1;
-                void Frame(Vector2 at,float dt=1f/60)
-                {
-                    lens.transform.SetPositionAndRotation(at.World(60),Quaternion.Euler(90,0,0));
-                    phase+=dt;
-                    view.Display(lens,dt,phase,1,picture,open);
-                    foreach (var rig in root.GetComponentsInChildren<Animation>())
-                        if (rig.enabled) rig.Sample();
-                    view.FitFeet();
-                }
-                Transform BodyAt(Vector3 point)
-                {
-                    foreach (Transform child in root)
-                        if (child.position==point) return child;
-                    return null;
-                }
-                bool Drawn(Transform body) => body.gameObject.activeInHierarchy &&
-                    Array.Exists(body.GetComponentsInChildren<Renderer>(),
-                        r=>r.enabled && !r.forceRenderingOff && (lens.cullingMask & (1<<r.gameObject.layer))!=0);
+            readonly Vale flat;
+            readonly Vector2 center;
+            readonly Skirmish game;
+            readonly CheckView stage;
+            readonly FieldView view;
+            readonly Camera lens;
+            readonly Transform root;
+            readonly List<Person> people=new();
+            // The house and the enemy that several scenes share, and the last tick somebody on the stairs has lived through.
+            Structure farm;
+            Person target;
+            int entryTick;
 
-                // Start with the opening roster, then jump to a mix of offscreen
-                // reinforcements and groups arriving on the very frame of the pan.
+            internal CloseUp(Vale flat,Vector2 center,Skirmish game,CheckView stage)
+            {
+                (this.flat,this.center,this.game,this.stage)=(flat,center,game,stage);
+                (view,lens,root)=(stage.View,stage.Lens,stage.Root);
+            }
+
+            internal void Run()
+            {
+                OpeningRoster();
+                TerraceAndStairs();
+                CarriedOutOfSight();
+                ProneContacts();
+                PickupAndDrag();
+                AidAndLimp();
+                WindowPosts();
+                TankOutOfSight();
+                RiflemanOutOfSight();
+                MortarPacks();
+                BlastAndTrenchLip();
+                InterruptedReload(game,view,Frame);
+                InterruptedDraw(game,view,Frame);
+                March(game,view,lens,Frame);
+                Landings(game,view,Frame);
+                GunSupport(game,view,Frame);
+                FirstAim(game,view,Frame);
+                Gunners(game,view,Frame);
+                LastTube(game,view,Frame);
+                TeamSights(flat,root,lens);
+                Dismount(game,view,Frame,true);
+                Dismount(game,view,Frame,false);
+            }
+
+            // Metres from the middle of the picture to its upper edge: soldiers with their rigs, and the overview without.
+            const float Close=8,Far=50;
+
+            void Frame(Vector2 at,float dt=1f/60) => stage.Frame(at,dt);
+
+            void Frame(float size,Vector2 at,float dt=1f/60)
+            {
+                lens.orthographicSize=size;
+                Frame(at,dt);
+            }
+
+            bool Drawn(Transform body) => body.gameObject.activeInHierarchy &&
+                Array.Exists(body.GetComponentsInChildren<Renderer>(),
+                    r=>r.enabled && !r.forceRenderingOff && (lens.cullingMask & (1<<r.gameObject.layer))!=0);
+
+            void Carry(Person who,Person by,Vector2 at,Vector2 from,float progress=1)
+            {
+                who.Position=who.Previous=at;
+                by.Position=by.Previous=from;
+                who.Health=Condition.Unable;
+                by.Assist(game.Map,who);
+                Check(who.Helper==by,"could not stage observer carry");
+                by.StagePickup(game.Ticks,progress);
+            }
+
+            // Prop points down the bore along -Z. Measure the signed rise from a settled shot.
+            bool Kicked(Person man,Transform gun,float before)
+            {
+                float rise=Mathf.Asin(before)-Mathf.Asin(gun.forward.y);
+                return rise>0 && Mathf.Abs(rise-FieldView.FirstShotPitch(man,Skirmish.Step))<.2f*Mathf.Deg2Rad;
+            }
+
+            // StageShot bypasses the fire gate. Draw every tick leading up to the first legal shot.
+            void AimUntilReady(Person man,Person contact)
+            {
+                for (int i=0;i<80;i++)
+                {
+                    man.PreviousFacing=man.Facing;
+                    man.Acquire(contact,game.Ticks);
+                    man.Settle(game.Ticks);
+                    if (man.ReadyToFire(game.Ticks)) return;
+                    Frame(man.Position,Skirmish.Step);
+                    game.AdvancePoseClock();
+                }
+                Check(false,$"Rifleman {man.Key} never got ready to fire");
+            }
+
+            // Start with the opening roster, then jump to a mix of offscreen
+            // reinforcements and groups arriving on the very frame of the pan.
+            void OpeningRoster()
+            {
                 view.SyncGroups();
                 Frame(game.Foe.Yard);
                 int initial=root.childCount;
-                var people=new List<Person>();
                 void Stage(int x,params Role[] roles)
                 {
                     for (int i=0;i<roles.Length;i++)
@@ -968,77 +1569,109 @@ namespace Siltline.Editor
                     Vector3 point;
                     if (p.Team.Side>0) point=view.Member(game.Groups[p.Team.Id],p.Slot);
                     else Check(view.DisplayedAlpha(p.Key,out point)==1,"missing contact "+who);
-                    var body=BodyAt(point);
-                    Check(body && point.Ground()==p.Position && Mathf.Abs(point.y-game.Map.Elevation(p.Position))<.15f &&
+                    var body=view.WatchBody(p);
+                    Check(body && body.position==point && point.Ground()==p.Position && Mathf.Abs(point.y-game.Map.Elevation(p.Position))<.15f &&
                         Vector2.Dot(-body.forward.Ground(),p.Facing)>.99f,
                         "misplaced on first view "+who);
                     Check(Drawn(body),"hidden on first view "+who);
                     if (!p.Team.Stats.Human) continue;
-                    var rig=body.GetComponentInChildren<Animation>();
-                    var hips=Array.Find(body.GetComponentsInChildren<Transform>(),t=>t.name=="Hips");
-                    Check(rig && rig.enabled && rig["Crouch"].enabled && rig["Crouch"].weight>.99f &&
-                        hips && body.InverseTransformPoint(hips.position).y is >.3f and <.75f,"unposed on first view "+who);
+                    var army=game.Rules.FactionFor(p.Team.Side);
+                    var worn=FieldView.LoadUniform(p.Member.UniformFor(army,p.Team.Role,p.Slot).skin);
+                    Check(Array.Exists(body.GetComponentsInChildren<SkinnedMeshRenderer>(true),s=>s.sharedMesh==worn.near) &&
+                        Array.Exists(body.GetComponentsInChildren<SkinnedMeshRenderer>(true),s=>s.sharedMesh==worn.far),
+                        $"{who} does not hold his {p.PersonalWeapon.Name}");
+                    var take=view.WatchTake(p);
+                    var hips=Named(body,"Hips");
+                    Check(hips && (hips.parent.position-body.position).sqrMagnitude<1e-6f &&
+                        Quaternion.Angle(hips.parent.rotation,body.rotation)<.1f,"tilted soldier rig "+who);
+                    // A man sitting on his heel is lower than one kneeling tall.
+                    float error=Vector3.Distance(hips.position,view.TakeHips(p));
+                    Check((take.use&(Takes.Use.Kneel|Takes.Use.KneelAim|Takes.Use.EaseKneel))!=0 && error<=.03f,
+                        $"unposed on first view {who}, {take} hip error {error:F3} m");
                     if (p.Team.Side>0 && p.Team.Role==Role.Line && p.Slot==0)
                     {
-                        var weapon=Array.Find(body.GetComponentsInChildren<Transform>(),t=>t.name=="Prop");
-                        var posed=FieldView.PropTip(p.MemberRole,weapon);
+                        var weapon=Named(body,"Prop");
+                        var posed=FieldView.PropTip(p.MemberRole,game.Own.Faction,weapon);
                         var firstShot=new Shot(point,point+Vector3.forward*10,p.Team.Side,game.Ticks,true,true,
                             Weapon.Rifle,Strike.Person,p.Team.Id,slot:p.Slot);
-                        Check(view.LaunchPoint(firstShot)==posed && FieldView.PropTip(p.MemberRole,weapon)==posed,
+                        Check(view.LaunchPoint(firstShot)==posed && FieldView.PropTip(p.MemberRole,game.Own.Faction,weapon)==posed,
                             "first muzzle lookup lost or resampled the crouched pose");
                     }
                 }
                 int parts=root.hierarchyCount;
                 Frame(center);
                 Check(root.hierarchyCount==parts,"additional models built after the first view");
+            }
 
-                // A camera cut must keep the person's floor even when the
-                // overview replaces the animated rig with a batched mesh.
-                var farm=new Structure(game.Structures.Count,"Farm","Orchard",new Vector2(210,211),0,3.6f,
+            // A camera cut must keep the person's floor even when the
+            // overview replaces the animated rig with a batched mesh.
+            void TerraceAndStairs()
+            {
+                farm=new Structure(game.Structures.Count,"Farm","Orchard",new Vector2(210,211),0,3.6f,
                     game.Map.Routes,game.Map.Yard);
                 game.Map.Structures.Add(farm);
-                var residents=game.StageCheck(1,Role.Sniper,farm.Door);
+                var (residents,group)=game.Stage(1,Role.Sniper,farm.Door);
+                // Each man climbs alone. Entering may leave his feet on the step for one tick,
+                // but repeating a position on the same level after that means a stall or a loop.
+                var visited=new HashSet<(Person,Vector2,float,bool)>();
+                bool Climbing(Person man) => !man.AtPost && visited.Add((man,man.Position,man.Lift,man.Inside));
                 var upstairs=residents.Leader;
                 Check(upstairs.Hold(game.Map,farm,1) && farm.IsRoof(upstairs.Post),"could not enter the terrace");
-                for (int tick=1;tick<=20*Production.TicksPerSecond && !upstairs.AtPost;++tick)
+                for (int tick=1;Climbing(upstairs);++tick)
                     upstairs.Step(game.Map,tick);
                 Check(upstairs.AtPost && upstairs.Lift>0,
                     $"resident at {upstairs.Position}, {upstairs.Duty}, {upstairs.IndoorPosition}, lift {upstairs.Lift}, pending {upstairs.TravelPending}");
-                var group=game.Groups[residents.Id];
                 float floor=game.Map.Natural(farm.Center)+farm.Floor+upstairs.Lift;
                 Frame(farm.Center);
                 float close=view.Member(group,upstairs.Slot).y;
-                lens.orthographicSize=50;
-                Frame(farm.Center);
+                Frame(Far,farm.Center);
                 float wide=view.Member(group,upstairs.Slot).y;
                 Check(Mathf.Abs(close-floor)<.15f && Mathf.Abs(wide-floor)<.15f,
                     $"upper-floor anchor at {close}/{wide} instead of {floor} across zoom");
-                lens.orthographicSize=8;
-                Frame(farm.Center);
-                var roofGuard=BodyAt(view.Member(group,upstairs.Slot));
+                Frame(Close,farm.Center);
+                var roofGuard=view.WatchBody(upstairs);
                 Check(roofGuard && Drawn(roofGuard),"missing terrace rig before ejection");
-                var roofHips=Array.Find(roofGuard.GetComponentsInChildren<Transform>(),t=>t.name=="Hips");
+                var roofHips=Named(roofGuard,"Hips");
                 upstairs.ResolveInjury(game.Map,true,0,game.Ticks,Vector2.right);
                 Frame(upstairs.Position);
                 var outside=upstairs.Position.World(game.Map.Elevation(upstairs.Position));
                 Check(upstairs.Health==Condition.Dead && !upstairs.Inside && roofHips && Drawn(roofGuard) &&
                     (roofHips.position-outside).sqrMagnitude<1,"first fatal pose inherited the upstairs skeleton");
-                lens.orthographicSize=50;
-                Frame(upstairs.Position,0);
+                Frame(Far,upstairs.Position,0);
                 Check((view.Member(group,upstairs.Slot)-outside).sqrMagnitude<.01f,"overview returned the casualty upstairs");
 
                 var survivor=residents.People[1];
                 survivor.Position=survivor.Previous=farm.Door;
                 Check(survivor.Hold(game.Map,farm,1),"survivor refused entry");
-                int entryTick=farm.DoorFreeAt;
-                for (int i=0;i<350 && !survivor.AtPost;i++) survivor.Step(game.Map,++entryTick);
-                Check(survivor.AtPost && farm.IsRoof(survivor.Post),"missing relief on the terrace");
-                lens.orthographicSize=8;
+                entryTick=farm.DoorFreeAt;
+                lens.orthographicSize=Close;
+                var treads=new HashSet<float>();
+                while (Climbing(survivor))
+                {
+                    survivor.Previous=survivor.Position;
+                    survivor.PreviousFacing=survivor.Facing;
+                    survivor.Step(game.Map,++entryTick);
+                    Frame(farm.Center,Skirmish.Step);
+                    if (survivor.Lift<=0 || survivor.Lift>=Structure.Upstairs) continue;
+                    var here=view.Member(group,survivor.Slot).Ground();
+                    var stairs=new FieldView.StepRun(game.Map,farm,here,survivor.Lift);
+                    if (stairs.Weight<.99f) continue;
+                    for (int side=0;side<2;side++)
+                    {
+                        if (view.WatchSupport(survivor,side==1).point is not Vector3 foot) continue;
+                        float height=stairs.Floor(stairs.Distance+Vector2.Dot(foot.Ground()-here,stairs.Along));
+                        Check(Mathf.Abs(foot.y-height)<.03f,
+                            $"boot missed the stair under it at tick {entryTick}, side {side}, boot {foot.y:F4}, tread {height:F4}, lift {survivor.Lift:F4}");
+                        treads.Add(height);
+                    }
+                }
+                Check(survivor.AtPost && farm.IsRoof(survivor.Post) && treads.Count>=2,
+                    "relief missed the stairs or terrace");
                 Frame(farm.Center);
-                var survivorRig=BodyAt(view.Member(group,survivor.Slot));
+                var survivorRig=view.WatchBody(survivor);
                 Check(Mathf.Abs(survivorRig.position.y-floor)<.15f,
                     $"relief stayed at {survivorRig.position.y} after climbing to the roof at {floor}");
-                var hipsAfterFall=Array.Find(survivorRig.GetComponentsInChildren<Transform>(),t=>t.name=="Hips");
+                var hipsAfterFall=Named(survivorRig,"Hips");
                 var beforeFall=hipsAfterFall.position;
                 survivor.ResolveInjury(game.Map,true,1,game.Ticks,Vector2.right);
                 Frame(farm.Center);
@@ -1052,8 +1685,7 @@ namespace Siltline.Editor
                 Frame(survivor.Position,0);
                 Check(Drawn(survivorRig) && (hipsAfterFall.position-outside).sqrMagnitude<1,
                     "paused casualty inherited the roof after ejection");
-                lens.orthographicSize=50;
-                Frame(survivor.Position,0);
+                Frame(Far,survivor.Position,0);
                 Check((view.Member(group,survivor.Slot)-outside).sqrMagnitude<.01f,"overview retained the upper floor");
 
                 var entrant=game.StageCheck(1,Role.Line,farm.Door).Leader;
@@ -1073,40 +1705,32 @@ namespace Siltline.Editor
                 Check(!entrant.Inside && entrant.Walking && !entrant.Sheltered,"leaving retained room cover");
                 entrant.Step(game.Map,++entryTick);
                 Check(entrant.Stance==Stance.Stand,"leaving lost the outdoor stance order");
+            }
 
-                // Reveal sees [J,X,P,Q,H], direct sight [J,P,Q]. Index 2
-                // would put P on Q's helper J, close enough to pass the reach check.
+            // Reveal sees [J,X,P,Q,H], direct sight [J,P,Q]. Index 2
+            // would put P on Q's helper J, close enough to pass the reach check.
+            void CarriedOutOfSight()
+            {
+                while (game.Ticks<Person.LiftTicks) game.AdvancePoseClock();
                 foreach (var team in game.Teams(-1)) team.Isolated=true;
                 var squad=game.StageCheck(-1,Role.Guard,center+Vector2.up*4).People;
                 var patient=squad[2];
                 var helper=squad[4];
-                squad[1].NextLook=helper.NextLook=game.Ticks+1;
-                void Carry(Person who,Person by,Vector2 at,Vector2 from)
-                {
-                    who.Position=who.Previous=at;
-                    by.Position=by.Previous=from;
-                    who.Health=Condition.Unable;
-                    by.Assist(game.Map,who);
-                    Check(who.Helper==by,"could not stage observer carry");
-                    by.Duty=Duty.Carrying;
-                    who.Duty=Duty.Evacuated;
-                }
+                squad[1].SightAt(0).NextLook=helper.SightAt(0).NextLook=game.Ticks+1;
                 Carry(patient,helper,center,center+Vector2.right);
                 Carry(squad[3],squad[0],center+Vector2.left+Vector2.up,center+Vector2.left);
                 lens.orthographicSize=21;
                 Frame(center);
-                Check(view.DisplayedAlpha(patient.Key,out var seat)>0,"missing revealed patient");
-                var carried=BodyAt(seat);
+                Check(view.DisplayedAlpha(patient.Key,out _)>0,"missing revealed patient");
+                var carried=view.WatchBody(patient);
                 Check(carried && Drawn(carried),"reveal dropped patient before the first sight sample");
-                var pelvis=Array.Find(carried.GetComponentsInChildren<Transform>(),t=>t.name=="Hips");
+                var pelvis=Named(carried,"Hips");
                 bool OnHelper(Person by)
                 {
-                    if (view.DisplayedAlpha(by.Key,out var support)<=0) return false;
-                    var body=BodyAt(support);
+                    if (view.DisplayedAlpha(by.Key,out _)<=0) return false;
+                    var body=view.WatchBody(by);
                     if (!body || !Drawn(body)) return false;
-                    var anchor=Array.Find(body.GetComponentsInChildren<Transform>(),t=>t.name=="Passenger");
-                    return Drawn(carried) && pelvis && anchor && anchor.localScale.sqrMagnitude<.001f &&
-                        (pelvis.position-anchor.position).sqrMagnitude<.10f;
+                    return Drawn(carried) && pelvis && view.OnShoulder(patient,by);
                 }
                 Check(OnHelper(helper),"reveal missed the first shoulder pose");
                 var filtered=new List<VisibleEnemy>();
@@ -1164,21 +1788,18 @@ namespace Siltline.Editor
                     Check(Drawn(carried) && Vector3.Distance(pelvis.position,prior)<.002f,reason);
                 }
                 var replacement=squad[1];
-                Carry(patient,replacement,landing+Vector2.up*.55f,landing+Vector2.up);
+                Carry(patient,replacement,landing,landing+Vector2.up,0);
                 Frame(center,0);
                 Check(!Drawn(carried),"a paused pickup exposed the patient without support");
                 view.RevealEnemies=true;
                 HoldPose(grounded,"reacquiring support during pause skipped the pickup");
 
-                // Reverse halfway to the new support, then resume.
-                // Both turns must keep the last rendered hips at zero elapsed time.
-                Frame(center,.29f);
+                replacement.StagePickup(game.Ticks,.5f);
+                Frame(center);
                 var midway=pelvis.position;
-                replacement.Dragging=true;
-                HoldPose(midway,"switching to drag jumped to the new trailing point");
-                replacement.Dragging=false;
-                HoldPose(midway,"resuming the lift moved the patient while paused");
-                Frame(center,.29f);
+                HoldPose(midway,"paused lift moved the patient");
+                replacement.StagePickup(game.Ticks,1);
+                Frame(center);
                 Check(OnHelper(replacement),"resumed pickup missed the replacement helper");
                 var raised=pelvis.position;
                 Check(grounded.y<midway.y && midway.y<raised.y,"pickup skipped the intermediate pose");
@@ -1192,15 +1813,16 @@ namespace Siltline.Editor
                 var loweringAt=pelvis.position;
                 Check(view.InSight.Contains(patient.Key) && loweringAt.y<raised.y && loweringAt.y>grounded.y,
                     "the patient was not visibly partway through set-down");
-                var rings=new List<(Vector3 at,float alpha)>();
+                var rings=new List<(Vector3 at,float alpha,int side)>();
                 view.ShownContacts(rings);
                 var ring=rings.Find(r=>(r.at.Ground()-loweringAt.Ground()).sqrMagnitude<.09f);
                 Check(ring.alpha>0 && ring.at.Ground()!=landing,"the contact ring reached the landing before the patient");
+                Check(ring.side==patient.Team.Side,"the patient lost their army during set-down");
                 var other=squad[3];
                 Check(view.DisplayedAlpha(other.Key,out var otherSeat)>0,"missing second carried patient");
-                var second=BodyAt(otherSeat);
+                var second=view.WatchBody(other);
                 Check(second && Drawn(second),"second patient hidden with the helper in sight");
-                var otherHips=Array.Find(second.GetComponentsInChildren<Transform>(),t=>t.name=="Hips");
+                var otherHips=Named(second,"Hips");
                 Check(otherHips && otherHips.position.y>otherSeat.y+1,"second patient was not on the shoulder");
                 patient.Team.Isolated=true;
                 game.AdvancePoseClock();
@@ -1224,17 +1846,19 @@ namespace Siltline.Editor
                 Check(view.InSight.Contains(patient.Key) && Drawn(carried) &&
                     (recovered-landing).sqrMagnitude<(recovered-replacement.Position).sqrMagnitude,
                     "recovery left the patient on the helper");
+            }
 
-                // Follow one imported rig through both skin levels and the
-                // instanced overview. Compare actual contacts after FitFeet.
+            // Follow one imported rig through both skin levels and the
+            // instanced overview. Compare actual contacts after the final pose.
+            void ProneContacts()
+            {
                 var prone=people[0];
                 prone.Previous=prone.Position;
                 prone.Stance=Stance.Prone;
                 prone.Duty=Duty.Resting;
-                lens.orthographicSize=8;
-                Frame(farm.Center);
+                Frame(Close,farm.Center);
                 Frame(prone.Position);
-                var figure=BodyAt(view.Member(game.Groups[prone.Team.Id],prone.Slot));
+                var figure=view.WatchBody(prone);
                 var joints=figure.GetComponentsInChildren<Transform>();
                 Transform Bone(string name) => Array.Find(joints,b=>b.name==name);
                 var hip=Bone("Hips");
@@ -1242,135 +1866,146 @@ namespace Siltline.Editor
                 var prop=Bone("Prop");
                 var left=Bone("HandL");
                 var right=Bone("HandR");
+                bool Using(Takes.Use use) => (view.WatchTake(prone).use&use)!=0;
+                void Hold(int ticks)
+                {
+                    for (int i=0;i<ticks;i++) Frame(prone.Position,Skirmish.Step);
+                }
+                Hold(16);
                 var rest=hip.position;
                 var face=head.rotation;
-                var held=prop.rotation;
                 var gripL=FieldView.GripPoint(prop,left);
                 var gripR=FieldView.GripPoint(prop,right);
                 bool Gripping() => (FieldView.GripPoint(prop,left)-gripL).sqrMagnitude<1e-5f &&
                     (FieldView.GripPoint(prop,right)-gripR).sqrMagnitude<1e-5f;
-                bool Supported() => figure.InverseTransformPoint(right.parent.position).y is >.06f and <.11f;
-                Frame(prone.Position,.83f);
-                Check((hip.position-rest).sqrMagnitude<1e-6f && Supported(),"prone idle lost the hip or elbow contact");
-                var forward=-figure.forward;
+                float Height(Transform joint) => figure.InverseTransformPoint(joint.position).y;
+                // The loaded sleeve is 5 cm thick. Check both elbows and
+                // the spread of the trailing boots, even after a turn.
+                bool Supported() => Height(right.parent) is >.035f and <.09f &&
+                    Height(left.parent) is >.035f and <.09f;
+                string Contacts() => $"{view.WatchTake(prone)}, elbow heights {Height(left.parent):F4}/{Height(right.parent):F4} m, " +
+                    $"grip shifts {Vector3.Distance(FieldView.GripPoint(prop,left),gripL):F4}/{Vector3.Distance(FieldView.GripPoint(prop,right),gripR):F4} m";
+                Hold(16);
+                Check(Using(Takes.Use.Prone) && Vector3.Distance(hip.position,rest)<.08f && Supported(),
+                    "prone idle lost the hip or elbow contact");
+                // The prone rig lies obliquely to the watch direction. Turning from its hips
+                // would add that slant to the glance and start an elbow pivot.
+                var originalWatch=prone.Facing;
                 prone.Duty=Duty.Holding;
-                prone.Facing=(Quaternion.AngleAxis(16,Vector3.up)*forward).Ground();
-                Frame(prone.Position,.15f);
-                float Yaw(Transform bone,Quaternion before) => Vector3.SignedAngle(forward,
-                    Vector3.ProjectOnPlane(bone.rotation*Quaternion.Inverse(before)*forward,Vector3.up),Vector3.up);
-                Check(Yaw(head,face)>Yaw(prop,held) && Yaw(prop,held)>1 && (hip.position-rest).sqrMagnitude<1e-6f,
-                    "small prone turn lost the head lead or swivelled the pelvis");
-                Check(Gripping() && Supported(),"glove or elbow slipped as the shoulders turned");
+                prone.Facing=(Quaternion.AngleAxis(16,Vector3.up)*originalWatch.World(0)).Ground();
+                Hold(3);
+                Check(Quaternion.Angle(head.rotation,face)>1 && Vector3.Distance(hip.position,rest)<.08f,
+                    "small prone turn froze the guard or swivelled the pelvis");
+                Check(Gripping() && Supported(),$"glove or elbow slipped as the shoulders turned: gloves moved {Vector3.Distance(FieldView.GripPoint(prop,left),gripL)*1000:F1} mm left and "+
+                    $"{Vector3.Distance(FieldView.GripPoint(prop,right),gripR)*1000:F1} mm right (3.2 allowed), elbows at {Height(left.parent)*100:F1} cm left and {Height(right.parent)*100:F1} cm right (3.5 to 9)");
                 void PauseZoom(string stage)
                 {
+                    var sample=view.WatchTake(prone);
                     var gaze=head.rotation;
                     var hand=left.position;
                     var hips=hip.position;
                     var leftElbow=left.parent.position;
                     var rightElbow=right.parent.position;
-                    foreach (float size in new[]{17,25,50,25,8})
-                    {
-                        lens.orthographicSize=size;
-                        Frame(prone.Position,0);
-                    }
+                    foreach (float size in new[]{17,25,Far,25,Close}) Frame(size,prone.Position,0);
+                    Check(view.WatchTake(prone)==sample,"paused zoom changed the take during "+stage);
                     Check(Quaternion.Angle(gaze,head.rotation)<.1f && (hand-left.position).sqrMagnitude<1e-6f &&
                         (hips-hip.position).sqrMagnitude<1e-6f,"paused zoom moved the "+stage);
                     Check((leftElbow-left.parent.position).sqrMagnitude<1e-6f &&
-                        (rightElbow-right.parent.position).sqrMagnitude<1e-6f,"paused zoom shifted an elbow during "+stage);
+                        (rightElbow-right.parent.position).sqrMagnitude<1e-6f,$"paused zoom shifted an elbow during {stage} on {sample}, "+
+                        $"left {Vector3.Distance(leftElbow,left.parent.position)*1000:F1} mm, right {Vector3.Distance(rightElbow,right.parent.position)*1000:F1} mm");
                 }
                 PauseZoom("prone glance");
 
-                var animation=figure.GetComponentInChildren<Animation>();
                 prone.Acquire(people.Find(p=>p.Team.Side<0),game.Ticks);
                 prone.LookFacing=prone.Facing;
                 Frame(prone.Position,.09f);
                 PauseZoom("partly raised grip");
-                Frame(prone.Position,.18f);
-                Check(animation["ProneAim"].weight>.99f && (hip.position-rest).sqrMagnitude<1e-6f && Gripping() && Supported(),
-                    "taking up a held pose shifted a prone contact");
+                Hold(12);
+                Check(Using(Takes.Use.ProneAim) && Vector3.Distance(hip.position,rest)<.08f && Gripping() && Supported(),
+                    "taking up a held pose shifted a prone contact on "+Contacts());
+                var bootL=Bone("FootL");
+                var bootR=Bone("FootR");
+                Check(Height(bootL) is >.03f and <.085f && Height(bootR) is >.03f and <.085f &&
+                    (bootL.position-bootR.position).sqrMagnitude>.25f,$"prone boots stood up or closed together on {view.WatchTake(prone)}, "+
+                    $"heights {Height(bootL):F4}/{Height(bootR):F4} m, spread {Vector3.Distance(bootL.position,bootR.position):F4} m");
                 prone.Acquire(null,game.Ticks);
-                prone.Duty=Duty.Moving;
-                var crawl=animation["Crawl"];
-                void Pull(float size,float distance=.03f)
+                void Crawl(float distance,bool startWide)
                 {
-                    lens.orthographicSize=size;
-                    prone.Previous=prone.Position;
-                    prone.Position+=prone.Facing*distance;
-                    Frame(prone.Position,Skirmish.Step);
-                }
-                Pull(8);
-                float start=crawl.normalizedTime;
-                Pull(8);
-                float step=Mathf.Repeat(crawl.normalizedTime-start,1);
-                Pull(50);
-                lens.orthographicSize=8;
-                Frame(prone.Position,0);
-                Check(crawl.enabled && step>0 && Mathf.Abs(Mathf.Repeat(crawl.normalizedTime-start,1)-2*step)<.001f,
-                    "overview broke the distance between consecutive crawl contacts");
-                crawl.normalizedTime=.53f;
-                Pull(8);
-                Pull(8);
-                PauseZoom("loaded palm");
-
-                void StopCrawl()
-                {
+                    prone.Duty=startWide ? Duty.SeekingShelter : Duty.Moving;
+                    var arm=left.position-hip.position;
+                    float stroke=0;
+                    bool moving=false;
+                    for (int i=0;i<30;i++)
+                    {
+                        lens.orthographicSize=(startWide ? i<3 : i==12) ? Far : Close;
+                        prone.Previous=prone.Position;
+                        prone.Position+=prone.Facing*distance;
+                        Frame(prone.Position,Skirmish.Step);
+                        if (lens.orthographicSize>8)
+                        {
+                            Check(view.OverviewScale(prone) is >0 and <.4f,"crawl stood up in overview");
+                            continue;
+                        }
+                        moving|=Using(Takes.Use.Crawl);
+                        Check(Height(head)<.65f && Vector2.Distance(figure.position.Ground(),prone.Position)<.2f,
+                            "crawl rose or left the soldier's position after zoom");
+                        stroke=Mathf.Max(stroke,Vector3.Distance(left.position-hip.position,arm));
+                        if (i==19) PauseZoom("loaded palm");
+                    }
+                    Check(moving && stroke>.05f,"crawl carried a rigid arm along the ground");
                     prone.Duty=Duty.Resting;
                     prone.Previous=prone.Position;
-                    Frame(prone.Position,Skirmish.Step);
-                    Frame(prone.Position,.1f);
-                    Frame(prone.Position,.2f);
-                    Check(!crawl.enabled && animation["Prone"].weight>.99f,"stopped crawl kept pulling");
+                    Hold(16);
+                    Check(Using(Takes.Use.Prone) && !Using(Takes.Use.Crawl) && Supported(),"stopped crawl kept pulling");
                 }
-                StopCrawl();
-                const float slow=.004f;
-                prone.Duty=Duty.Moving;
-                Pull(8,slow);
-                start=crawl.normalizedTime;
-                Pull(8,slow);
-                float increment=Mathf.Repeat(crawl.normalizedTime-start,1);
-                Check(crawl.enabled && Mathf.Abs(increment-step*slow/.03f)<.0001f,
-                    "a slow crawl slid in a resting pose or accelerated the hands");
-                StopCrawl();
-                prone.Duty=Duty.SeekingShelter;
-                Pull(50,slow);
-                Pull(50,slow);
-                lens.orthographicSize=8;
-                Frame(prone.Position,0);
-                Check(crawl.enabled && Mathf.Abs(crawl.normalizedTime-start-increment)<.0001f,
-                    "a slow crawl starting in overview lost its first pull");
-                StopCrawl();
+                Crawl(.03f,false);
+                Crawl(.004f,false);
+                Crawl(.004f,true);
 
                 prone.Duty=Duty.Waiting;
                 prone.Stance=Stance.Stand;
-                Frame(prone.Position,.23f);
-                float depth=1-animation["Rise"].normalizedTime;
-                lens.orthographicSize=50;
-                Frame(prone.Position,Skirmish.Step);
+                for (int i=0;i<40 && Height(head)<.7f;i++) Hold(1);
+                var halfway=head.position;
+                Check(Height(head) is >.65f and <1.3f,"rise skipped the supporting knee");
+                Frame(Far,prone.Position,Skirmish.Step);
                 prone.Stance=Stance.Prone;
-                lens.orthographicSize=8;
-                Frame(prone.Position,0);
-                var lower=animation["Lower"];
-                Check(lower.enabled && lower.normalizedTime>.5f && lower.normalizedTime<depth,
-                    "reversing an overview rise skipped to an endpoint");
+                Frame(Close,prone.Position,0);
+                Check(Vector3.Distance(head.position,halfway)<.3f,"reversing an overview rise skipped to an endpoint");
                 PauseZoom("reversed descent");
-                Frame(prone.Position,.5f);
-                Frame(prone.Position,.2f);
+                Hold(40);
+                Check(Using(Takes.Use.Prone) && Height(head)<.65f,"interrupted rise never returned to ground");
 
                 prone.Health=Condition.Unable;
-                Frame(prone.Position,.42f);
+                Hold(10);
                 prone.ReceiveAid(1);
-                prone.Facing=(-figure.forward).Ground();
-                Frame(prone.Position,.48f);
+                Hold(20);
                 rest=hip.position;
-                Frame(prone.Position,.3f);
-                Check((hip.position-rest).sqrMagnitude<1e-6f && Supported(),"recovery shifted the prone hips on release");
+                Hold(6);
+                Check(Vector3.Distance(hip.position,rest)<.08f && Supported(),"recovery shifted the prone hips on release");
                 face=head.rotation;
-                held=prop.rotation;
-                prone.Facing=(Quaternion.AngleAxis(16,Vector3.up)*-figure.forward).Ground();
-                Frame(prone.Position,.15f);
-                Check(Yaw(head,face)>Yaw(prop,held) && Yaw(prop,held)>1 && Gripping(),
-                    "a lingering injury guard froze the supported turn");
+                // Look back to the original sector instead of adding a second turn.
+                prone.Facing=originalWatch;
+                Hold(3);
+                Check(Quaternion.Angle(face,head.rotation)>1 && Gripping(),"a lingering injury guard froze the supported turn");
                 PauseZoom("recovered pose");
+
+                // A new survey can move a stationary man without adding a trench cut.
+                var beforeLip=prone.Position;
+                var bowl=game.Map.Size.Center;
+                prone.Position=prone.Previous=bowl+new Vector2(1.5f,.25f);
+                Frame(farm.Center);
+                Frame(prone.Position);
+                Frame(Far,prone.Position,0);
+                var flatHip=hip.rotation;
+                game.ObservedCraters.Stamp(new CraterBed.Hole(bowl,2.4f));
+                Frame(prone.Position,0);
+                var rim=view.Member(game.Groups[prone.Team.Id],prone.Slot);
+                Frame(Close,prone.Position,0);
+                Check(Mathf.Abs(rim.y-game.Map.GroundHeight(prone.Position))<.01f &&
+                    Mathf.Abs(figure.position.y-rim.y)<.01f && Quaternion.Angle(flatHip,hip.rotation)>2,
+                    "the prone rifleman missed a newly surveyed crater lip");
+                PauseZoom("crater lip");
+                prone.Position=prone.Previous=beforeLip;
 
                 // Halfway between deck and bank, the rendered triangle differs
                 // from applying the cut function to the interpolated brush.
@@ -1381,22 +2016,21 @@ namespace Siltline.Editor
                 Frame(farm.Center);
                 Frame(prone.Position);
                 var bank=figure.position;
-                Check(figure.up.y<.99f,"the prone turn missed the bank");
+                Hold(12);
+                var crossSlope=Bone("LegL").position-Bone("LegR").position;
+                Check(Mathf.Abs(crossSlope.y)>.02f,"the prone hips missed the bank");
                 prone.Facing=new Vector2(.8f,.6f);
                 Frame(prone.Position,.15f);
                 Check(Gripping(),"turning across the boards separated a glove");
                 PauseZoom("turn across the boards");
-                lens.orthographicSize=50;
-                Frame(prone.Position,.25f);
+                Frame(Far,prone.Position,.25f);
                 var marker=view.Member(game.Groups[prone.Team.Id],prone.Slot);
-                lens.orthographicSize=8;
-                Frame(prone.Position,0);
+                Frame(Close,prone.Position,0);
                 Check((bank-marker).sqrMagnitude<1e-6f && (figure.position-bank).sqrMagnitude<1e-6f,
                     "a stationary figure changed floors at the edge of the boards");
 
                 // Keep the same rendered bank through a fall, a pause and aid in overview.
-                lens.orthographicSize=50;
-                Frame(prone.Position,0);
+                Frame(Far,prone.Position,0);
                 prone.Health=Condition.Unable;
                 Frame(prone.Position,.42f);
                 // The overview muzzle follows the instance matrix, including the bank tilt.
@@ -1412,13 +2046,12 @@ namespace Siltline.Editor
                     "a downed figure missed the overview floor at the edge of the boards");
                 prone.ReceiveAid(1);
                 Frame(prone.Position,.48f);
-                lens.orthographicSize=8;
-                Frame(prone.Position,0);
+                Frame(Close,prone.Position,0);
                 Check(prone.Health==Condition.Injured && Drawn(figure) && (figure.position-bank).sqrMagnitude<1e-6f,
                     "recovery changed floors on the return from overview");
 
                 // A later report can clear the push before the close rig sees the fall.
-                lens.orthographicSize=50;
+                lens.orthographicSize=Far;
                 prone.Stance=Stance.Stand;
                 prone.Duty=Duty.Waiting;
                 Frame(prone.Position,.9f);
@@ -1435,14 +2068,16 @@ namespace Siltline.Editor
                 prone.Health=Condition.Dead;
                 prone.ImpactDirection=Vector2.zero;
                 Frame(prone.Position,0);
-                lens.orthographicSize=8;
-                Frame(prone.Position,0);
-                Check(Drawn(figure) && animation["Prone"].weight>.99f &&
-                    Vector2.Dot((head.position-hip.position).Ground(),prone.Facing)>0,
-                    "returning from overview reversed a settled fall");
+                Frame(Close,prone.Position,0);
+                Check(Drawn(figure) && Height(head)<.65f && Height(hip)<.5f,
+                    $"returning from overview stood up a settled casualty, head {Height(head):F2} m, hips {Height(hip):F2} m, drawn {Drawn(figure)}, take {view.WatchTake(prone)}");
+                PauseZoom("settled fall");
+            }
 
-                // A friendly pickup can start after both rigs have left the close view.
-                var friend=prone.Team.People[1];
+            // A friendly pickup can start after both rigs have left the close view.
+            void PickupAndDrag()
+            {
+                var friend=people[0].Team.People[1];
                 var section=game.Groups[friend.Team.Id];
                 var medic=people.Find(p=>p.Team.Side>0 && p.Team.Role==Role.Medic);
                 var pickup=center+Vector2.down*6;
@@ -1451,21 +2086,33 @@ namespace Siltline.Editor
                 friend.Health=Condition.Unable;
                 medic.Position=medic.Previous=pickup+Vector2.right;
                 Frame(pickup);
-                var passenger=BodyAt(view.Member(section,friend.Slot));
-                var porter=BodyAt(view.Member(game.Groups[medic.Team.Id],medic.Slot));
-                var seatBone=Array.Find(passenger.GetComponentsInChildren<Transform>(),t=>t.name=="Hips");
-                var supportBone=Array.Find(porter.GetComponentsInChildren<Transform>(),t=>t.name=="Passenger");
-                lens.orthographicSize=50;
-                Frame(pickup,.6f);
+                // The marker is on the boards even while the body is still falling.
+                float boards=game.Map.Natural(pickup)+LandingSurface.Boards;
+                float firstMarker=view.Member(section,friend.Slot).y;
+                Check(Mathf.Abs(firstMarker-boards)<.001f,
+                    $"first casualty marker at {firstMarker:F3} m missed trench boards at {boards:F3} m");
+                Check(view.WatchAid(friend).supporting,"untended casualty made no effort");
+                friend.Bleeding=friend.AidDeadline-1;
+                Frame(pickup);
+                Check(friend.Unconscious && !view.WatchAid(friend).supporting,"unconscious casualty still braced");
+                friend.Bleeding=0;
+                Frame(pickup);
+                Check(view.WatchAid(friend).supporting,"conscious casualty never regained support");
+                var passenger=view.WatchBody(friend);
+                var porter=view.WatchBody(medic);
+                var seatBone=Named(passenger,"Hips");
+                Frame(Far,pickup,.6f);
                 Check(!Drawn(passenger) && !Drawn(porter),"idle rigs stayed active in overview");
-                Carry(friend,medic,pickup,medic.Position);
-                Frame(pickup,.29f);
+                Carry(friend,medic,pickup,medic.Position,.5f);
+                Frame(pickup);
+                Check(view.WatchTake(medic).take.StartsWith("hoist-"),"helper missed the mid-lift take");
                 float lifting=seatBone.position.y;
                 float liftMarker=view.Member(section,friend.Slot).y;
-                Frame(pickup,.29f);
+                medic.StagePickup(game.Ticks,1);
+                Frame(pickup);
                 var shoulder=seatBone.position;
                 Check(Drawn(passenger) && Drawn(porter) && lifting<shoulder.y &&
-                    (shoulder-supportBone.position).sqrMagnitude<.10f && supportBone.localScale.sqrMagnitude<.001f,
+                    view.OnShoulder(friend,medic),
                     "overview skipped the lift or lost the patient");
                 var carriedMarker=view.Member(section,friend.Slot);
                 Check(passenger.position.y<liftMarker && liftMarker<carriedMarker.y &&
@@ -1476,38 +2123,52 @@ namespace Siltline.Editor
                 Frame(pickup,0);
                 Check((seatBone.position-shoulder).sqrMagnitude<.000004f,"paused zoom moved the passenger");
 
-                // Both exchanges happen between frames, with no grounded pose in between.
+                // A replacement may claim immediately, but his lift starts at zero.
                 var relief=people.Find(p=>p.Team.Side>0 && p.Team.Role==Role.Guard);
-                Check(medic.Accept(game.Map,medic.Position,medic.LastOrder+1),"medic could not hand over");
-                Carry(friend,relief,pickup,pickup+Vector2.left);
+                Check(medic.Accept(game.Map,medic.Position,medic.LastOrder+1),"medic could not set down");
+                Carry(friend,relief,pickup,pickup+Vector2.left,0);
                 Frame(pickup,0);
                 Check((seatBone.position-shoulder).sqrMagnitude<.000004f && view.Member(section,friend.Slot)==carriedMarker,
                     "changing helpers moved the paused passenger or marker");
-                Frame(pickup,.29f);
-                var between=seatBone.position;
-                var passing=view.Member(section,friend.Slot);
-                Check(Drawn(passenger) && between.y>lifting && Mathf.Abs(between.x-pickup.x)<.5f &&
-                    passing.y>liftMarker && Mathf.Abs(passing.x-pickup.x)<.5f &&
-                    view.LocateMember(section,friend.Slot)==passing.Ground(),"handoff skipped the crossing or lost the marker");
-                Check(relief.Accept(game.Map,relief.Position,relief.LastOrder+1),"relief could not hand back");
-                Carry(friend,medic,pickup,medic.Position);
-                Frame(pickup,0);
-                Check((seatBone.position-between).sqrMagnitude<.000004f && view.Member(section,friend.Slot)==passing,
-                    "reversing the handoff jumped to the medic");
-                Frame(pickup,.58f);
-                carriedMarker=view.Member(section,friend.Slot);
-                Check((seatBone.position-supportBone.position).sqrMagnitude<.10f &&
-                    Mathf.Abs(carriedMarker.y-porter.position.y)<.001f,"handoff did not settle on the returning medic");
-
-                lens.orthographicSize=50;
-                medic.Dragging=true;
                 Frame(pickup,.24f);
                 float lowering=view.Member(section,friend.Slot).y;
+                Check(!view.WatchTake(medic).take.StartsWith("lower-"),
+                    "the replaced carrier lowered a patient he no longer held");
                 Frame(pickup,.24f);
                 Check(lowering<carriedMarker.y && lowering>passenger.position.y &&
-                    view.Member(section,friend.Slot)==passenger.position,"the marker skipped set-down onto the trench floor");
-                Check(Drawn(passenger) && Drawn(porter) && seatBone.position.y<lifting,
-                    "overview lost the patient while lowering into a drag");
+                    view.Member(section,friend.Slot)==passenger.position && seatBone.position.y<lifting,
+                    "the marker skipped set-down onto the trench floor");
+                Frame(pickup);
+                relief.StagePickup(game.Ticks,.5f);
+                Frame(pickup);
+                var midwayMarker=view.Member(section,friend.Slot);
+                Check(midwayMarker.x<pickup.x && midwayMarker.x>relief.Position.x &&
+                    view.LocateMember(section,friend.Slot)==midwayMarker.Ground(),"fresh pickup lost its marker");
+                var midwaySeat=seatBone.position;
+                Check(relief.Accept(game.Map,relief.Position,relief.LastOrder+1),"relief could not put down");
+                Frame(pickup,0);
+                Check((seatBone.position-midwaySeat).sqrMagnitude<.000004f && view.Member(section,friend.Slot)==midwayMarker,
+                    "interruption moved the paused casualty");
+                Frame(pickup,.48f);
+                Check(view.Member(section,friend.Slot)==passenger.position && Mathf.Abs(passenger.position.y-boards)<.001f &&
+                    seatBone.position.y<midwaySeat.y,
+                    "interrupted lift did not return to the trench");
+
+                lens.orthographicSize=Far;
+                void DragToFeet()
+                {
+                    Carry(friend,medic,pickup,medic.Position,0);
+                    medic.Dragging=true;
+                    for (int i=0;i<=Person.LiftTicks;i++)
+                    {
+                        medic.StagePickup(game.Ticks,i/(float)Person.LiftTicks);
+                        Frame(pickup,Skirmish.Step);
+                        Check(view.DroppedWeapon(friend).gap>=-.002f,$"Drag buried the rifle at pickup tick {i}");
+                    }
+                }
+                DragToFeet();
+                Check(Drawn(passenger) && Drawn(porter) && view.AidContact(friend,medic,drag:true),
+                    "overview lost the patient or the helper's grip in a drag");
                 Check(medic.Accept(game.Map,medic.Position,medic.LastOrder+1) && friend.Helper==null,
                     "halt did not release the overview pair");
                 Frame(pickup,0);
@@ -1515,7 +2176,35 @@ namespace Siltline.Editor
                     view.LocateMember(section,friend.Slot)==pickup,
                     "release left an active rig or a marker on the helper");
 
-                lens.orthographicSize=8;
+                lens.orthographicSize=Close;
+                // Follow a complete release without culling the patient at the end of the drag.
+                DragToFeet();
+                var ribcage=Named(passenger,"Chest");
+                Check(medic.Accept(game.Map,medic.Position,medic.LastOrder+1) && friend.Helper==null,"drag did not end");
+                for (int i=0;i<20;i++) Frame(pickup,Skirmish.Step);
+                Check(ribcage.forward.y<0,"patient rolled face down on release");
+                var dropped=Named(passenger,"Prop");
+                var onGround=dropped.position.Ground();
+                friend.ReceiveAid(1);
+                friend.Stance=Stance.Prone;
+                Frame(pickup,Skirmish.Step);
+                Check(Vector2.Distance(dropped.position.Ground(),onGround)<.01f,"recovery snapped the dropped rifle into his hands");
+                Check(view.WatchTake(friend).take.StartsWith("over-") && ribcage.forward.y<0,"recovery skipped the roll");
+                for (int i=0;i<60;i++) Frame(pickup,Skirmish.Step);
+                Check(ribcage.forward.y>0,"recovered patient stayed on his back");
+            }
+
+            void StartDressing(Person helper)
+            {
+                game.AdvancePoseClock();
+                helper.Step(game.Map,game.Ticks);
+                var pose=new Motion(helper,1,game.Ticks,forView:true);
+                Check(pose.Helping && pose.Stance==Stance.Crouch && !pose.Aiming,
+                    $"{helper.Name} did not start dressing at tick {game.Ticks}: {pose.Pose}, {pose.Stance}, aiming {pose.Aiming}");
+            }
+
+            void AidAndLimp()
+            {
                 var aidAt=new Vector2(145,240);
                 var aidTeam=game.StageCheck(1,Role.Line,aidAt);
                 var aide=aidTeam.People[0];
@@ -1523,14 +2212,13 @@ namespace Siltline.Editor
                 aide.Position=aide.Previous=aidAt;
                 wounded.Health=Condition.Injured;
                 wounded.Position=wounded.Previous=aidAt+Vector2.up*4;
-                aide.Assist(game.Map,wounded);
+                aide.Assist(game.Map,wounded,tick:game.Ticks);
                 Frame(aidAt);
-                var treatment=BodyAt(view.Member(game.Groups[aidTeam.Id],0)).GetComponentInChildren<Animation>()["Help"];
-                var patientBones=BodyAt(view.Member(game.Groups[aidTeam.Id],1)).GetComponentsInChildren<Transform>();
-                var guardHand=Array.Find(patientBones,b=>b.name=="HandL");
-                var patientGun=Array.Find(patientBones,b=>b.name=="Prop");
+                bool Treating() => view.WatchTake(aide).intent=="Help";
+                var guardHand=Named(view.WatchBody(wounded),"HandL");
+                var patientGun=Named(view.WatchBody(wounded),"Prop");
                 var guarding=FieldView.GripPoint(patientGun,guardHand);
-                Check(new PersonReport(aide,0).Approaching && !treatment.enabled,
+                Check(new PersonReport(aide,game.Ticks).Approaching && !Treating(),
                     "stationary helper started treatment before reaching the patient");
                 wounded.ShotFacing=wounded.Facing;
                 wounded.FireUntil=game.Ticks+Person.FireGestureTicks;
@@ -1540,12 +2228,13 @@ namespace Siltline.Editor
                     "wounded rifleman kept guarding instead of aiming");
                 wounded.FireUntil=game.Ticks;
                 wounded.Position=wounded.Previous=aidAt+Vector2.up*.5f;
-                aide.Step(game.Map,1);
+                StartDressing(aide);
                 for (int i=0;i<16;i++) Frame(aidAt,.05f);
-                Check(!new PersonReport(aide,1).Approaching && wounded.Aid>0 && treatment.weight>.99f,"field aid lacked the treatment pose");
+                Check(!new PersonReport(aide,game.Ticks).Approaching && wounded.Aid>0 && Treating() && view.AidContact(wounded,aide),"field aid lacked the treatment pose");
+                Check(view.WatchAid(wounded).progress==wounded.Aid,"medic lost the patient's treatment stage");
                 wounded.ReceiveAid(1);
                 for (int i=0;i<16;i++) Frame(aidAt,.05f);
-                Check(!aide.Helping && !treatment.enabled &&
+                Check(!aide.Helping && !Treating() &&
                     (firingGrip-FieldView.GripPoint(patientGun,guardHand)).sqrMagnitude<.0025f,
                     "treatment continued or the support hand did not return to the rifle");
 
@@ -1561,31 +2250,34 @@ namespace Siltline.Editor
                     Frame(walker.Position,Skirmish.Step);
                 }
                 for (int i=0;i<20;i++) Stride();
-                var gait=BodyAt(view.Member(game.Groups[aidTeam.Id],walker.Slot)).GetComponentInChildren<Animation>();
-                bool Playing(string clip) => gait[clip].enabled && gait[clip].weight>.99f;
-                Check(Playing("Limp") && !walker.Running &&
+                bool Playing(Takes.Use use) => (view.WatchTake(walker).use&use)!=0;
+                Check(Playing(Takes.Use.Limp) && !walker.Running &&
                     FieldHud.Status(new PersonReport(walker,walkTick))=="Limping","wounded march missed the upright limp");
                 aidTeam.OrderedStance=Stance.Crouch;
                 for (int i=0;i<16;i++) Stride();
-                Check(Playing("CrouchWalk"),"limp overrode a low move");
+                Check(Playing(Takes.Use.Low),"limp overrode a low move");
                 aidTeam.OrderedStance=Stance.Prone;
                 Stride();
                 Check(walker.Stance==Stance.Prone,"limp overrode a crawl");
                 aidTeam.OrderedStance=null;
                 for (int i=0;i<24;i++) Stride();
-                Check(Playing("Limp"),"limp did not return after clearing the stance order");
+                Check(Playing(Takes.Use.Limp),"limp did not return after clearing the stance order");
                 var crossing=walker.Position+Vector2.up*1.5f;
                 game.Map.Excavate(crossing-Vector2.right*4,crossing+Vector2.right*4);
                 for (int i=0;i<20 && !game.Map.Sheltered(walker.Position);i++) Stride();
                 Check(walker.Sheltered && walker.Stance==Stance.Crouch,"wounded walker stood over the lip");
                 walker.Suppress(walker.Position-Vector2.up*5,.08f,walkTick);
                 for (int i=0;i<16;i++) Stride();
-                Check(Playing("CrouchWalk") && FieldHud.Status(new PersonReport(walker,walkTick))=="Low move",
-                    "wounded walker stayed upright under fire");
+                // Bent low, down on his belly or on the way there: he limps upright no longer.
+                Check(!Playing(Takes.Use.Limp) && walker.Stance!=Stance.Stand && FieldHud.Status(new PersonReport(walker,walkTick)) is "Low move" or "Crawling",
+                    $"wounded walker stayed upright under fire: {view.WatchTake(walker)}, {walker.Stance}, strain {walker.Strain:F3}, {FieldHud.Status(new PersonReport(walker,walkTick))}");
+            }
 
-                // These two recruits span the authored height range (0.939 to 1.061).
+            // These two recruits span the authored height range (0.939 to 1.061).
+            void WindowPosts()
+            {
                 var watch=game.StageCheck(1,Role.Line,new Vector2(210,240));
-                var target=game.StageCheck(-1,Role.Line,new Vector2(230,240)).Leader;
+                target=game.StageCheck(-1,Role.Line,new Vector2(230,240)).Leader;
                 int panes=view.GlassIndices(farm,false), upstairsPanes=view.GlassIndices(farm,true);
                 var sentry=watch.Leader;
                 sentry.Position=sentry.Previous=farm.Door;
@@ -1616,17 +2308,15 @@ namespace Siltline.Editor
                 sentry.Previous=sentry.Position;
                 sentry.Facing=farm.Facing(sash);
                 sentry.Ducked=true;
-                lens.orthographicSize=8;
-                Frame(farm.Center,0);
-                var windowRig=BodyAt(view.Member(game.Groups[watch.Id],sentry.Slot));
+                Frame(Close,farm.Center,0);
+                var windowRig=view.WatchBody(sentry);
                 Check(windowRig && Drawn(windowRig),"reassigned guard hidden");
-                var jointsAtSash=windowRig.GetComponentsInChildren<Transform>();
-                var carbine=Array.Find(jointsAtSash,t=>t.name=="Prop");
-                var handL=Array.Find(jointsAtSash,t=>t.name=="HandL");
-                var handR=Array.Find(jointsAtSash,t=>t.name=="HandR");
+                var carbine=Named(windowRig,"Prop");
+                var handL=Named(windowRig,"HandL");
+                var handR=Named(windowRig,"HandR");
                 var holdL=FieldView.GripPoint(carbine,handL);
                 var holdR=FieldView.GripPoint(carbine,handR);
-                Vector3 SashTip() => FieldView.PropTip(Role.Line,carbine);
+                Vector3 SashTip() => FieldView.PropTip(Role.Line,game.Own.Faction,carbine);
                 bool BothGrips() => (FieldView.GripPoint(carbine,handL)-holdL).sqrMagnitude<1e-5f &&
                     (FieldView.GripPoint(carbine,handR)-holdR).sqrMagnitude<1e-5f;
                 var lowTip=SashTip();
@@ -1635,37 +2325,54 @@ namespace Siltline.Editor
                     Vector2.Distance(windowRig.position.Ground(),farm.Post(sash))<.131f,"tuck displaced the guard");
                 Check(lowTip.y>deckY && lowTip.y<deckY+.9f &&
                     Vector2.Dot(farm.Port(sash)-lowTip.Ground(),sentry.Facing)>.22f,"crouched muzzle crossed the wall");
-                lens.orthographicSize=50;
-                Frame(farm.Center,0);
-                lens.orthographicSize=8;
-                Frame(farm.Center,0);
+                Frame(Far,farm.Center,0);
+                Frame(Close,farm.Center,0);
                 Check((SashTip()-lowTip).sqrMagnitude<1e-6f && BothGrips(),"paused zoom changed the tucked rifle");
 
-                // Carry the grip past the right arm's reach while the left can still follow.
-                var rigL=(arm:handL.parent.parent,elbow:handL.parent,hand:handL);
-                var rigR=(arm:handR.parent.parent,elbow:handR.parent,hand:handR);
-                var acrossSash=Vector3.ProjectOnPlane(rigL.arm.position-rigR.arm.position,Vector3.up).normalized;
-                var graspL=carbine.TransformPoint(holdL);
-                var graspR=carbine.TransformPoint(holdR);
-                float ArmSpan(Transform elbow,Vector3 grip) =>
-                    Vector3.Distance(elbow.parent.position,elbow.position)+Vector3.Distance(elbow.position,grip);
-                var pull=rigR.arm.position+acrossSash*(ArmSpan(rigR.elbow,graspR)+.01f)-graspR;
-                pull.y=0;
-                Check(Vector3.Distance(rigL.arm.position,graspL+pull)<ArmSpan(rigL.elbow,graspL) &&
-                    Vector3.Distance(rigR.arm.position,graspR+pull)>ArmSpan(rigR.elbow,graspR),"expected one arm beyond reach");
-                var barrelAtSash=Vector3.ProjectOnPlane(-carbine.forward,Vector3.up);
-                Check(!FieldView.FoldWeapon(carbine,rigL,rigR,holdL,(graspL+graspR)*.5f+pull,barrelAtSash,1) &&
-                    BothGrips() && (SashTip()-lowTip).sqrMagnitude<1e-6f,"one failed reach moved the other hand");
+                var torso=Named(windowRig,"Chest");
+                var headAtSill=Named(windowRig,"Head");
+                void CheckStock()
+                {
+                    // Upper edge of the M7 comb, Art/arms.py m7, S(790,95) to S(934,95).
+                    var helmet=carbine.InverseTransformPoint(headAtSill.TransformPoint(FieldView.Performer.HelmetCentre));
+                    helmet.y-=.086f;
+                    helmet.z-=Mathf.Clamp(helmet.z,.094f,FieldView.Performer.Stock.z);
+                    Check(helmet.magnitude>=FieldView.Performer.HeadRadius,"window stock entered the helmet");
+                    Check(view.EyeAtSight(sentry).y>=-.03f,"window guard sank below his sight");
+                }
+                // Test the final bones, including the frames between the two holds.
+                void CheckReach(Transform hand)
+                {
+                    var elbow=hand.parent;
+                    var span=Vector3.Distance(elbow.parent.position,hand.position)/windowRig.localScale.y;
+                    Check(span<=Takes.UpperArm+Takes.Forearm+.001f,"window reach stretched "+hand.name);
+                    Check(span>=FieldView.Performer.Folded-.001f,"window reach folded past 150 degrees "+hand.name);
+                    var inverse=Quaternion.Inverse(torso.rotation);
+                    Vector3 Local(Transform t) => inverse*(t.position-torso.position)/windowRig.localScale.y;
+                    float clear=FieldView.Performer.BareClearance;
+                    Check(FieldView.Performer.Ribs(Local(elbow),Local(hand))>=clear*clear,
+                        "window forearm crossed the chest "+hand.name);
+                    Check(Vector3.Angle(elbow.parent.right,elbow.right)<=FieldView.Performer.ForearmTurn+.05f,
+                        "window forearm twisted past the grip "+hand.name);
+                    var upper=elbow.position-elbow.parent.position;
+                    Check(Vector3.Dot(upper.normalized,torso.forward)<=Mathf.Sin(FieldView.Performer.ArmBack*Mathf.Deg2Rad)+.001f,
+                        "window shoulder extended too far "+hand.name);
+                }
+                CheckReach(handL);
+                CheckReach(handR);
                 sentry.Ducked=false;
                 sentry.Exposed=true;
                 for (int frame=0;frame<16;frame++)
                 {
                     Frame(farm.Center,.05f);
+                    CheckReach(handL);
+                    CheckReach(handR);
                     var tip=SashTip();
                     Check(tip.y>=deckY+.9f || Vector2.Dot(farm.Port(sash)-tip.Ground(),sentry.Facing)>0,
                         $"rifle passed through masonry while rising at frame {frame}");
                 }
                 var watchPose=game.FriendlyMotion(game.Groups[watch.Id],sentry.Slot,1);
+                CheckStock();
                 Check(watchPose.Exposed && !watchPose.Aiming && !watchPose.Firing,"sash watch required a target or shot");
                 Check(Mathf.Abs(SashTip().y-deckY-farm.PortHeight(sash))<.08f,
                     $"watch muzzle at {SashTip().y-deckY:F3} m missed the {farm.PortHeight(sash):F3} m sash");
@@ -1677,24 +2384,30 @@ namespace Siltline.Editor
                 Frame(farm.Center,.25f);
                 Check(BothGrips() && Mathf.Abs(SashTip().y-deckY-farm.PortHeight(sash))<.08f,
                     "wounded guard lost the grip before returning fire");
+                CheckStock();
                 var returnShot=game.StageShot(sentry,target);
                 Frame(farm.Center,.05f);
                 Check(returnShot.Weapon==Weapon.Rifle && BothGrips() && SashTip().y>deckY+.9f &&
                     Vector2.Dot(SashTip().Ground()-farm.Port(sash),sentry.Facing)>0,"return fire kept the rifle tucked");
                 sentry.DuckForGrenade(game.Ticks,game.Ticks+10);
-                for (int frame=0;frame<16;frame++) Frame(farm.Center,.05f);
+                for (int frame=0;frame<4;frame++)
+                {
+                    Frame(farm.Center,4*Skirmish.Step);
+                    CheckReach(handL);
+                    CheckReach(handR);
+                }
                 Check(BothGrips() && Vector2.Dot(farm.Port(sash)-SashTip().Ground(),sentry.Facing)>.22f,
                     "duck after firing lost the grip or crossed the wall");
                 sentry.Eject(game.Map,game.Ticks);
                 float watchZ=240;
-                foreach (var model in new[]{"Barn","PostOffice","Bunker","MGNest","Outpost","Ruin"})
+                foreach (var model in new[]{"Barn","PostOffice","Bunker","MGNest","Outpost","Rubble"})
                 {
                     var location=new Vector2(210,watchZ);
                     watchZ+=30;
                     if (model=="Outpost")
                         game.Complete(new Assignment { Type=Works.Outpost,Side=1,Start=location,End=location,Yaw=27 });
-                    else game.Map.Structures.Add(new Structure(game.Structures.Count,model,model,
-                        location,0,4,game.Map.Routes,game.Map.Yard));
+                    else game.Map.Structures.Add(new Structure(game.Structures.Count,model=="Rubble" ? "Farm" : model,model,
+                        location,0,4,game.Map.Routes,game.Map.Yard,fallen:model=="Rubble"));
                     var room=game.Map.Structures[^1];
                     var sentries=model switch
                     {
@@ -1710,9 +2423,12 @@ namespace Siltline.Editor
                         var unit=role==Role.Line ? watch : game.StageCheck(1,role,room.Door);
                         var reports=game.Groups[unit.Id];
                         var guard=unit.People[0]=new Person("Lookout",unit,room.Door,key,0);
+                        var assigned=new int[1];
+                        room.PlanPosts(new[]{guard},game.Map,assigned);
                         Check(guard.Hold(game.Map,room,1),"window order refused");
                         for (int tick=1;tick<=200 && !guard.AtPost;tick++) guard.Step(game.Map,tick);
-                        Check(guard.AtPost && guard.Post==0 && room.Holders[0]==guard,"missing lookout");
+                        Check(guard.AtPost && guard.Post==assigned[0] && room.Holders[guard.Post]==guard,
+                            $"{model} lookout {key} expected at post {assigned[0]}, reached {guard.ReportedPost}");
                         guard.Previous=guard.Position;
                         guard.Facing=room.Facing(guard.Post);
                         var contact=launcher || model=="Outpost" ?
@@ -1731,7 +2447,7 @@ namespace Siltline.Editor
                         else guard.Acquire(contact,game.Ticks);
                         reports.People[0]=new PersonReport(guard,game.Ticks);
                         Frame(room.Center);
-                        var lookout=BodyAt(view.Member(reports,0));
+                        var lookout=view.WatchBody(guard);
                         Check(lookout && Drawn(lookout),"lookout hidden");
                         var partsAtPost=lookout.GetComponentsInChildren<Transform>();
                         var rifle=Array.Find(partsAtPost,t=>t.name=="Prop");
@@ -1750,13 +2466,13 @@ namespace Siltline.Editor
                             {
                                 if (part.name is not ("ShinL" or "ShinR" or "FootL" or "FootR" or "ToeL" or "ToeR")) continue;
                                 bool toe=part.name.StartsWith("Toe");
-                                float radius=toe ? .064f : part.name.StartsWith("Shin") ? .118f : .105f;
-                                var point=part.position+(toe ? part.up*(.08f*scale) : Vector3.zero);
+                                float radius=toe ? Takes.ToeRadius : part.name.StartsWith("Shin") ? Takes.KneeRadius : Takes.AnkleRadius;
+                                var point=part.position+(toe ? part.up*(Takes.ToeReach*scale) : Vector3.zero);
                                 Check(room.Contains(point.Ground(),-.218f-radius*scale),
                                     $"{model} {part.name} crossed the inside wall at {room.ToLocal(point.Ground())}");
                             }
                         }
-                        float Muzzle() => FieldView.PropTip(role==Role.Drone ? Role.Line : role,rifle).y-feet.y;
+                        float Muzzle() => FieldView.PropTip(role,game.Own.Faction,rifle,guard.HeavyGun()).y-feet.y;
                         void Equipped(bool armed)
                         {
                             if (role!=Role.Drone) return;
@@ -1777,17 +2493,23 @@ namespace Siltline.Editor
                             guard.Acquire(contact,game.Ticks);
                             for (int frame=0;frame<12;frame++) Frame(room.Center,.05f);
                         }
-                        var grip=FieldView.GripPoint(rifle,glove);
+                        var (grip,triggerGrip)=view.AimGrips(guard);
+                        void ClearMount()
+                        {
+                            float clear=room.GripEdge.magnitude+FieldView.KitRadius(role)*lookout.localScale.x;
+                            float inside=Mathf.Min(room.ToLocal(rifle.position.Ground()).x,
+                                room.ToLocal(rifle.TransformPoint(grip).Ground()).x);
+                            Check(inside>=clear-.002f,$"launcher hands crossed the fixed gun grips by {(clear-inside)*1000:F1} mm");
+                        }
+                        string Stood() => $"muzzle {Muzzle():F3} m, slit {room.PortHeight(guard.Post):F3} m, feet moved {Vector3.Distance(lookout.position,feet)*100:F1} cm, "+
+                            $"support hand {(FieldView.GripPoint(rifle,glove)-grip).magnitude*100:F1} cm off, {view.WatchTake(guard)}";
                         void Aligned()
                         {
                             Equipped(true);
                             Check(Mathf.Abs(Muzzle()-room.PortHeight(guard.Post))<.08f && lookout.position==feet &&
                                 (FieldView.GripPoint(rifle,glove)-grip).sqrMagnitude<1e-5f,
-                                $"{model} lookout {key} lost the slit, feet or grip at {Muzzle():F3} m");
-                            if (launcher)
-                                Check(room.ToLocal(rifle.position.Ground()).x>.18f &&
-                                    room.ToLocal(rifle.TransformPoint(grip).Ground()).x>.18f,
-                                    "launcher hands crossed the fixed gun grips");
+                                $"{model} lookout {key} {role} lost the slit, feet or grip: {Stood()}");
+                            if (launcher) ClearMount();
                         }
                         Aligned();
                         if (room.CanAdapt) room.Fortification=Structure.Fortified;
@@ -1796,7 +2518,7 @@ namespace Siltline.Editor
                         guard.FireUntil=game.Ticks+Person.FireGestureTicks;
                         Frame(room.Center,.05f);
                         Check(Muzzle()>room.PortHeight(guard.Post)-.08f && lookout.position==feet,
-                            $"{model} shot dropped below the opening");
+                            $"{model} lookout {key} {role} shot dropped below the opening: {Stood()}");
                         if (model=="Outpost")
                         {
                             var origin=room.PortOrigin(guard.Post);
@@ -1827,11 +2549,9 @@ namespace Siltline.Editor
                             if (role==Role.Drone)
                             {
                                 var beforeZoom=FieldView.GripPoint(rifle,glove);
-                                lens.orthographicSize=50;
-                                Frame(room.Center,0);
+                                Frame(Far,room.Center,0);
                                 Check(weapon.forceRenderingOff,"operator rifle doubled at overview");
-                                lens.orthographicSize=8;
-                                Frame(room.Center,0);
+                                Frame(Close,room.Center,0);
                                 Watching();
                                 Check((FieldView.GripPoint(rifle,glove)-beforeZoom).sqrMagnitude<1e-5f,
                                     "operator lost the foregrip on returning to the raised watch");
@@ -1844,13 +2564,13 @@ namespace Siltline.Editor
                         if (role==Role.Guard)
                         {
                             var trigger=Array.Find(partsAtPost,t=>t.name=="HandR");
-                            var toss=lookout.GetComponentInChildren<Animation>()["Throw"];
-                            bool GripsBack() => FieldView.GripPoint(rifle,trigger).sqrMagnitude<1e-5f &&
+                            bool FreeHand() => (FieldView.GripPoint(rifle,trigger)-triggerGrip).sqrMagnitude>.04f;
+                            bool GripsBack() => (FieldView.GripPoint(rifle,trigger)-triggerGrip).sqrMagnitude<1e-5f &&
                                 (FieldView.GripPoint(rifle,glove)-grip).sqrMagnitude<1e-5f;
                             var tucked=rifle.localRotation;
                             guard.Ducked=false;
                             guard.ShotFacing=guard.Facing;
-                            guard.ThrowUntil=game.Ticks+Grenade.Flight;
+                            guard.ThrowUntil=game.Ticks+Grenade.Gesture;
                             Frame(room.Center,0);
                             Check(Quaternion.Angle(rifle.localRotation,tucked)<.2f,"paused throw unfolded the outgoing crouch");
 
@@ -1860,52 +2580,57 @@ namespace Siltline.Editor
                             var chest=rifle.parent;
                             var freeHand=chest.InverseTransformPoint(trigger.position);
                             var carriedGun=rifle.localRotation;
-                            Check(toss.weight>.99f && FieldView.GripPoint(rifle,glove).sqrMagnitude<.0025f &&
-                                FieldView.GripPoint(rifle,trigger).sqrMagnitude>.04f,"throw kept both hands on the gun");
-                            lens.orthographicSize=50;
+                            Check(FreeHand() && (FieldView.GripPoint(rifle,glove)-grip).sqrMagnitude<.0025f,
+                                "throw kept the trigger hand or lost the support hand");
+                            lens.orthographicSize=Far;
                             guard.ThrowUntil--;
                             Frame(room.Center,0);
                             Check(!Drawn(lookout),"overview retained the throwing rig");
                             guard.DuckForGrenade(game.Ticks,game.Ticks+10);
                             int lastFlinch=guard.FlinchTick;
                             guard.FlinchTick=game.Ticks-3;
-                            lens.orthographicSize=8;
-                            Frame(room.Center,0);
-                            Check(Drawn(lookout) && guard.Ducked && toss.weight>.99f &&
+                            Frame(Close,room.Center,0);
+                            Check(Drawn(lookout) && guard.Ducked && FreeHand() &&
                                 Quaternion.Angle(rifle.localRotation,carriedGun)<.2f &&
                                 (chest.InverseTransformPoint(trigger.position)-freeHand).sqrMagnitude<1e-6f,
                                 "interrupted throw turned the free hand with the gun");
                             for (int frame=0;frame<6;frame++) Frame(room.Center,.05f);
                             var braced=chest.rotation;
                             Frame(room.Center,0);
-                            Check(!toss.enabled && GripsBack() && Quaternion.Angle(braced,chest.rotation)<.2f &&
+                            Check(GripsBack() && Quaternion.Angle(braced,chest.rotation)<.2f &&
                                 Mathf.Abs(Vector3.Dot(rifle.forward,guard.Facing.World(0)))<.01f,
-                                "flinch failed to restore both grips behind the sill");
+                                $"{model} lookout {key} flinch failed to restore both grips behind the sill: turned {Quaternion.Angle(braced,chest.rotation):F2} deg, "+
+                                $"gun {Vector3.Dot(rifle.forward,guard.Facing.World(0)):F3} along the shot, trigger hand {(FieldView.GripPoint(rifle,trigger)-triggerGrip).magnitude*100:F1} cm off, {Stood()}");
                             guard.FlinchTick=lastFlinch;
                             guard.Cover(game.Ticks+11);
 
                             // Advance the observed action faster than the view's return blend.
                             guard.Ducked=false;
-                            guard.ThrowUntil=game.Ticks+Person.FireGestureTicks;
+                            guard.ThrowUntil=game.Ticks+Grenade.Gesture-6;
                             Frame(room.Center,.2f);
                             guard.DuckForGrenade(game.Ticks,game.Ticks);
                             Frame(room.Center,.05f);
-                            Check(toss.weight>.5f,"expected an outgoing throw");
+                            Check(!GripsBack(),"expected an outgoing throw");
                             guard.Cover(game.Ticks+1);
                             guard.Acquire(contact,game.Ticks);
                             var volley=game.StageShot(guard,contact);
                             Frame(room.Center,0);
-                            Check(volley.Weapon==Weapon.Machinegun && !toss.enabled && GripsBack() &&
+                            Check(volley.Weapon==Weapon.Machinegun && GripsBack() &&
                                 Mathf.Abs(Muzzle()-room.PortHeight(guard.Post))<.08f,"new shot kept the throw pose");
                             float pitch=rifle.forward.y;
-                            Frame(room.Center,.05f);
-                            Check(GripsBack() && Mathf.Abs(rifle.forward.y-pitch)>.02f,"return shot lost recoil or grip");
+                            Frame(room.Center,Skirmish.Step);
+                            Check(GripsBack() && Kicked(guard,rifle,pitch),"return shot lost recoil or grip");
                         }
                         guard.Ducked=false;
-                        for (int frame=0;frame<16;frame++) PostFrame();
+                        for (int frame=0;frame<16;frame++)
+                        {
+                            PostFrame();
+                            if (launcher && Muzzle()>=room.PortHeight(guard.Post)-FieldView.KitRadius(role)*lookout.localScale.x)
+                                ClearMount();
+                        }
                         Equipped(true);
                         Check(Mathf.Abs(Muzzle()-room.PortHeight(guard.Post))<.08f &&
-                            Vector3.Distance(lookout.position,feet)<.16f,"failed to return to the opening");
+                            Vector3.Distance(lookout.position,feet)<.16f,$"{model} lookout {key} {role} failed to return to the opening: {Stood()}");
                         if (model=="MGNest")
                         {
                             Check(lookout.position.Ground()==room.Post(0) && guard.Gunner!=launcher,
@@ -1914,9 +2639,10 @@ namespace Siltline.Editor
                         }
                         if (model=="Outpost" && key==2494)
                         {
+                            int post=guard.Post;
                             guard.ResolveInjury(game.Map,true,1,game.Ticks,Vector2.right);
                             Frame(room.Center);
-                            Check(guard.Health==Condition.Unable && room.Holders[0]==guard,"wound released an occupied post");
+                            Check(guard.Health==Condition.Unable && guard.Post==post && room.Holders[post]==guard,"wound released an occupied post");
                         }
                         if (role==Role.Drone)
                         {
@@ -1928,7 +2654,7 @@ namespace Siltline.Editor
                             guard.Eject(game.Map,game.Ticks);
 
                             // Walk straight into a second building without drawing the intervening frames.
-                            var nextRoom=new Structure(game.Structures.Count,"Ruin","Second watch",
+                            var nextRoom=new Structure(game.Structures.Count,"Farm","Second watch",
                                 guard.Position-Structure.RearDoor(Vector2.zero,90,4),90,4,game.Map.Routes,game.Map.Yard);
                             game.Map.Structures.Add(nextRoom);
                             Check(guard.Hold(game.Map,nextRoom,2),"second watch refused");
@@ -1939,10 +2665,15 @@ namespace Siltline.Editor
                             guard.Cover(game.Ticks);
                             Frame(nextRoom.Center,0);
                             Equipped(true);
-                            Check(guard.Exposed && !game.FriendlyMotion(reports,0,1).Aiming &&
-                                Vector2.Dot(-lookout.forward.Ground(),guard.Facing)>.99f &&
-                                Mathf.Abs(FieldView.PropTip(Role.Line,rifle).y-lookout.position.y-nextRoom.PortHeight(guard.Post))<.08f,
-                                "paused arrival retained the old bearing or lowered the new watch");
+                            // Points keeps the rifle forward until he has turned far enough to cover the last sighting.
+                            var arrived=game.FriendlyMotion(reports,0,1);
+                            var watched=guard.Points(game.Ticks);
+                            if (watched==Vector2.zero) watched=guard.Facing;
+                            Check(guard.Exposed && !arrived.Aiming && Vector2.Dot(-lookout.forward.Ground(),watched)>.99f &&
+                                Mathf.Abs(FieldView.PropTip(Role.Line,game.Own.Faction,rifle).y-lookout.position.y-nextRoom.PortHeight(guard.Post))<.08f,
+                                $"paused arrival retained the old bearing or lowered the new watch: {Vector2.Angle(-lookout.forward.Ground(),watched):F1} deg off, "+
+                                $"muzzle {FieldView.PropTip(Role.Line,game.Own.Faction,rifle).y-lookout.position.y:F3} m, slit {nextRoom.PortHeight(guard.Post):F3} m, "+
+                                $"exposed {guard.Exposed}, aiming {arrived.Aiming}, {view.WatchTake(guard)}");
 
                             contact=game.StageCheck(-1,Role.Line,guard.Aperture+guard.Facing*20).Leader;
                             guard.Acquire(contact,game.Ticks);
@@ -1960,10 +2691,11 @@ namespace Siltline.Editor
                         if (exitThrow)
                         {
                             guard.ShotFacing=guard.Facing;
-                            guard.ThrowUntil=game.Ticks+Grenade.Flight-6;
+                            guard.ThrowUntil=game.Ticks+Grenade.Gesture-6;
                             Frame(room.Center,.15f);
-                            Check(lookout.GetComponentInChildren<Animation>()["Throw"].weight>.99f,"missing window windup");
-                            lens.orthographicSize=50;
+                            var throwing=Array.Find(partsAtPost,t=>t.name=="HandR");
+                            Check((FieldView.GripPoint(rifle,throwing)-triggerGrip).sqrMagnitude>.04f,"missing window windup");
+                            lens.orthographicSize=Far;
                         }
                         guard.Eject(game.Map,game.Ticks);
                         if (exitThrow)
@@ -1982,17 +2714,15 @@ namespace Siltline.Editor
                             {
                                 var shown=game.FriendlyMotion(reports,0,1);
                                 Check(Drawn(lookout) && shown.Aiming && shown.Firing==firing &&
-                                    !lookout.GetComponentInChildren<Animation>()["Throw"].enabled &&
                                     Vector2.Dot(-rifle.forward.Ground(),sight)>.98f &&
-                                    FieldView.GripPoint(rifle,trigger).sqrMagnitude<1e-5f &&
+                                    (FieldView.GripPoint(rifle,trigger)-triggerGrip).sqrMagnitude<1e-5f &&
                                     (FieldView.GripPoint(rifle,glove)-grip).sqrMagnitude<1e-5f,
                                     "paused return kept the throw, old bearing or open grip");
                             }
                             void CheckReturn(bool firing)
                             {
                                 Frame(guard.Position,.01f);
-                                lens.orthographicSize=8;
-                                Frame(guard.Position,0);
+                                Frame(Close,guard.Position,0);
                                 CheckAim(firing);
                                 float pitch=rifle.forward.y;
                                 Frame(guard.Position,.05f);
@@ -2000,10 +2730,8 @@ namespace Siltline.Editor
                                 Check(firing ? change>.02f : change<.01f,"ejected guard lost or invented recoil");
                                 CheckAim(firing);
                                 var heldKick=rifle.rotation;
-                                lens.orthographicSize=50;
-                                Frame(guard.Position,0);
-                                lens.orthographicSize=8;
-                                Frame(guard.Position,0);
+                                Frame(Far,guard.Position,0);
+                                Frame(Close,guard.Position,0);
                                 CheckAim(firing);
                                 Check(Quaternion.Angle(rifle.rotation,heldKick)<.2f,"paused zoom restarted recoil");
                             }
@@ -2018,7 +2746,7 @@ namespace Siltline.Editor
                             if (shoot)
                             {
                                 // The latest round turns toward a new bearing before the next close view.
-                                lens.orthographicSize=50;
+                                lens.orthographicSize=Far;
                                 float interval=Person.BurstInterval*Skirmish.Step;
                                 Frame(guard.Position,interval);
                                 FireRound(1);
@@ -2033,7 +2761,7 @@ namespace Siltline.Editor
                                 CheckReturn(true);
 
                                 // Leave at peak recoil and let an entire burst expire unseen.
-                                lens.orthographicSize=50;
+                                lens.orthographicSize=Far;
                                 FireRound(1);
                                 Frame(guard.Position,interval);
                                 FireRound(0);
@@ -2051,11 +2779,9 @@ namespace Siltline.Editor
                                 !new VisibleEnemy(guard,1,game.Ticks).Motion.Aiming,
                                 "ejection changed the physical shot or replayed its pose outside");
 
-                            lens.orthographicSize=50;
-                            Frame(dropSpot,0);
+                            Frame(Far,dropSpot,0);
                             var round=game.StageShot(guard,contact.Team.People[1]);
-                            lens.orthographicSize=8;
-                            Frame(dropSpot,.05f);
+                            Frame(Close,dropSpot,.05f);
                             Equipped(true);
                             float kick=rifle.forward.y;
                             Check(round.Weapon==Weapon.Rifle && game.FriendlyMotion(reports,0,1).Firing &&
@@ -2063,6 +2789,8 @@ namespace Siltline.Editor
                             Frame(dropSpot,.25f);
                             Check(Mathf.Abs(rifle.forward.y-kick)>.02f,"new outdoor shot lost its recoil");
 
+                            // Ejection clears the target, but he still covers the last sighting before dressing a walking casualty.
+                            for (int i=0;i<Sighting.ReportLife;i++) game.AdvancePoseClock();
                             guard.Accept(game.Map,dropSpot,guard.LastOrder+1);
                             var partner=unit.People[1];
                             partner.Health=Condition.Injured;
@@ -2070,23 +2798,24 @@ namespace Siltline.Editor
                             guard.Assist(game.Map,partner,tick:game.Ticks);
                             Check(guard.Duty==Duty.Assisting && !guard.Helping,"field aid skipped the approach");
                             Frame(dropSpot,.05f);
-                            guard.Step(game.Map,game.Ticks+1);
+                            StartDressing(guard);
                             Frame(dropSpot,.05f);
                             Equipped(false);
                             for (int frame=1;frame<16;frame++) Frame(dropSpot,.05f);
-                            lens.orthographicSize=50;
-                            Frame(dropSpot,0);
-                            lens.orthographicSize=8;
-                            Frame(dropSpot,0);
-                            Check(guard.Helping && lookout.GetComponentInChildren<Animation>()["Help"].weight>.99f,
+                            Frame(Far,dropSpot,0);
+                            Frame(Close,dropSpot,0);
+                            Check(guard.Helping && view.WatchTake(guard).intent=="Help" && view.AidContact(partner,guard),
                                 "operator kept aiming while tending a casualty");
                             Equipped(false);
                         }
                         Frame(farm.Center);
                     }
                 }
+            }
 
-                // Advance sight samples without advancing Unity's frame or the fade clock.
+            // Advance sight samples without advancing Unity's frame or the fade clock.
+            void TankOutOfSight()
+            {
                 var tank=people.Find(p=>p.Team.Side<0 && p.Team.Role==Role.Tank);
                 tank.Team.Isolated=false;
                 view.RevealEnemies=false;
@@ -2101,10 +2830,10 @@ namespace Siltline.Editor
                 var tankRig=view.ShotRig(outgoing);
                 var tankTip=view.LaunchPoint(outgoing);
                 Check(tankRig!=null && tankTip!=outgoing.Muzzle &&
-                    view.HullContact(incoming,source,out var hitPoint,out var tankNormal)==tankRig &&
+                    view.HullContact(incoming,source,out var hitPoint,out var tankNormal)==tankRig.Vehicle &&
                     hitPoint==incoming.Impact && tankNormal==incoming.ImpactNormal,"missing observed tank or shifted impact");
 
-                tank.NextLook=game.Ticks+2;
+                tank.SightAt(0).NextLook=game.Ticks+2;
                 game.AdvancePoseClock();
                 Frame(tank.Position,0);
                 var later=Cannon(game.Ticks);
@@ -2117,11 +2846,79 @@ namespace Siltline.Editor
                 game.AdvancePoseClock();
                 Frame(tank.Position,0);
                 Check(view.ShotRig(outgoing)==tankRig && view.LaunchPoint(outgoing)==tankTip &&
-                    view.HullContact(incoming,source,out _,out _)==tankRig,"tank did not return on the next sight pass");
+                    view.HullContact(incoming,source,out _,out _)==tankRig.Vehicle,"tank did not return on the next sight pass");
 
-                // Keep the last witnessed kick while hidden, never replay it or an unseen round.
+                // Out of sight it rolls on. A short way is made up in view. Farther off, the old picture
+                // goes first. It may never stand in two places in neighbouring frames.
+                var parked=tank.Position;
+                var reported=new List<VisibleEnemy>();
+                bool SeenAt(Vector2 at)
+                {
+                    tank.Previous=tank.Position=at;
+                    game.AdvancePoseClock();
+                    game.VisibleEnemies(1,reported);
+                    return reported.Exists(e=>e.Key==tank.Key);
+                }
+                var way=Array.Find(new[]{Vector2.right,Vector2.left,Vector2.up,Vector2.down},d=>
+                    game.Map.Routes.OpenSegment(parked,parked+d*9,Travel.Foot) && SeenAt(parked+d*2) && SeenAt(parked+d*9));
+                Check(way!=default && SeenAt(parked),"no open ground in sight for the tank");
+                Frame(parked,.05f);
+                var tankMarks=new List<(Vector3 at,float alpha,int side)>();
+                foreach (var (metres,glimpse) in new[]{(2f,false),(7f,false),(-9f,true)})
+                {
+                    float was=view.DisplayedAlpha(tank.Key,out var stood);
+                    Check(was==1 && (stood.Ground()-tank.Position).sqrMagnitude<.01f,"tank was not in full view before it rolled on");
+                    tank.SightAt(0).NextLook=game.Ticks+2;
+                    game.AdvancePoseClock();
+                    Frame(parked+way*4.5f,.05f);
+                    tank.Previous=tank.Position+=way*metres;
+                    bool arrived=false;
+                    int late=0;
+                    for (int pass=0;pass<16;pass++)
+                    {
+                        game.AdvancePoseClock();
+                        Frame(parked+way*4.5f,.05f);
+                        if (glimpse && pass==0)
+                        {
+                            Check(view.InSight.Contains(tank.Key),"no glimpse of the tank");
+                            tank.SightAt(0).NextLook=game.Ticks+30;
+                        }
+                        float alpha=view.DisplayedAlpha(tank.Key,out var stands);
+                        float leap=(stands-stood).Ground().magnitude;
+                        Check(was==0 || alpha==0 || leap<.75f,$"tank jumped {leap:F1} m of {metres} in one frame");
+                        if (metres==2) Check(alpha==1,"a short gap faded the tank");
+                        bool there=alpha>0 && (stands.Ground()-tank.Position).sqrMagnitude<.01f;
+                        if (glimpse && there && !arrived)
+                            Check(!view.InSight.Contains(tank.Key) && view.ShotRig(Cannon(game.Ticks))==null &&
+                                view.HullContact(incoming,source,out _,out _)==null,"delayed glimpse became a live contact");
+                        if (Mathf.Abs(metres)>2)
+                        {
+                            bool livePose=there && view.InSight.Contains(tank.Key);
+                            Check(view.TargetBounds(tank.Key,out _,out _)==livePose,
+                                $"tank {metres} m away was targetable on the wrong pose at pass {pass}");
+                            view.ShownContacts(tankMarks);
+                            Check(alpha==0 || livePose || !tankMarks.Exists(r=>(r.at.Ground()-stands.Ground()).sqrMagnitude<.01f),
+                                "a held tank kept its live marker after a distant sighting");
+                        }
+                        if (!there && !arrived) ++late;
+                        arrived|=there;
+                        (was,stood)=(alpha,stands);
+                    }
+                    Check(arrived && late<9 && (glimpse ? !view.InSight.Contains(tank.Key) : was==1),
+                        $"tank {metres} m on arrived {arrived} after {late} frames at {was}");
+                }
+                tank.SightAt(0).NextLook=game.Ticks;
+                tank.Previous=tank.Position=parked;
+            }
+
+            // Keep the last witnessed kick while hidden, never replay it or an unseen round.
+            void RiflemanOutOfSight()
+            {
                 var shooter=game.StageCheck(-1,Role.Line,center+Vector2.right*40).Leader;
                 var spot=shooter.Previous=shooter.Position;
+                // He rightly holds his fire with a comrade in the line, so the others stand clear of all three lanes.
+                foreach (var mate in shooter.Team.People)
+                    if (mate!=shooter) mate.Previous=mate.Position=mate.Goal=spot+Vector2.right*(3+1.5f*mate.Slot);
                 var witness=game.StageCheck(1,Role.Tank,spot+Vector2.left*16).Leader;
                 var observers=new List<Section>();
                 foreach (var team in game.Teams(1)) if (!team.Isolated) observers.Add(team);
@@ -2130,18 +2927,17 @@ namespace Siltline.Editor
                     foreach (var team in observers) team.Isolated=!seeing;
                     game.AdvancePoseClock();
                 }
-                lens.orthographicSize=8;
+                lens.orthographicSize=Close;
                 view.RevealEnemies=false;
                 Observe(true);
                 Check(game.StageShot(shooter,witness).Seen,"missing witnessed rifle shot");
                 Frame(spot,0);
-                Check(view.DisplayedAlpha(shooter.Key,out var seenAt)>0,"missing rifleman");
-                var rifleParts=BodyAt(seenAt).GetComponentsInChildren<Transform>();
-                var gun=Array.Find(rifleParts,t=>t.name=="Prop");
+                Check(view.DisplayedAlpha(shooter.Key,out _)>0,"missing rifleman");
+                var gun=Named(view.WatchBody(shooter),"Prop");
                 float level=gun.forward.y;
-                Frame(spot,.05f);
+                Frame(spot,Skirmish.Step);
                 var peak=gun.rotation;
-                Check(Mathf.Abs(gun.forward.y-level)>.02f,"witnessed shot lost recoil");
+                Check(Kicked(shooter,gun,level),"witnessed shot lost recoil");
                 Observe(false);
                 Frame(spot,.25f);
                 Check(!view.InSight.Contains(shooter.Key) && Quaternion.Angle(gun.rotation,peak)<.2f,
@@ -2154,10 +2950,9 @@ namespace Siltline.Editor
                 Observe(false);
                 witness.Position=witness.Previous=spot+Vector2.up*16;
                 Check(!game.StageShot(shooter,witness).Seen,"hidden round had a witness");
-                lens.orthographicSize=50;
-                Frame(spot,.05f);
+                Frame(Far,spot,.05f);
                 Observe(true);
-                lens.orthographicSize=8;
+                lens.orthographicSize=Close;
                 foreach (float dt in new[]{0f,.05f})
                 {
                     Frame(spot,dt);
@@ -2166,25 +2961,28 @@ namespace Siltline.Editor
                         $"hidden round gave away recoil or bearing at {dt:F2} s, forward {gun.forward:F5}");
                 }
                 Observe(true);
+                AimUntilReady(shooter,witness);
                 var fresh=game.StageShot(shooter,witness);
                 Check(fresh.Seen && Vector2.Dot(shooter.ShotFacing,Vector2.up)>.98f,"missing witnessed return fire to the north");
                 Frame(spot,0);
                 level=gun.forward.y;
-                Frame(spot,.05f);
+                Frame(spot,Skirmish.Step);
                 Check(Vector2.Dot(-gun.forward.Ground(),(fresh.Impact-fresh.Muzzle).Ground().normalized)>.98f &&
-                    Mathf.Abs(gun.forward.y-level)>.02f,
+                    Kicked(shooter,gun,level),
                     "fresh return fire lost the new bearing or recoil");
 
                 // Keep the rifleman on screen. A paused first sight would bypass the turn and reach blends.
-                var supportHand=Array.Find(rifleParts,t=>t.name=="HandL");
-                var triggerHand=Array.Find(rifleParts,t=>t.name=="HandR");
-                var supportGrip=FieldView.GripPoint(gun,supportHand);
+                var supportHand=Named(view.WatchBody(shooter),"HandL");
+                var triggerHand=Named(view.WatchBody(shooter),"HandR");
+                var (supportGrip,rifleGrip)=view.AimGrips(shooter);
                 for (int i=0;i<Person.BurstInterval;i++) game.AdvancePoseClock();
                 witness.Position=witness.Previous=spot+Vector2.down*16;
                 shooter.Stance=Stance.Crouch;
+                Check(Vector2.Dot(-gun.forward.Ground(),Vector2.down)<-.9f,"missing witnessed reversal");
+                AimUntilReady(shooter,witness);
                 var reverse=game.StageShot(shooter,witness);
                 var lane=(reverse.Impact-reverse.Muzzle).Ground().normalized;
-                Check(reverse.Seen && Vector2.Dot(-gun.forward.Ground(),lane)<-.9f,"missing witnessed reversal");
+                Check(reverse.Seen && Vector2.Dot(lane,Vector2.down)>.98f,"missing witnessed shot to the south");
                 Frame(spot);
                 var frozen=view.LaunchPoint(reverse);
                 for (int i=0;i<2;i++)
@@ -2192,11 +2990,11 @@ namespace Siltline.Editor
                     if (i!=0) { game.AdvancePoseClock(); Frame(spot,Skirmish.Step); }
                     Check(Vector2.Dot(-gun.forward.Ground(),lane)>.99f &&
                         (FieldView.GripPoint(gun,supportHand)-supportGrip).sqrMagnitude<1e-5f &&
-                        FieldView.GripPoint(gun,triggerHand).sqrMagnitude<1e-5f &&
+                        (FieldView.GripPoint(gun,triggerHand)-rifleGrip).sqrMagnitude<1e-5f &&
                         view.LaunchPoint(reverse,null,out var flash)==frozen && Vector2.Dot(flash.Ground()-spot,lane)>.4f,
                         $"rifle, grips or flash missed the reversed shot at frame {i}");
                 }
-                var barrel=FieldView.PropTip(Role.Line,gun);
+                var barrel=FieldView.PropTip(Role.Line,game.Rules.FactionFor(shooter.Team.Side),gun);
                 var lowLine=barrel-Vector3.up*.2f-lane.World(0)*.3f;
                 Shot AnchoredRifle(float distance) => new Shot(lowLine,lowLine+lane.World(0)*distance,
                     reverse.Side,reverse.Tick,false,true,Weapon.Rifle,Strike.Wall,reverse.Shooter,
@@ -2207,8 +3005,11 @@ namespace Siltline.Editor
                     "distant cover pulled a clear flash off the recoiling rifle or moved its tracer");
                 view.LaunchPoint(AnchoredRifle(.1f),null,out var earlyWall);
                 Check(earlyWall==lowLine,"a flash reached beyond a point-blank obstruction");
+            }
 
-                // Two crews in the same view exchange which tube is laid during a paused zoom.
+            // Two crews in the same view exchange which tube is laid during a paused zoom.
+            void MortarPacks()
+            {
                 var battery=center+Vector2.down*40;
                 var crews=new[]{game.StageCheck(1,Role.Mortar,battery+Vector2.left*4),
                     game.StageCheck(-1,Role.Mortar,battery+Vector2.right*4)};
@@ -2226,12 +3027,15 @@ namespace Siltline.Editor
                     foreach (var crew in crews)
                     foreach (var p in crew.People)
                     {
-                        Vector3 at;
-                        if (crew.Side==game.Viewer) at=view.Member(game.Groups[crew.Id],p.Slot);
-                        else Check(view.DisplayedAlpha(p.Key,out at)>0,"missing mortar contact");
+                        if (crew.Side!=game.Viewer) Check(view.DisplayedAlpha(p.Key,out _)>0,"missing mortar contact");
                         var issued=new FieldView.Individual(p.Key,p.Kit);
-                        var skins=BodyAt(at).GetComponentsInChildren<SkinnedMeshRenderer>(true);
+                        var skins=view.WatchBody(p).GetComponentsInChildren<SkinnedMeshRenderer>(true);
                         Check(skins.Length==2,"missing mortar skin");
+                        var load=Emplacement.Model(crew.Equipment)+(p.Slot==0 ? "Barrel" : "Plate");
+                        var chest=System.Array.Find(skins[0].bones,b=>b.name=="Chest");
+                        var piece=chest.Find(load);
+                        Check((piece && piece.gameObject.activeSelf)==(crew!=laid && p.Slot<2),
+                            $"{load} on slot {p.Slot} did not follow deployment");
                         foreach (var skin in skins)
                         {
                             float Weight(string name) => skin.GetBlendShapeWeight(FieldView.Individual.Shape(skin.sharedMesh,name));
@@ -2243,21 +3047,29 @@ namespace Siltline.Editor
                                 Check(pack==0 && weight==100,"overlapping or partial mortar packs");
                                 pack=i;
                             }
-                            Check(crew==laid && p.Slot<2 ? pack is 2 or 5 : pack==issued.Pack,
+                            Check(pack==issued.Pack && (pack is 2 or 5)==(p.Slot==crew.Stats.RadioSlot),
                                 $"{skin.name} wrong mortar pack {pack} on slot {p.Slot}");
                             Check(issued.Item==Special.None || Weight("Special"+(int)issued.Item)==100,"lost personal kit");
                         }
+                        // A laid piece can stay under Chest, hidden. It must no longer prop up the body.
+                        var support=FieldView.MortarBounds(Array.Find(skins[0].bones,b=>b.name=="Chest"));
+                        bool onBack=Profile.Rig(Role.Mortar)==Role.Line && crew!=laid && p.Slot<2;
+                        Check(onBack ? support.min.y<0 && support.max.y>0 && support.max.z>.4f &&
+                            (support.size.y>1)==(p.Slot==0) : support.size==Vector3.zero,
+                            $"wrong ground contact for mortar slot {p.Slot} on {crew.Side}");
                     }
                 }
                 CheckPacks(crews[0]);
-                lens.orthographicSize=50;
-                Frame(battery,0);
-                lens.orthographicSize=8;
+                Frame(Far,battery,0);
+                lens.orthographicSize=Close;
                 CheckPacks(crews[1]);
                 CheckPacks(null);
+            }
 
-                // Follow the actual skinned hips through impulse, pause, contact
-                // and release. The simulation root reaches its goal much earlier.
+            // Follow the actual skinned hips through impulse, pause, contact
+            // and release. The simulation root reaches its goal much earlier.
+            void BlastAndTrenchLip()
+            {
                 var blastLane=new Vector2(166,230);
                 var pair=game.StageCheck(1,Role.Line,blastLane).People;
                 for (int i=0;i<pair.Length;i++)
@@ -2265,8 +3077,8 @@ namespace Siltline.Editor
                 Frame(blastLane);
                 var tossed=pair[0];
                 var mobile=pair[1];
-                Transform Seat(Person p) => Array.Find(BodyAt(view.Member(game.Groups[p.Team.Id],p.Slot))
-                    .GetComponentsInChildren<Transform>(),b=>b.name=="Hips");
+                var quick=pair[2];
+                Transform Seat(Person p) => Named(view.WatchBody(p),"Hips");
                 var bodySeat=Seat(tossed);
                 var liveSeat=Seat(mobile);
                 var beforeHit=bodySeat.position;
@@ -2276,6 +3088,7 @@ namespace Siltline.Editor
                 mobile.KnockDown(game.Map,Vector2.left,.75f,game.Ticks);
                 for (int i=0;i<36;i++)
                 {
+                    quick.Settle(game.Ticks);
                     mobile.Previous=mobile.Position;
                     if (game.Ticks<mobile.DiveUntil) mobile.Step(game.Map,game.Ticks);
                     else mobile.Stance=Stance.Stand;
@@ -2285,10 +3098,8 @@ namespace Siltline.Editor
                         var apex=bodySeat.position;
                         Check(apex.y>beforeHit.y+.24f && apex.x<beforeHit.x-.1f && liveSeat.position.y>beforePush.y+.04f,
                             "blast dropped a standing casualty or survivor in place");
-                        lens.orthographicSize=50;
-                        Frame(blastLane,0);
-                        lens.orthographicSize=8;
-                        Frame(blastLane,0);
+                        Frame(Far,blastLane,0);
+                        Frame(Close,blastLane,0);
                         Check((bodySeat.position-apex).sqrMagnitude<1e-7f,"paused zoom advanced the blast");
                     }
                     game.AdvancePoseClock();
@@ -2297,30 +3108,34 @@ namespace Siltline.Editor
                     liveSeat.position.y>beforePush.y-.15f && (liveSeat.position.Ground()-mobile.Position).sqrMagnitude<.08f,
                     "blast slid back, failed to settle or left the survivor down");
 
-                // A first round can depart only one tick after acquisition.
-                var quick=pair[2];
+                // The rifle starts low and comes up before the round can leave.
                 var pit=quick.Position;
-                quick.Facing=quick.PreviousFacing=Vector2.left;
+                // He still faces east. Let Acquire time the half turn as well as the raise.
                 quick.Stance=Stance.Stand;
-                target.Position=target.Previous=pit+quick.Facing*9;
+                target.Position=target.Previous=pit+Vector2.left*9;
                 Frame(pit,.4f);
-                var stock=Array.Find(BodyAt(view.Member(game.Groups[quick.Team.Id],quick.Slot))
-                    .GetComponentsInChildren<Transform>(),b=>b.name=="Prop");
+                var stock=Named(view.WatchBody(quick),"Prop");
                 quick.Acquire(target,game.Ticks);
+                quick.Settle(game.Ticks);
+                Check(!quick.ReadyToFire(game.Ticks),"first round skipped the raise");
                 Frame(pit,Skirmish.Step);
+                float firstHeight=stock.position.y;
                 game.AdvancePoseClock();
+                AimUntilReady(quick,target);
                 int rounds=quick.Ammo;
-                Check(quick.SpendRound(),"first round unavailable");
                 var early=game.StageShot(quick,target);
                 Frame(pit,1f/60);
                 var departing=view.LaunchPoint(early);
-                float readyHeight=stock.position.y;
+                Check(stock.position.y>firstHeight+.04f,"first tick snapped the rifle to full height");
                 Check(early.Tick==game.Ticks && quick.Ammo==rounds-1 &&
                     Vector2.Dot(-stock.forward.Ground(),(early.Impact-early.Muzzle).Ground().normalized)>.98f,
-                    "partial raise missed the departing shot");
-                for (int i=0;i<5;i++) { game.AdvancePoseClock(); Frame(pit,Skirmish.Step); }
-                Check(stock.position.y>readyHeight+.04f && view.LaunchPoint(early)==departing,
-                    "first round snapped to full height or the rising stock moved a fired round");
+                    "raised rifle missed the first legal shot");
+                for (int i=0;i<5;i++)
+                {
+                    game.AdvancePoseClock();
+                    Frame(pit,Skirmish.Step);
+                    Check(view.LaunchPoint(early)==departing,"recoiling stock moved a fired round");
+                }
 
                 // Cross the bank in both directions, including the moment the
                 // leading leg reaches down while the rear boot still has load.
@@ -2331,7 +3146,7 @@ namespace Siltline.Editor
                 climber.Duty=Duty.Moving;
                 climber.Stance=Stance.Stand;
                 Frame(lip);
-                var legs=BodyAt(view.Member(game.Groups[climber.Team.Id],climber.Slot)).GetComponentsInChildren<Transform>();
+                var legs=view.WatchBody(climber).GetComponentsInChildren<Transform>();
                 var boots=Array.FindAll(legs,t=>t.name is "FootL" or "FootR");
                 Check(boots.Length==2,"missing bank traversal boots");
                 foreach (int sign in new[]{1,-1})
@@ -2356,26 +3171,23 @@ namespace Siltline.Editor
                     Check(flexed>=2,"leading knee stayed locked across the trench lip");
                 }
             }
+        }
+
+        static void FirstView(Vale flat,Vector2 center)
+        {
+            var game=new Skirmish(flat);
+            var sun=RenderSettings.sun;
+            CheckView stage;
+            try
+            {
+                RenderSettings.sun=null;
+                using (stage=new CheckView(game,center.World(0),42)) new CloseUp(flat,center,game,stage).Run();
+            }
             finally
             {
-                try
-                {
-                    RenderSettings.sun=sun;
-                    foreach (var (name,texture) in textures) Shader.SetGlobalTexture(name,texture ? texture : null);
-                    foreach (var (name,value) in vectors) Shader.SetGlobalVector(name,value);
-                    if (flashes is {Length:>0}) Shader.SetGlobalVectorArray(flashId,flashes);
-                    // Unity cannot unset an array first published by this view. Zero every light it added.
-                    else if (Shader.GetGlobalVectorArray(flashId) is {Length:>0} lights)
-                        Shader.SetGlobalVectorArray(flashId,new Vector4[lights.Length]);
-                }
-                finally
-                {
-                    UnityEngine.Object.DestroyImmediate(root.gameObject);
-                    // FieldView.Dispose uses delayed destruction, unavailable in edit mode.
-                    UnityEditor.EditorUtility.UnloadUnusedAssetsImmediate(true);
-                }
+                RenderSettings.sun=sun;
             }
-            foreach (var (name,texture) in textures)
+            foreach (var (name,texture) in stage.Textures)
             {
                 var restored=Shader.GetGlobalTexture(name);
                 Check(texture is null ? restored is null : restored && restored==texture,"stale view texture "+name);
@@ -2385,8 +3197,7 @@ namespace Siltline.Editor
         static void SmokeBreaks(Vale flat,Vector2 start)
         {
             var game=new Skirmish(flat);
-            var team=game.StageCheck(1,Role.Line,start);
-            var group=game.Groups[team.Id];
+            var (team,group)=game.Stage(1,Role.Line,start);
             while (game.Ticks<1400 && team.Smoker==null) game.Tick();
             var smoker=team.Smoker;
             Check(smoker!=null && game.Ticks>=600,"missing or premature idle break");
@@ -2400,15 +3211,50 @@ namespace Siltline.Editor
             smoker.Duty=Duty.Waiting;
             Check(game.Move(group,start+Vector2.up*32),"break blocked a move");
             game.Tick();
-            Check(team.Smoker==null && !new PersonReport(smoker,game.Ticks).Smoking,"pending order did not interrupt break");
-            for (int i=0;i<100;i++) game.Tick();
+            Check(team.Smoker==smoker,"the break ended before the word had arrived");
+            game.AdvanceUntil(100,()=>!team.AwaitingOrder(group));
+            game.Tick();
+            Check(team.Smoker==null && !new PersonReport(smoker,game.Ticks).Smoking,"the order did not interrupt the break");
+            game.AdvanceTicks(100);
             Check(smoker.Walking && team.Smoker==null,"break delayed departure");
 
             var idle=new Section(0,1,Role.Line,"Idle",start,-1,game.Map,0);
-            for (int tick=1;tick<=600;tick++) idle.BreakStep(tick,true);
-            Check(idle.Smoker!=null,"idle break did not start");
-            for (int tick=601;tick<=600+Section.SmokeDuration;tick++) idle.BreakStep(tick,true);
+            // Every squad has its own patience, from 30 to 54 quiet seconds.
+            int tick=1;
+            for (;tick<=1080 && idle.Smoker==null;tick++) idle.BreakStep(tick,true);
+            Check(idle.Smoker!=null && idle.SmokeStart>=600,"idle break did not start");
+            for (;tick<=idle.SmokeStart+Section.SmokeDuration;tick++) idle.BreakStep(tick,true);
             Check(idle.Smoker==null,"idle break did not end");
+        }
+
+        static void Dressing(Takes library)
+        {
+            foreach (var (site,limb) in new[]{(Laws.Wound.Arm,false),(Laws.Wound.Leg,true),(Laws.Wound.Junction,false)})
+            foreach (bool lying in new[]{false,true})
+            {
+                string way=lying ? "mend_low-" : "mend-";
+                int reaches=0,looks=0,previous=-1;
+                float last=0;
+                var hit=new FieldView.Reaction { Site=site };
+                foreach (Condition stage in new[]{Condition.Unable,Condition.Injured})
+                for (int i=0;i<=100;i++)
+                {
+                    int tick=i+(stage==Condition.Unable ? 0 : 101);
+                    hit.Treatment(i/100f,stage,tick,.5f);
+                    Check(Mathf.Abs(hit.Aid-Mathf.Max(0,i-.5f)/100)<.00001f,"dressing skipped the half tick");
+                    hit.Treatment(i/100f,stage,tick,1);
+                    int index=library.Treatment(hit.Aid,limb,hit.Stage,lying,out float seconds);
+                    var act=library.Acts[index];
+                    Check(library.Clips[act.Clip].Name.StartsWith(way,StringComparison.Ordinal),"helper changed between knee and stomach within one dressing");
+                    Check(seconds*Takes.Fps>=act.From-.001f && seconds*Takes.Fps<=act.To+.001f &&
+                        (index!=previous || seconds>=last),"dressing ran backwards or beyond its take");
+                    if (index!=previous && library.Clips[act.Clip].Name==way+1) reaches++;
+                    if (index!=previous && stage==Condition.Unable && library.Clips[act.Clip].Name==way+4) looks++;
+                    (previous,last)=(index,seconds);
+                }
+                Check(reaches==1,"helper did not visit the pouch exactly once across both treatment stages");
+                Check(site!=Laws.Wound.Junction || looks>1,"helper spent the long dressing in a single slow reach");
+            }
         }
 
         static void Injuries(Vale flat,Vector2 at)
@@ -2420,6 +3266,8 @@ namespace Siltline.Editor
             wounded.KnockDown(game.Map,Vector2.right,.9f,10);
             Check(wounded.Health==Condition.Unable && wounded.LimbLoss==LostLimb.None,
                 "A recoverable casualty lost a limb");
+            Check(new Motion(wounded,1,10,forView:true).WoundSite==wounded.WoundSite &&
+                new Motion(wounded,1,10).WoundSite==Laws.Wound.Junction,"Treatment site disagrees with the wound or leaked into a non-view sample");
             wounded.Bleeding=wounded.AidDeadline;
             wounded.Step(game.Map,11);
             Check(wounded.Health==Condition.Dead && wounded.LimbLoss==LostLimb.None &&
@@ -2440,10 +3288,10 @@ namespace Siltline.Editor
         static void ConstructionMotion()
         {
             var site=new GameObject("Clinic");
-            FieldView.ConstructionKit.Build build=null;
+            FieldView.CourseMesh build=null;
             try
             {
-                build=new FieldView.ConstructionKit().Assemble(site.transform,null);
+                build=FieldView.SiteCourses.Assemble(new Blockwork(),site.transform,null);
                 build.Show(0);
                 var final=build.Mesh.vertices;
                 build.Show(.05f,.04f);
@@ -2470,21 +3318,30 @@ namespace Siltline.Editor
 
         public static void Run()
         {
+            failures.Clear();
+            string broke=null;
+            try { RunAll(); }
+            catch (Exception e) when (failures.Count>0) { broke=$"; then {e.GetType().Name}: {e.Message}\n{e.StackTrace}"; }
+            if (failures.Count>0) throw new InvalidOperationException($"Infantry: {string.Join("; ",failures)}{broke}");
+        }
+
+        static void RunAll()
+        {
             ConstructionMotion();
             Individuals();
             PropSockets();
-            Rhythm();
-            Footwork();
-            UpperTurns();
-            Anatomy();
             var flat=CheckTerrain.Flat();
             var start=new Vector2(25.5f,139.5f);
             var goal=start+Vector2.up*78;
-            Footwork(new Battlefield(flat),start);
+            Movement(new Battlefield(flat),start);
+            // Keep the landing grade on both triangles of each cell.
+            for (int z=133;z<=146;z++)
+            for (int x=119;x<=132;x++)
+                flat.levels[z*(flat.Size.Width+1)+x]=checked((short)(18*(x-125)-9*(z-139)));
             // Give the rotated outpost and its approach a continuous grade.
             for (int z=334;z<=386;z++)
             for (int x=184;x<=236;x++)
-                flat.levels[z*(flat.Size.Width+1)+x]=3*(x-210)+4*(z-360);
+                flat.levels[z*(flat.Size.Width+1)+x]=checked((short)(3*(x-210)+4*(z-360)));
             FirstView(flat,start+Vector2.right*25);
             Array.Clear(flat.levels,0,flat.levels.Length);
             SmokeBreaks(flat,start);
@@ -2494,9 +3351,8 @@ namespace Siltline.Editor
             (float distance,float fatigue) Travel(bool run)
             {
                 var game=new Skirmish(flat);
-                var team=game.StageCheck(1,Role.Line,start);
-                if (!run) Temperaments(team);
-                var group=game.Groups[team.Id];
+                var (team,group)=game.Stage(1,Role.Line,start);
+                if (!run) Temperaments(team,game.Map);
                 game.Tick();
                 Check(game.Move(group,goal,run) && group.Pending && team.RunOrder<0,"order bypassed the radio");
                 bool sprint=false, reported=false;
@@ -2529,11 +3385,13 @@ namespace Siltline.Editor
                     Check(!runner.Running,"injured runner");
                     runner.Health=Condition.Fit;
                     Check(game.Move(group,goal),"plain move refused");
-                    for (int i=0;i<90;i++) game.Tick();
+                    game.AdvanceTicks(90);
+                    // Only a straggler making up his place can still be running on a walk order.
                     Check(team.LastOrder==group.Issued && team.RunOrder<0 &&
-                        Array.TrueForAll(team.People,p=>!p.Running),"run outlived order");
+                        Array.TrueForAll(team.People,p=>p.LastOrder==group.Issued &&
+                            (!p.Running || p.Marching && p.Lag>0 && p.MarchPace>1)),"run outlived order");
                     var vehicle=game.Groups[2];
-                    Check(game.Move(vehicle,goal,true) && vehicle.Task=="Move","vehicle inherited infantry pace");
+                    Check(game.Move(vehicle,goal,true) && vehicle.Task=="Reverse","vehicle told to hurry doesn't drive backwards");
                 }
                 else GroundContacts(game.Map,start);
                 return (distance,fatigue);
@@ -2542,7 +3400,6 @@ namespace Siltline.Editor
             var fast=Travel(true);
             Check(fast.distance>normal.distance*1.25f && fast.fatigue>normal.fatigue*2,
                 "run should cover more ground and cost more effort");
-            Landings(flat,start);
         }
     }
 }

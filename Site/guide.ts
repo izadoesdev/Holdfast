@@ -13,7 +13,7 @@ export const redSalt = {
 }
 
 export const mapImage = `/media/${redSalt.id}.webp`
-export const opening = { start: 100, delivery: 120, squad: 180, bunkhouse: 120, slots: 4 }
+export const opening = { start: 100, delivery: 120, squad: 180, bunkhouse: 120, recruits: 2 }
 
 export type Chapter = {
   id: string
@@ -25,8 +25,8 @@ export type Chapter = {
 
 export const guide: Chapter = {
   id: "guide", title: "How to play",
-  scene: "Two squads, a supply truck and an excavator at the starting base with four of 12 slots used.",
-  intro: "In Town Control, two infantry squads, a loaded supply truck and an excavator use four of your 12 slots. Send both squads to West Wells to take two different streets.",
+  scene: "Two squads, a supply truck and an excavator at the starting base.",
+  intro: "In Town Control, two infantry squads, a loaded supply truck and an excavator are yours from the start. Send both squads to West Wells to take two different streets.",
   notes: [
     ["Start a battle", "Choose Learn to play for training, or Change battle and <kbd>Enter</kbd> to deploy. After a battle, <kbd>Enter</kbd> starts a rematch. New battle returns to setup."],
     ["Your first order", "Pan with <kbd>WASD</kbd> and scroll to zoom. Select your squads, then right-click a town beside the score. Left-click to look there."],
@@ -34,7 +34,7 @@ export const guide: Chapter = {
     ["Draw a trench", "Press <kbd>T</kbd> and drag near your base. Release on green. Your squad keeps moving while the trench takes shape. <a href='/systems/construction/'>Build and repair</a> directly on the field."],
     ["Check your orders", "Press <kbd>L</kbd> for Radio or <kbd>M</kbd> for the map. A gold order is waiting for a reply."],
     ["Take a town", "Hold one block inside friendly lines. Elsewhere, hold two and lead. Capture a block with two fit soldiers on foot from one combat squad. Houses and trenches count. Support crews can defend or contest a block."],
-    ["Pause and recover", "Press <kbd>Space</kbd> to pause for orders and again to let time pass. <kbd>Esc</kbd> cancels a tool. Open Training in the Field guide with <kbd>F1</kbd> to resume or retry skipped steps. Settings → Controls also links to the shortcuts."],
+    ["Pause and recover", "Press <kbd>Space</kbd> to pause for orders and again to let time pass. <kbd>Esc</kbd> cancels a tool. Open Training in the Field guide with <kbd>F1</kbd> to resume or retry skipped steps. Settings → Controls lists every key."],
   ],
 }
 
@@ -47,6 +47,7 @@ export const modes: Chapter = {
     ["Conquest", "Take the enemy headquarters. If yours falls, another base gives you 90 seconds to retake it. The last army in command wins."],
     ["Holdout", "Stop a regular supply truck and a fit guard on foot in West Wells. Clear the truck’s route, passengers and boarding orders. After the pickup report, stop within 20 m of FOB Alder. Bring home two groups out of three. Thorn can intercept them."],
     ["Breakthrough", "Hold a block in Quarry, Salt Market or Kilns. Get two squads into East Gate’s eastern streets while the route is open. Each needs two fit soldiers on foot there at the same time. Thorn can cut the route or stop the crossing."],
+    ["Playground", "Nobody wins and nothing costs anything. Put units of any army on either side and press Go. Pause to add, move or remove them. Reset brings back your first setup."],
   ],
 }
 
@@ -56,10 +57,10 @@ export const systems = [
     scene: "A six-person squad in a trench with its order controls open.",
     intro: "A squad keeps moving until it hears your order to halt.",
     notes: [
-      ["Selecting units", "Click one unit in a mixed selection to pick it alone. <kbd>Tab</kbd> selects mobile units without posted or reserved duties. Click a portrait to inspect, press <kbd>I</kbd> to follow or <kbd>F</kbd> to return."],
+      ["Selecting units", "Click one unit in a mixed selection to pick it alone. <kbd>Tab</kbd> selects mobile units without posted or reserved duties. Click a portrait to inspect, press <kbd>I</kbd> to follow or <kbd>J</kbd> to return."],
       ["Control groups", "Save a selection with <kbd>Ctrl</kbd> or <kbd>Cmd</kbd> and a number from 1 to 9. Hold <kbd>Shift</kbd> too to add units. Save an empty selection to clear it. Press the number to recall the group or double-tap to frame it. Numbered order cards take priority."],
-      ["Squad orders", "Choose Suppress or a stance on the squad card. Auto lets soldiers choose their own stance. <kbd>X</kbd> holds position. Use <kbd>P</kbd> to mark a target. Moving keeps the mark. <kbd>Shift</kbd>+<kbd>P</kbd> clears it and allows free fire."],
-      ["Hold fire", "Press <kbd>/</kbd> to hold or resume fire across the selection, including artillery. Shells already in flight will still land."],
+      ["Squad orders", "Choose Suppress or a stance on the squad card. Auto lets soldiers choose their own stance. <kbd>X</kbd> holds position. Use Attack or <kbd>F</kbd> to mark a target. Moving keeps the mark. Clear fire order lets them choose for themselves again."],
+      ["Hold fire", "Press <kbd>C</kbd> to hold or resume fire across the selection, including artillery. Shells already in flight will still land."],
       ["Mortar orders", "Choose Pick target and click the field or map. The crew aims at your mark even if the enemy moves. Without an observer the rounds spread farther apart. Find target stays available until the last shell lands or you issue another order."],
       ["Seen and heard", "Click a portrait to see when that person last saw something and when they heard about it. Another squad can confirm a report only if it recently saw the same person or vehicle."],
       ["What reaches your map", "A squad report can include older check-ins from individual people. A late sighting can’t overwrite a newer one."],
@@ -78,7 +79,7 @@ export const systems = [
       ["Independent decisions", "Each person has their own route, observations and physical condition. A medic can interrupt a journey for an urgent case."],
       ["Individual view", "Click a portrait to see what that person knows. Press <kbd>I</kbd> to follow them."],
       ["Fatigue", "Running tires people out. A tired recruit carrying a thermos can use it once while resting."],
-      ["Regrouping", "Press <kbd>J</kbd> to locate the farthest member of a squad or <kbd>C</kbd> to regroup it."],
+      ["Regrouping", "Under More, Find stray goes to the farthest member of a squad and Regroup brings everyone together."],
       ["Service records", "Each person keeps a service record of their last three reported milestones."],
     ],
   },
@@ -87,7 +88,7 @@ export const systems = [
     intro: "Staff a bunkhouse first and your squad must wait for the second truck.",
     scene: "A loaded supply truck and a Free Towns flatbed at the delivery point.",
     notes: [
-      ["At the top of the field", "Click Supplies to see the supply map or Delivery to find your main base. People opens Recruit. Slots opens Units when the roster is enabled. Inspect depot labels without changing deliveries. Right-clicks on the supply map issue no field orders."],
+      ["At the top of the field", "Click Supplies to see the supply map or Delivery to find your main base. People opens Recruit. Inspect depot labels without changing deliveries. Right-clicks on the supply map issue no field orders."],
       ["Deliveries", `The first truck brings ${opening.delivery} supplies and six people. Later trucks bring up to three people to refill your reserve of 12. Each empty seat adds 10 supplies, up to 150 per delivery.`],
       ["Convoys", "Click Delivery to open headquarters and choose Upgrade convoy. Each extra truck takes 30 seconds to prepare. Once a truck sets out, orders and refunds affect the following load."],
       ["Field supply", "Each soldier can refill from a stocked FOB, depot or outpost within 35 m. Bring the squad leader or vehicle within 20 m for shared reserves or vehicle ammunition. Empty weapons get the first rounds."],
@@ -101,7 +102,7 @@ export const systems = [
     intro: "When the radio fails, a runner can bring the stock report back.",
     notes: [
       ["Delivery priority", "Select an outpost to see which base supplies it, change its delivery priority or pause deliveries."],
-      ["Hire a runner", "Each outpost adds one unit slot. Hire a runner for 40 supplies and one person. Your squads stay on duty. The runner uses no slot and follows connected trenches to bring back up to 60 stores per trip."],
+      ["Hire a runner", "Hire a runner for 40 supplies and one person. Your squads stay on duty. The runner follows connected trenches to bring back up to 60 stores per trip."],
       ["Stock reports", "A staffed outpost reports every 30 seconds."],
       ["Supplying base", "Outposts draw supplies from the nearest base along their route back to the main base."],
     ],
@@ -118,14 +119,14 @@ export const systems = [
       ["Taking cover", "Choose Dig in on the squad card, then click the ground for a short trench or drag to draw one. To enter a finished trench, choose Occupy or right-click it with infantry selected. If it only fits part of the squad, the rest seek cover nearby."],
       ["Inspect a job", "Click a construction marker to see progress, time left on site and the refund for cancelling. Find the excavator or send help from the same panel. Outpost markers open the staffing plan."],
       ["Cancel work", "Use Cancel on the job panel, or leave placement, point at unfinished work and press <kbd>Delete</kbd> or <kbd>Backspace</kbd>."],
-      ["Move on", "Place trenches, defences and forward bases in a base area or within 30 m of a unit. It can leave once you place the order. Keep control of buildings during repairs or conversions. After 30 seconds of interrupted work, unused supplies return automatically."],
+      ["Move on", "Build anywhere the ground allows. The excavator drives there and waits for supplies that are still on the road. Keep control of buildings during repairs or conversions. Work stops while you don’t hold the place. Cancel it to get unused supplies back."],
       ["Infantry help", "Select any infantry squad and right-click an unfinished job. Each soldier at work adds 10% speed, up to 60%. Machine work stops if the excavator leaves. Rifle and guard squads inside a trench can choose Extend to dig by hand."],
       ["Upgrade a nest", "Click a friendly MG nest and hover over Upgrade to bunker to compare firing arcs. A roof and two extra posts cost 60 supplies and take 14 seconds before bonuses. The crew, facing and trench entrance stay in place. Hold <kbd>V</kbd> to place a separate bunker."],
       ["Depots and outposts", "A depot holds 480 stores and refills trucks. An outpost holds 240 stores and offers first aid and twelve trench positions."],
       ["Time and supplies", "Each excavator digs 2 m per second before help. Bends take longer. Trenches are free. Sandbags, wire and tank traps cost supplies by the metre."],
       ["Work near a base", "Union builds 35% faster within 20 m of a stocked, uncontested base, depot or outpost. Trenches take the same time for everyone."],
       ["Repair or adapt", "Click an existing building to repair and fortify it or fit a service. <a href='/systems/buildings/'>Compare building options</a>."],
-      ["New forward bases", "Each opens a recruitment queue, adds four unit slots and establishes a supply road."],
+      ["New forward bases", "Each opens a recruitment queue and establishes a supply road."],
     ],
   },
   {
@@ -135,7 +136,7 @@ export const systems = [
     notes: [
       ["Building services", "Click a building to fit a medbay, supply depot, radio station or bunkhouse. Each needs one person and half the usual supplies, rounded up. A collapse cancels work and redirects people on the way."],
       ["Structural damage", "As condition falls below 75%, 50% and 25%, positions nearest the original damage close and their occupants move out."],
-      ["Repairs", "Click a building for Fortify or Repair and fortify, both 60 supplies. Deselect mortars and artillery before using <kbd>Alt</kbd>+right-click to fortify. A selected mortar or artillery vehicle turns the shortcut into a fire order. To occupy it with infantry, choose Send inside or right-click."],
+      ["Repairs", "Click a building for Fortify or Repair and fortify, both 60 supplies. To occupy it with infantry, choose Send inside or right-click."],
     ],
   },
   {
@@ -143,14 +144,14 @@ export const systems = [
     scene: "The Free Towns support roster with supply trucks and the command bus.",
     intro: "Additional bases let you recruit multiple squads at the same time.",
     notes: [
-      ["Reinforcements", `Recruit a squad for ${opening.squad} supplies and six people. Orders reserve supplies, people and a unit slot.`],
-      ["At the unit limit", `A bunkhouse adds ${opening.slots} slots. Build one for ${opening.bunkhouse} supplies and two people or convert a house for ${opening.bunkhouse / 2} supplies and one person.`],
-      ["Infantry", "Press <kbd>R</kbd> for Recruit. Cards 1–7 order infantry, medics, gunners, an AT team, mortars, marksmen and drones. Free Towns calls its infantry Volunteers, its medics Rescue crew, its gunners Town guard and its drone team Survey crew."],
+      ["Reinforcements", `Recruit a squad for ${opening.squad} supplies and six people. Order before you can pay and the base waits for the trucks.`],
+      ["More people", `A bunkhouse brings ${opening.recruits} more people on every truck. Build one for ${opening.bunkhouse} supplies and two people or convert a house for ${opening.bunkhouse / 2} supplies and one person.`],
+      ["Infantry", "Press <kbd>B</kbd> for Recruit. Cards 1–7 order infantry, medics, gunners, an AT team, mortars, marksmen and drones. Free Towns calls its infantry Volunteers, its medics Rescue crew, its gunners Town guard and its drone team Survey crew."],
       ["Vehicles", "Cards 1–5 order a tank, infantry support vehicle, light transport, excavator and mobile artillery. Frontier adds the Katyusha on 6. Union and Frontier use an MRAP and Free Towns uses a Dorna pickup. Each light transport carries six passengers and 120 stores."],
-      ["Lost your last excavator?", "Choose Recruit → Vehicles → 4. Even at the unit limit, you can order one replacement for 150 supplies and one person. It counts towards your total. Build a bunkhouse to make room for the next order."],
+      ["Lost your last excavator?", "Choose Recruit → Vehicles → 4. A replacement costs 150 supplies and one person."],
       ["Support", "Press 1 for a supply truck or 2 for an ambulance. Free Towns can order a command bus on 3. Use <kbd>Y</kbd> for the Reaper."],
-      ["Parallel queues", "Queue up to 12 orders per base. Each base processes one at a time, so different bases can recruit simultaneously."],
-      ["Rally points", "Press <kbd>G</kbd> to set where newly recruited units gather."],
+      ["Parallel queues", "Queue as many orders as you like. Each base processes one at a time, so different bases can recruit simultaneously."],
+      ["Rally points", "Click the flag under the recruit cards, then the ground, to set where new units gather."],
       ["Refunds", "Losing a base refunds unfinished orders. A blocked exit holds up everyone behind the first group."],
     ],
   },
@@ -160,9 +161,9 @@ export const systems = [
     intro: "People can vault low barriers that vehicles must find a way around.",
     notes: [
       ["On foot", "People can vault low barriers when moving through the district."],
-      ["Transport", "Select infantry and right-click a parked friendly vehicle. Once everyone is aboard, drive to cover and press <kbd>Shift</kbd>+<kbd>U</kbd> to unload. Dismount infantry to take a block."],
+      ["Transport", "Select infantry and right-click a parked friendly vehicle. Once everyone is aboard, drive to cover and press <kbd>V</kbd> to unload. Dismount infantry to take a block."],
       ["Turning space", "Give wheeled vehicles room to turn. Leave the delivery lane at your base clear."],
-      ["Changing pace", "Hold <kbd>Shift</kbd> and right-click to run. Vehicles keep their normal pace."],
+      ["Changing pace", "Hold <kbd>Shift</kbd> and right-click to run. Vehicles drive there in reverse."],
     ],
   },
   {
@@ -256,14 +257,14 @@ export const examples: Record<Exclude<SystemId,"sound">, Example> = {
     ["Signal restored", "If a newer radio report arrives first, the base ignores the runner’s older count."],
   ]],
   recruitment: ["Place a recruitment order", [
-    ["Queue a squad", "Your base reserves the people, supplies and unit slot. It checks for space for every arriving person."],
+    ["Queue a squad", "Your base sets aside the people and supplies, or waits for them. It checks for space for every arriving person."],
     ["Exit blocked", "The whole queue waits. If the first group still can’t leave after 30 seconds, that order is refunded."],
-    ["Cancel an order", "Cancel before dispatch to recover the supplies, people and unit slot."],
+    ["Cancel an order", "Cancel before dispatch to recover the supplies and people."],
   ]],
   construction: ["Start a building project", [
     ["Plan a site", `Place a bunkhouse in a friendly base area. You need ${opening.bunkhouse} supplies and two people to staff it.`],
     ["Enemy nearby", "A recent enemy report can block placement. Move the plan back towards your base or secure the ground and try again."],
-    ["Place the order", `Click when the outline turns green. The excavator builds the bunkhouse and adds ${opening.slots} unit slots when finished.`],
+    ["Place the order", `Click when the outline turns green. The excavator builds the bunkhouse. Then every truck brings ${opening.recruits} more people.`],
   ]],
   buildings: ["Choose a medical facility", [
     ["Convert a house", "A medbay costs 55 supplies, needs one person and takes 55% of the normal construction work."],

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 using JsonUtility = UnityEngine.JsonUtility;
 
 namespace Siltline
@@ -42,11 +43,6 @@ namespace Siltline
         public int A, B;
         public float X;
         public ushort Code;
-    }
-
-    internal struct MatchFacts
-    {
-        public string Build, Platform, Session, District, BattleMode, Difficulty;
     }
 
     // The entire export contract. Dates, events and error text stay on this machine.
@@ -89,13 +85,6 @@ namespace Siltline
         }
 
         [Serializable]
-        struct DropLine
-        {
-            public string k;
-            public int dropped;
-        }
-
-        [Serializable]
         struct CodeLine
         {
             public string k;
@@ -103,30 +92,9 @@ namespace Siltline
             public string m;
         }
 
-        // A flat local record keeps the retention date out of MatchClosed.
+        // A line of the history is a report behind its day. MatchClosed never carries that date.
         [Serializable]
-        struct MatchLine
-        {
-            public string day, build, platform, session, district, battle_mode, difficulty, outcome;
-            public int minutes, stalls, objective_empty_minutes, order_failures, truck_order_failures, radio_peak_per_minute;
-            public string lan_failure;
-            public int ui_repeat_failures, frame_p95_ms, frame_p99_ms, slow_frame_pct;
-            public float sim_frame_p99_ms;
-            public int heap_peak_mb;
-
-            public MatchLine(DateTime now, in MatchReport r)
-            {
-                day=now.ToString(Day,Invariant);
-                build=r.build; platform=r.platform; session=r.session; district=r.district;
-                battle_mode=r.battle_mode; difficulty=r.difficulty; outcome=r.outcome;
-                minutes=r.minutes; stalls=r.stalls; objective_empty_minutes=r.objective_empty_minutes;
-                order_failures=r.order_failures; truck_order_failures=r.truck_order_failures;
-                radio_peak_per_minute=r.radio_peak_per_minute; lan_failure=r.lan_failure;
-                ui_repeat_failures=r.ui_repeat_failures; frame_p95_ms=r.frame_p95_ms;
-                frame_p99_ms=r.frame_p99_ms; slow_frame_pct=r.slow_frame_pct;
-                sim_frame_p99_ms=r.sim_frame_p99_ms; heap_peak_mb=r.heap_peak_mb;
-            }
-        }
+        struct DayLine { public string day; }
 
         const string Day = "yyyy-MM-dd", Stamp = "yyyyMMdd-HHmmss";
         const int HistoryLimit = 200;
@@ -134,12 +102,10 @@ namespace Siltline
         // recently another player must have written its event file to count as open.
         const double StaleLock = 30, ActiveFile = 600;
         static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
-        static readonly string[] Names = {
-            "match_start", "match_end", "match_stall", "unit_stuck", "objective_empty", "objective_regained",
-            "order_failed", "truck_order_failed", "truck_retry", "radio_burst", "lan_stage", "lan_behind",
-            "lan_failed", "ui_repeat_failure", "ui_backtrack", "player_mark", "slow_frame", "perf_regression", "radio_traffic"
-        };
-        static readonly string[] Reasons = {"none","timeout","unreachable","version","desync","map_mismatch","lost","other"};
+        static readonly string[] Names = Written(typeof(DiagKind)), Reasons = Written(typeof(LanFailure));
+        // MatchStart stands in the files as match_start.
+        static string[] Written(Type names) => Array.ConvertAll(Enum.GetNames(names),
+            name => Regex.Replace(name,"(?<=.)([A-Z])","_$1").ToLowerInvariant());
         static readonly Dictionary<ushort,string> Templates = new();
         readonly string folder;
         readonly Func<DateTime> clock;
@@ -151,7 +117,7 @@ namespace Siltline
         readonly HashSet<(DiagKind,int)> warned = new();
         readonly StringBuilder text = new(1024);
         readonly HashSet<ushort> written = new();
-        readonly List<MatchLine> history = new(HistoryLimit);
+        readonly List<(DateTime day,MatchReport report)> history = new(HistoryLimit);
         readonly Queue<(DateTime day,string json)> unsaved = new(4);
         readonly string suffix = unchecked((uint)Guid.NewGuid().GetHashCode()).ToString("D10",Invariant);
         readonly Dictionary<ushort,int> truckErrors = new();
@@ -162,7 +128,7 @@ namespace Siltline
         long heapPeak;
         float lastBurst;
         DateTime lastWarning;
-        MatchFacts setup;
+        MatchReport setup;
         StreamWriter events;
         long bytes, historyBytes;
         int historyLines;
@@ -205,7 +171,7 @@ namespace Siltline
                 Prune(now);
                 if (File.Exists(Matches))
                 {
-                    using var guard = TryLock();
+                    using var guard = HistoryLock.Take(folder);
                     ReadHistory(now,load:true,trim:guard != null);
                 }
             }
@@ -240,7 +206,8 @@ namespace Siltline
             return value;
         }
 
-        internal void BeginMatch(in MatchFacts facts)
+        // The setup names the build, the machine and the kind of battle. The rest is measured.
+        internal void BeginMatch(in MatchReport facts)
         {
             if (!Enabled) return;
             Flush();
@@ -324,47 +291,31 @@ namespace Siltline
             return 0;
         }
 
-        // Keep only occupied ticks in (now - 60 s, now]. Voice and network
-        // clocks keep their original millisecond and game-tick precision.
+        // The calls in (now - 60 s, now]. Voice and network clocks keep
+        // their original millisecond and game-tick precision.
         sealed class RadioMinute
         {
-            readonly Queue<(int tick,int calls)> earlier = new(64);
+            readonly Queue<int> calls = new(64);
             readonly int frequency;
-            int tick, current, count;
+            int tick;
             internal int Peak, Total;
 
             internal RadioMinute(int frequency) => this.frequency = frequency;
 
             internal void Reset()
             {
-                earlier.Clear();
-                tick = current = count = Peak = Total = 0;
+                calls.Clear();
+                tick = Peak = Total = 0;
             }
 
             internal int Add(float seconds)
             {
-                int now = (int)(seconds*frequency+.5f);
-                if (now > tick)
-                {
-                    int cutoff = now-60*frequency;
-                    if (tick <= cutoff)
-                    {
-                        earlier.Clear();
-                        count = 0;
-                    }
-                    else
-                    {
-                        while (earlier.Count > 0 && earlier.Peek().tick <= cutoff)
-                            count -= earlier.Dequeue().calls;
-                        if (current > 0) earlier.Enqueue((tick,current));
-                    }
-                    tick = now;
-                    current = 0;
-                }
-                ++current;
+                tick = Math.Max(tick,(int)(seconds*frequency+.5f));
+                while (calls.Count > 0 && calls.Peek() <= tick-60*frequency) calls.Dequeue();
+                calls.Enqueue(tick);
                 ++Total;
-                Peak = Math.Max(Peak,++count);
-                return count;
+                Peak = Math.Max(Peak,calls.Count);
+                return calls.Count;
             }
         }
 
@@ -392,8 +343,8 @@ namespace Siltline
             if (traffic.Total > 0)
                 Record(new DiagEvent { Kind=DiagKind.RadioTraffic, Seconds=seconds, Frame=frames, A=traffic.Peak, B=traffic.Total });
             var report = new MatchReport {
-                build=Label(setup.Build), platform=Label(setup.Platform), session=Label(setup.Session),
-                district=Label(setup.District), battle_mode=Label(setup.BattleMode), difficulty=Label(setup.Difficulty),
+                build=Label(setup.build), platform=Label(setup.platform), session=Label(setup.session),
+                district=Label(setup.district), battle_mode=Label(setup.battle_mode), difficulty=Label(setup.difficulty),
                 outcome=outcome is "won" or "lost" or "draw" ? outcome : "left", minutes=(int)(seconds/60+.5f),
                 stalls=Count(DiagKind.MatchStall), objective_empty_minutes=(int)(emptySeconds/60+.5f),
                 order_failures=Count(DiagKind.OrderFailed), truck_order_failures=Count(DiagKind.TruckOrderFailed),
@@ -403,8 +354,7 @@ namespace Siltline
                 sim_frame_p99_ms=Percentile(sim,99)/10f, heap_peak_mb=(int)(heapPeak >> 20)
             };
             DateTime now = clock();
-            var line = new MatchLine(now,report);
-            float baseline = Baseline(line,now);
+            float baseline = Baseline(report,now);
             bool regression = baseline > 0 && report.frame_p95_ms > baseline*1.25f && report.frame_p95_ms >= baseline+2;
             if (regression)
                 Record(new DiagEvent { Kind=DiagKind.PerfRegression, Seconds=seconds, Frame=frames,
@@ -413,11 +363,11 @@ namespace Siltline
             InMatch = false;
             Summarize(report,regression ? baseline : 0);
             if (history.Count == HistoryLimit) history.RemoveAt(0);
-            history.Add(line);
+            history.Add((now.Date,report));
             try
             {
                 // Serialize before taking the shared file lock, including on first use.
-                string json = JsonUtility.ToJson(line);
+                string json = $"{{\"day\":\"{now.ToString(Day,Invariant)}\",{JsonUtility.ToJson(report).Substring(1)}";
                 if (unsaved.Count == 4)
                 {
                     unsaved.Dequeue();
@@ -480,22 +430,19 @@ namespace Siltline
             Notify(StorageWarning);
         }
 
-        string matches;
-        string Matches => matches ??= Path.Combine(folder,"matches.ndjson");
+        string Matches => Path.Combine(folder,"matches.ndjson");
 
-        bool Recent(in MatchLine line, DateTime now) =>
-            DateTime.TryParseExact(line.day,Day,Invariant,DateTimeStyles.None,out var date) &&
-            date <= now.Date && (now.Date-date).Days < maxDays;
+        bool Recent(DateTime day, DateTime now) => day <= now.Date && (now.Date-day).Days < maxDays;
 
-        float Baseline(in MatchLine current, DateTime now)
+        float Baseline(in MatchReport current, DateTime now)
         {
             int[] samples = new int[5];
             int n = 0;
             for (int i=history.Count-1;i>=0 && n<samples.Length;i--)
             {
-                var past = history[i];
+                var (day,past) = history[i];
                 if (past.build == current.build && past.platform == current.platform && past.district == current.district &&
-                    past.frame_p95_ms > 0 && Recent(past,now)) samples[n++] = past.frame_p95_ms;
+                    past.frame_p95_ms > 0 && Recent(day,now)) samples[n++] = past.frame_p95_ms;
             }
             if (n < 3) return 0;
             Array.Sort(samples,0,n);
@@ -537,8 +484,6 @@ namespace Siltline
             }
         }
 
-        HistoryLock TryLock() => HistoryLock.Take(folder);
-
         void Busy()
         {
             if (warnedBusy) return;
@@ -568,17 +513,20 @@ namespace Siltline
                 }
                 while (input.ReadLine() is string json)
                 {
-                    MatchLine line = default;
+                    MatchReport line = default;
+                    DateTime day = default;
                     if (checkDays)
                     {
-                        try { line = JsonUtility.FromJson<MatchLine>(json); }
-                        catch (Exception) { changed = true; continue; }
-                        if (!Recent(line,now) || string.IsNullOrEmpty(line.build) ||
-                            string.IsNullOrEmpty(line.platform) || string.IsNullOrEmpty(line.district))
+                        bool kept = false;
+                        try
                         {
-                            changed = true;
-                            continue;
+                            line = JsonUtility.FromJson<MatchReport>(json);
+                            kept = DateTime.TryParseExact(JsonUtility.FromJson<DayLine>(json).day,Day,Invariant,DateTimeStyles.None,out day) &&
+                                Recent(day,now) && !string.IsNullOrEmpty(line.build) &&
+                                !string.IsNullOrEmpty(line.platform) && !string.IsNullOrEmpty(line.district);
                         }
+                        catch (Exception) { }
+                        if (!kept) { changed = true; continue; }
                     }
                     if (lines.Count == HistoryLimit)
                     {
@@ -587,7 +535,7 @@ namespace Siltline
                         changed = true;
                     }
                     lines.Enqueue(json);
-                    if (load) history.Add(line);
+                    if (load) history.Add((day,line));
                 }
             }
             historyLines = lines.Count;
@@ -608,7 +556,7 @@ namespace Siltline
 
         void SaveMatches(DateTime now)
         {
-            using var guard = TryLock();
+            using var guard = HistoryLock.Take(folder);
             if (guard == null) return;
             while (unsaved.Count > 0 && (now.Date-unsaved.Peek().day).Days >= maxDays) unsaved.Dequeue();
             var file = new FileInfo(Matches);
@@ -710,7 +658,7 @@ namespace Siltline
                 if (!Directory.Exists(folder)) return;
                 Prune(clock(),true);
                 if (!File.Exists(Matches)) return;
-                using var guard = TryLock();
+                using var guard = HistoryLock.Take(folder);
                 if (guard == null || !TryDelete(Matches)) Notify("Match history busy. Could not clear it.");
             }
             catch (Exception) { Disable(); }
@@ -755,15 +703,18 @@ namespace Siltline
                 if (keySize+size <= maxFileBytes)
                 {
                     if (bytes+keySize+size > maxFileBytes) Rotate(now);
-                    events.Write(key);
-                    events.Write('\n');
-                    bytes += keySize;
+                    Line(key,keySize);
                     written.Add(code);
                 }
             }
-            events.Write(json);
-            events.Write('\n');
-            bytes += size;
+            Line(json,size);
+
+            void Line(string content, int length)
+            {
+                events.Write(content);
+                events.Write('\n');
+                bytes += length;
+            }
         }
 
         internal void Flush()
@@ -785,7 +736,7 @@ namespace Siltline
                 }
                 if (dropped > 0)
                 {
-                    WriteEvent(now,JsonUtility.ToJson(new DropLine { k="dropped", dropped=dropped }));
+                    WriteEvent(now,$"{{\"k\":\"dropped\",\"dropped\":{dropped}}}");
                     dropped = 0;
                 }
                 events?.Flush();

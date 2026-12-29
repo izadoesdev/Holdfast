@@ -1,0 +1,260 @@
+scene	man	pause	acting	US	RU	CN	FT	RUcaption	CNcaption	when	occasion	actor
+Boots	TruckA	0	asking out of habit, barely looking up	Hey, wipe your boots.	Ноги вытри.	蹭蹭鞋底。	Wipe your feet.	Wipe your feet.	Wipe your boots.	boarding a truck in Red Salt	Desert	B
+Boots	GunnerA	0.14	genuinely puzzled, keep it low	Man, we're in the desert.	Да тут песок кругом.	这儿全是沙子。	We're in a desert.	There's sand everywhere.	It's all sand here.	boarding a truck in Red Salt	Desert	A
+Boots	TruckA	0.26	stung a little, stressing swept, dead serious	I swept.	Я ж только подмёл.	我刚扫完。	I just swept.	I just swept.	I just swept.	boarding a truck in Red Salt	Desert	B
+Clean	GunnerA	0	quick aside on the way in	Wiped 'em.	Вытер.	蹭过了。	Feet are clean.	Wiped 'em.	Already did.	same pair boarding again after Boots	Board	A
+Clean	TruckA	0.41	soft approval, let the voice drop	I saw.	Видел.	看见了。	I saw.	I saw.	I saw.	same pair boarding again after Boots	Board	B
+Deep	GunnerA	0	breathless between two shovelfuls	Deep enough?	Глубины хватит?	够深了吧？	Deep enough?	Deep enough?	Deep enough?	digging	Dig	A
+Deep	GunnerB	0.46	dry, asking an honest question	How tall are you?	А рост у тебя какой?	你多高啊？	How tall are you?	How tall are you?	How tall are you?	digging	Dig	B
+Sit	GunnerA	0	tired murmur to a friend beside you, run the words together	Man, soon as I sit down they'll move us.	Только сяду, опять пошлют куда-нибудь.	我一坐下，准叫咱们走。	I sit down, they tell me to walk.	Soon as I sit down, they'll send me off again.	Soon as I sit down, they'll move us.	quiet standing halt	Stand	A
+Sit	GunnerB	0.36	a breath escapes into a laugh before the answer	So sit down.	Ну так садись.	那你快坐啊。	Then sit.	So sit down.	Then sit down, quick.	quiet standing halt	Stand	B
+Again	GunnerB	0	gently teasing an old friend, as a favour	Can you sit down again?	Может, ещё раз сядешь?	要不，你再坐一回？	Can you sit down again?	How about sitting down again?	Can you sit down again?	same pair after Sit at a different halt	Stand	B
+Again	GunnerA	0.52	quietly amused, a tired refusal	Nah, I'm good.	Нет уж, спасибо.	我还是站着吧。	No, thank you.	No thanks.	I'll stand.	same pair after Sit at a different halt	Stand	A
+Coffee	GunnerA	0	asking under your breath, hopeful	Any coffee left?	Кофе остался?	还有茶吗？	Any coffee left?	Any coffee left?	Any tea left?	quiet halt	Halt	A
+Coffee	GunnerB	0.39	guilty admission as quietly as possible	Depends whose it was.	А чей был?	你说你那杯啊？	Yours? No.	Whose was it?	You mean your cup?	quiet halt	Halt	B
+Sock	GunnerB	0	a little incredulous, conversational	You still got that rock in your boot?	Так и ходишь с камешком в берце?	鞋里那颗石子还在啊？	Still got that stone in your boot?	Still walking on that stone in your boot?	That pebble still in your shoe?	walking together	March	B
+Sock	GunnerA	0.45	matter of fact, fond of the little nuisance	...Other boot now.	Теперь в другом.	跑另一只鞋里了。	...Other boot now.	Other boot now.	Moved to the other shoe.	walking together	March	A
+Watch	GunnerA	0	quiet, impatient	That watch still work?	Времени сколько?	几点了？	Your watch works?	What time is it?	What time is it?	walking together	March	A
+Watch	GunnerB	0.32	unhurried, dry	It did, when you last asked.	На две минуты больше, чем в прошлый раз.	才过了两分钟。	It did, when you last asked.	Two minutes since you last asked.	It's only been two minutes.	walking together	March	B
+Home	GunnerB	0	absent-minded, missing home	My kid's walking now.	Сын у меня уже ходит.	我儿子会走路了。	My boy took his first steps.	My boy's walking now.	My son's walking now.	walking together	March	B
+Home	GunnerA	0.62	quiet surprise, the smile is in the voice	Already?	Уже?	这么快啊？	Already?	Already?	So soon?	walking together	March	A
+Home	GunnerB	0.72	a little catch in the voice, almost a whisper	Yeah. Saw it on my phone.	Ага. На видео видел.	嗯，视频里看的。	Yeah. I saw the video.	Yeah. Saw it on video.	Yeah. Saw it on video.	walking together	March	B
+Bread	GunnerB	0	sleepy, checking something	Hey, you eat yet?	Ты ел сегодня?	吃了没？	You want some bread?	You eaten today?	You eaten yet?	resting together	Halt	B
+Bread	GunnerA	0.19	quiet, grateful, brushing off the question	Nah, man, I'm good.	Да нормально всё.	我不饿。	Mm, I'm all right.	I'm all right.	I'm not hungry.	resting together	Halt	A
+Bread	GunnerB	0.42	warm but firm, no nonsense	Here. Take half.	На, держи половину.	拿着，分你一半。	Here. Take half.	Here. Take half.	Here. Half for you.	resting together	Halt	B
+Night	GunnerB	0	in the dark, quiet aside	You asleep?	Спишь?	睡着了？	Are you asleep?	You asleep?	You asleep?	prone at night	ProneNight	B
+Night	GunnerA	0.8	exhausted, eyes still shut, mutter	I was.	Теперь нет.	刚睡着。	I was.	Not anymore.	I just fell asleep.	prone at night	ProneNight	A
+Close	GunnerB	0	under your breath, after a scare, hard to get the words out	You good?	Ты цел?	没事吧？	You all right?	You all right?	You okay?	safe again after a close pass	Close	B
+Close	GunnerA	0.42	getting your breath back, shaky, embarrassed	Just give me a second.	Секунду, дай отдышаться.	让我喘口气。	Wait. Give me a second.	Give me a second to catch my breath.	Let me catch my breath.	safe again after a close pass	Close	A
+Way	GunnerA	0	low private question as you get in, a little unsure	You know where we're going?	Ты хоть знаешь, куда едем?	咱们这是去哪儿啊？	You know the way?	Do you even know where we're going?	Where are we headed?	boarding a truck	Board	A
+Way	TruckA	0.24	with a little breath of a laugh, almost to yourself	I was gonna ask you.	Я у тебя хотел спросить.	我还想问你呢。	I thought you knew.	I was gonna ask you.	I was gonna ask you.	boarding a truck	Board	B
+Rub	GunnerB	0	walking abreast, noticing a friend favour one shoulder	That strap still rubbing?	Лямка так и трёт?	背带还磨啊？	Still sore under that strap?	That strap still rubbing?	That strap still rubbing?	walking together	March	B
+Rub	GunnerA	0.21	without breaking stride, resigned	Yeah, right where I put the tape.	Ага. Прямо под пластырем.	嗯，就贴胶布那块儿。	Right under the plaster, yeah.	Yeah. Right under the bandage.	Yeah, right where I put the tape.	walking together	March	A
+Tick	GunnerA	0	on a quiet stretch of walking, listening between steps	What's clicking every time you step?	Что у тебя там всё время щёлкает?	你那儿怎么走一步响一下？	What's that little click when you walk?	What's that clicking all the time?	What's that noise with every step?	walking together	March	A
+Tick	GunnerB	0.37	a little sheepish, keep walking	Spoon. Hang on.	Ложка. Сейчас уберу.	勺子。我往里塞塞。	My spoon. Give me a moment.	My spoon. I'll put it away.	My spoon. I'll tuck it in further.	walking together	March	B
+Pace	GunnerB	0	on a long walk, breath shortening	Take it down a notch, would you?	Ты чуть помедленней, а?	你稍微慢点儿行吗？	A bit slower, eh?	Slow down a little, will you?	Can you slow down a bit?	walking together	March	B
+Pace	GunnerA	0.15	genuinely surprised, looking over	Sorry. Thought you were right here.	Блин, я думал, ты рядом.	哎，我以为你就在边上呢。	Sorry, I thought you were beside me.	Damn, I thought you were beside me.	Oh, I thought you were right here.	walking together	March	A
+Orange	GunnerA	0	waiting together, catching a familiar smell	You got an orange?	У тебя мандарин, что ли?	你带橘子了？	Is that an orange I smell?	You got a tangerine?	You bring a tangerine?	quiet halt	Halt	A
+Orange	GunnerB	0.32	mild regret, glancing at your hands	Just the peel. Here, smell my hands.	Одни корки остались. На, понюхай.	就剩皮了。你闻闻我手。	Just the peel. Here, smell my hands.	Just the peels. Here, have a sniff.	Just the peel. Smell my hands.	quiet halt	Halt	B
+Hair	GunnerB	0	during a halt, studying the back of a friend's head	You missed a spot back here.	У тебя тут сзади клок остался.	你后头这块儿没推干净。	You've left a bit here at the back.	There's a tuft left back here.	You missed a spot back here.	quiet halt	Halt	B
+Hair	GunnerA	0.28	slightly worried, trying to feel it	How big?	Сильно видно?	一大片吗？	How much did I miss?	Does it show?	Is it a big patch?	quiet halt	Halt	A
+Message	GunnerA	0	on a long halt, picking up a private conversation	She get your message?	Ну что, дошло ей сообщение?	你那消息发过去了没？	Did she get your message in the end?	So, did she get your message?	Did your message go through?	quiet halt	Halt	A
+Message	GunnerB	0.61	relieved, quietly fond	Yeah. Sent me one of the dog snoring.	Ага. Прислала, как пёс храпит.	嗯，还给我录了段狗打呼噜。	Yes. She sent a clip of the dog snoring.	Yeah. She sent me one of the dog snoring.	Yeah. She recorded the dog snoring for me.	quiet halt	Halt	B
+Pen	GunnerB	0	waiting side by side, tentative	You still got my pen?	Моя ручка ещё у тебя?	我那支笔还在你那儿吗？	Have you still got my pen?	You still got my pen?	You still got my pen?	quiet halt	Halt	B
+Pen	GunnerA	0.46	trying to remember, then certain	Blue one? It's in your sleeve.	Синяя? Так вон же, на рукаве у тебя.	蓝的？你看你袖子上。	The blue one? Check your sleeve.	The blue one? It's right there on your sleeve.	The blue one? Look at your sleeve.	quiet halt	Halt	A
+Seam	GunnerA	0	filling sandbags, a quiet warning mid-scoop	Whoa, that one's split.	Стой, этот по шву разошёлся.	哎，这个开线了。	Wait, that one's torn.	Wait, this one's split at the seam.	Hey, the stitching's come loose.	filling sandbags	Bags	A
+Seam	GunnerB	0.13	still holding the bag, practical	Here, slip another one over it.	На, сверху ещё один натяни.	来，外头再套一个。	Put a second one round it.	Here, pull another one over it.	Here, put another one over it.	filling sandbags	Bags	B
+Knot	GunnerB	0	filling sandbags, trying to gather the neck	Leave me a little more to tie.	Много насыпал, не завяжу.	少装点儿，留个口儿好扎。	Leave a bit more for the knot.	Too full. I can't tie it.	Put less in. Leave room to tie it.	filling sandbags	Bags	B
+Knot	GunnerA	0.22	seeing the problem, matter of fact	Tip some back in here.	Отсыпь вот сюда.	往我这儿倒点儿。	Pour a little back. Here.	Tip some out in here.	Pour some over here.	filling sandbags	Bags	A
+Gloves	GunnerA	0	between sandbags, watching a friend fumble with a tie	Want my gloves?	Дать тебе перчатки?	我手套给你用？	Do you need my gloves?	Want a pair of gloves?	Want to use my gloves?	filling sandbags	Bags	A
+Gloves	GunnerB	0.35	distracted, trying to finish the knot	Just the left one.	Давай левую.	左手那只就行。	Just the left, thanks.	Give me the left one.	Just the left one.	filling sandbags	Bags	B
+Knee	TruckA	0	as a passenger climbs aboard, wincing	Easy. That's my knee.	Тихо ты, у меня там колено.	哎，轻点，顶着我膝盖了。	Careful, that's my knee.	Easy. That's my knee.	Easy, you're pressing on my knee.	boarding a truck	Board	B
+Knee	GunnerB	0.12	quick embarrassed apology	Oh, hell. Sorry, man.	Ой, извини, не видел.	哎哟，对不住，没看见。	Ah, sorry. I didn't see.	Oh, sorry. Didn't see.	Oh, sorry. Didn't see.	boarding a truck	Board	A
+Window	GunnerA	0	boarding, asking the driver a small favour	Can I crack this window?	Можно окошко приоткрыть?	这窗户能开条缝吗？	Can I open this a little?	Can I crack the window?	Can I open this window a crack?	boarding a truck	Board	A
+Window	TruckA	0.27	familiar with a stubborn catch	Lift up on it first.	Ты его сперва вверх потяни.	你先往上提一下。	Lift it first, then pull.	Pull up on it first.	Lift it up first.	boarding a truck	Board	B
+Bag	TruckA	0	while a passenger hauls himself aboard, offering a hand	Pass me that bag.	Давай сюда рюкзак.	包递给我。	Give me your bag a moment.	Hand me your pack.	Pass me the bag.	boarding a truck	Board	B
+Bag	GunnerA	0.19	through the effort of climbing, suddenly remembering	Watch the eggs in there.	Там яйца, поаккуратней.	轻点儿，里头有鸡蛋。	Easy, there are eggs in there.	Careful, there are eggs in there.	Easy, there are eggs in there.	boarding a truck	Board	A
+Root	GunnerB	0	digging beside someone, blade caught again	Same damn root.	Опять этот корень.	怎么又挖着它了。	That same root again.	That root again.	How'd I hit it again?	digging	Dig	B
+Root	GunnerA	0.33	working out where it runs	Yeah, I got it over here, too.	Он и у меня тут вылез.	这树根都长到我这边来了。	It comes right through to my side.	It's come up over here, too.	That root goes all the way over here.	digging	Dig	A
+Turn	GunnerA	0	after a stretch of digging, gently insisting	Here. Let me do a little.	Давай я покопаю.	来，换我挖会儿。	Give it here. My turn.	Let me dig.	Here, let me dig for a bit.	digging	Dig	A
+Turn	GunnerB	0.25	breathing hard, intent on one last bit	Lemme get this chunk out.	Сейчас, вот этот ком выверну.	等会儿，我把这块儿弄出来。	Let me get this bit loose first.	Hold on, let me get this clod out.	Wait, let me get this bit out.	digging	Dig	B
+Dirt	GunnerB	0	digging close together, a little annoyed	You're getting it down my neck.	Ты мне за шиворот сыплешь.	土都甩我领子里了。	That's going down my collar.	You're getting it down my collar.	You're flinging dirt down my collar.	digging	Dig	B
+Dirt	GunnerA	0.17	apologetic, shifting the shovel	Sorry. I'll throw it this way.	Извини. Буду вон туда кидать.	不好意思，我往这边甩。	Sorry, I'll put it over here.	Sorry. I'll throw it over there.	Sorry. I'll throw it this way.	digging	Dig	A
+Ear	GunnerA	0	once the danger has passed, turning one ear towards a friend	Say that again, this side.	Повтори. Вот в это ухо.	你再说一遍，冲这边说。	Say it again, on this side.	Say it again. In this ear.	Say that again, this way.	safe again after a close pass	Close	A
+Ear	GunnerB	0.39	close and clear, no raised voice	I said you can let go of me.	Говорю, можешь меня отпустить.	我说，你可以松手了。	I said you can let go now.	I said you can let go of me.	I said you can let go now.	safe again after a close pass	Close	B
+Water	GunnerB	0	safely under cover after a scare, voice still unsteady	Get this cap off for me?	Открути мне крышку, а?	帮我拧一下瓶盖。	Can you open this for me?	Unscrew this cap for me?	Help me twist this cap off.	safe again after a close pass	Cover	B
+Water	GunnerA	0.14	calm and discreet, taking the bottle	Yeah. You hold the bottom.	Давай. Снизу придержи.	来，你扶着瓶底。	Of course. Hold it at the bottom.	Sure. Hold it at the bottom.	Here, hold the bottom of the bottle.	safe again after a close pass	Cover	A
+Lost	GunnerA	0	reunited after a scramble to safety, the words rush out	I looked back, you were gone.	Обернулся, а тебя нет.	我一回头，你人不见了。	I turned round and couldn't see you.	I turned around and you were gone.	I looked back and you were gone.	safe again after a close pass	Close	A
+Lost	GunnerB	0.51	still catching breath, reassuring a friend	I was right behind you. I slipped.	Я за тобой был. Поскользнулся.	就在你后头呢，脚底下滑了一下。	I was just behind you. I slipped.	I was behind you. I slipped.	Right behind you. My foot slipped.	safe again after a close pass	Close	B
+Stars	GunnerB	0	stationary at night, quietly trying to pick out a star	Which one's the one you showed me?	Ты мне какую тогда показывал?	上回你指给我看的是哪颗？	Which was the star you showed me?	Which one did you show me that time?	Which one did you point out last time?	quiet night halt	Night	B
+Stars	GunnerA	0.58	looking up, guiding a friend's eye	See those three in a row?	Видишь, три в ряд?	看见排成一溜那三颗没？	See those three in a line?	See those three in a row?	See those three in a row?	quiet night halt	Night	A
+Snore	GunnerA	0	waiting in the dark, a little self-conscious	Did I snore last night?	Я ночью храпел?	我昨晚打呼噜了吗？	Was I snoring last night?	Did I snore last night?	Did I snore last night?	quiet night halt	Night	A
+Snore	GunnerB	0.43	sleepy, reassuring	Just till you rolled over.	Пока на бок не лёг.	你一翻身就不打了。	Only till you turned over.	Till you rolled over.	You stopped as soon as you rolled over.	quiet night halt	Night	B
+Kitchen	GunnerB	0	late at night, a thought spoken almost to yourself	My dad's up by now.	Батя уже встал, наверно.	我爸这会儿都起来了。	My father's up by now.	My dad must be up by now.	My dad's up by now.	quiet night halt	Night	B
+Kitchen	GunnerA	0.74	remembering something a friend told you, softly	Still opens the diner himself?	Всё сам кафе открывает?	他还天天自己去开店啊？	Does he still open the cafe himself?	Still opens the cafe himself?	Still opens the shop himself every day?	quiet night halt	Night	A
+Treads	SquadC	0	to yourself as a tank rolls past, feeling it through your boots	Man, you feel that in your teeth.	Аж в зубах отдаёт.	震得我牙都打颤。	Even my teeth are rattling.	You feel that in your teeth.	It's rattling my teeth.	friendly tank passing in sight	PassingTank	A
+Wave	GunnerB	0	watching a passing tank, a flicker of recognition	Hey, that's my cousin in there.	О, там же брат мой двоюродный.	哎，我表哥就在这车上。	That's my cousin in there.	Hey, that's my cousin in there.	Hey, my older cousin's in that one.	friendly tank passing in sight	PassingTank	B
+Wave	GunnerA	0.19	gently nudging him	Well, wave.	Ну махни ему.	那你招招手啊。	Give him a wave.	Well, wave to him.	Go on, wave.	friendly tank passing in sight	PassingTank	A
+Wave	SquadB	0.48	already looking down the road, almost an aside	He did. You missed it.	Он уже махнул, ты не видел.	招过了，你没瞧见。	He did. You were looking the other way.	He already waved. You missed it.	He did. You missed it.	friendly tank passing in sight	PassingTank	C
+Wash	GunnerB	0	spitting grit out as a helicopter goes over, annoyed with yourself	Ah, got a mouthful.	Тьфу, полный рот пыли.	呸，吃了一嘴土。	Ugh, dust in my mouth.	Got a mouthful of dust.	Got a mouthful of dirt.	nearby helicopter passing in sight	Wash	A
+Repeat	SquadA	0	as the rotor noise recedes, leaning closer	I lost you at "my sister."	После «сестра» я уже ничего не слышал.	就听见你说你姐，后头没听清。	All I heard was "my sister."	I couldn't hear a thing after 'sister.'	All I caught was 'your sister.'	just after a visible helicopter passes	AfterRotor	B
+Repeat	GunnerA	0.26	picking the story up again with a small smile	She got the job. Starts Monday.	Взяли её. С понедельника выходит.	她面试过了，周一上班。	She got it. She starts on Monday.	She got the job. Starts Monday.	She passed the interview. Starts Monday.	just after a visible helicopter passes	AfterRotor	A
+Latch	GunnerA	0	going into a house, trying to ease the door shut	Can't get it to catch.	Не закрывается что-то.	这门怎么关不上啊？	It won't latch.	It won't shut.	Why won't this door shut?	inside a doorway	Door	A
+Latch	SquadC	0.23	quietly pointing out what the other man missed	Your sling's in it.	Ты ремень прищемил.	你枪带夹门缝里了。	Your strap's in the door.	Your strap's caught.	Your sling's caught in the door.	inside a doorway	Door	B
+Shoes	SquadB	0	just inside a house, taken aback, words trail off	Look how little those shoes are.	Глянь, ботиночки-то какие крохотные.	你看那小鞋，才这么大。	Look at those tiny shoes.	Look how tiny those boots are.	Look at those shoes. Only this big.	quiet just inside a house	House	A
+Sleeve	GunnerA	0	while being patched up, a little too focused on your shirt	Aw, don't cut the sleeve.	Рукав-то не режь, а?	哎，别剪我袖子。	Ah, don't cut the sleeve.	Don't cut the sleeve, okay?	Hey, don't cut my sleeve.	medic treating a friend out of danger	Medic	A
+Sleeve	Medic	0.16	kind but busy, already working	I'll go up the seam.	Я по шву, аккуратно.	我顺着缝儿剪。	Just along the seam.	I'll go along the seam. Carefully.	I'll cut along the seam.	medic treating a friend out of danger	Medic	B
+Talk	Medic	0	patching up a quiet friend, keeping an eye on him	Want me to keep talking?	Мне дальше рассказывать?	我接着给你讲啊？	Shall I keep talking?	Should I go on with the story?	Want me to keep talking?	medic treating a friend out of danger	Medic	B
+Talk	GunnerB	0.55	voice small, returning to the story	Yeah. So who got the house?	Ага. Так дом-то кому достался?	嗯。那房子最后归谁了？	Yes. Who got the house in the end?	Yeah. So who got the house?	Yeah. Who got the house in the end?	medic treating a friend out of danger	Medic	A
+Back	SquadC	0	as a familiar man rejoins, trying not to show the relief	There he is.	А вот и он.	哎，回来了。	There you are.	There he is.	Hey, you're back.	friend returns to the group	Return	B
+Back	GunnerA	0.37	very softly, grateful for the welcome	Hey, man.	О, привет.	嗯，回来了。	Good to see you.	Oh, hey.	Yeah, I'm back.	friend returns to the group	Return	A
+Seat	GunnerB	0	as a friend returns, casually making room	Kept your spot.	Я тебе место занял.	给你留着地儿呢。	I saved your place.	I saved you a spot.	Saved you a spot.	friend returns to the group	Return	B
+Seat	GunnerA	0.29	laugh once with relief	Move your feet, then.	Ну так ноги убери.	那你倒是把脚挪挪啊。	Then move your feet a bit.	Move your feet, then.	Then move your feet over.	friend returns to the group	Return	A
+Street	SquadA	0	after the town is secure, saying it quietly to the men beside you	We can quit whispering now.	Можно уже не шептать.	不用再压着嗓子说话了。	We can stop whispering now.	We can quit whispering now.	We don't have to keep our voices down now.	quiet in a newly held town	Street	B
+Street	GunnerB	0.53	a genuine whisper, slightly hoarse	That's about all I got left.	А у меня голос сел.	我嗓子都哑了。	I've lost my voice.	I've lost my voice.	I'm all hoarse.	quiet in a newly held town	Street	A
+Socks	GunnerA	0	going through fresh supplies, a rare little thrill	Oh, man. Dry socks.	О, носки сухие!	哎，有干袜子！	Oh, clean socks.	Oh, dry socks!	Hey, we've got dry socks!	supplies just received	Delivery	A
+Socks	GunnerB	0.12	quick and hopeful	Any big ones?	Большие есть?	有大号的吗？	Any in my size?	Any big ones?	Any in large?	supplies just received	Delivery	B
+Socks	SquadC	0.27	calling over quietly, already setting some aside	Got yours right here.	Тебе уже отложил.	给你留了一双。	I've put yours aside.	Already set yours aside.	Saved you a pair.	supplies just received	Delivery	C
+Flavour	GunnerB	0	sorting through a delivery, looking for a trade	Anybody want the peach ones?	Кому с персиком?	桃味儿的谁要？	Who wants the peach ones?	Who wants peach?	Who wants the peach ones?	supplies just received	Delivery	B
+Flavour	SquadB	0.11	quickly, before anyone can claim them	He does.	Вон он любит.	他爱吃。	He likes them.	He likes them.	He loves those.	supplies just received	Delivery	C
+Flavour	GunnerA	0.22	nearly laughing, trying to sound annoyed	I said I liked 'em once.	Один раз сказал, что вкусно.	我就说过一回好吃。	I said that once.	I said they were good once.	I only said they were good once.	supplies just received	Delivery	A
+Heel	GunnerB	0	walking in darkness, low apology after catching a heel	Sorry. Stepped on you again.	Извини, опять на пятку наступил.	对不住，又踩你脚后跟了。	Sorry, I caught your heel again.	Sorry, stepped on your heel again.	Sorry, got your heel again.	walking together at night	NightMarch	A
+Heel	SquadA	0.19	keeping your voice down, unruffled	Come up here beside me.	Иди рядом лучше.	来，跟我并排走。	Walk beside me here.	Better walk beside me.	Here, walk next to me.	walking together at night	NightMarch	B
+QuietSpoon	GunnerA	0	walking in darkness with the friend whose spoon used to click, quietly amused	Kinda miss that spoon.	Что-то ложки твоей не хватает.	还真有点儿想听你那勺子响。	I miss the sound of your spoon.	Kinda miss that spoon of yours.	I kinda miss hearing that spoon of yours.	same pair walking at night after Tick	NightMarch	A
+QuietSpoon	GunnerB	0.61	let a laugh out through your nose	Want it back out?	Достать, что ли?	要不我再掏出来？	Shall I take it out again?	Want me to get it out?	Want me to get it out again?	same pair walking at night after Tick	NightMarch	B
+Belt	GunnerB	0	under your breath while changing a belt, impatient then satisfied	Come on, come on... there.	Давай, давай... Во, всё.	哎，怎么又卡…好了。	Come on... there we are.	Come on, come on... there.	Stuck again... There.	changing a belt in safety	Belt	A
+Grease	Vehicle	0	halfway through a repair, hands filthy, mildly pleading	My nose itches like hell.	Нос чешется, сил нет.	鼻子痒死了。	My nose is itching like mad.	My nose itches like crazy.	My nose itches like hell.	friendly vehicle under repair	Repair	B
+Grease	GunnerA	0.4	a small laugh under the last word	Here. Use my elbow.	На, об рукав потри.	来，拿我袖子蹭蹭。	Here, use my sleeve.	Here, rub it on my sleeve.	Here, use my sleeve.	friendly vehicle under repair	Repair	A
+Size	Tank	0	during a repair, reaching back without looking	One size up.	На размер больше дай.	递个大一号的。	One size bigger.	Give me one size up.	Pass me the next size up.	friendly vehicle under repair	TankRepair	B
+Size	GunnerB	0.35	rummaging through an incomplete set	That's the one we're missing.	Этого как раз и нет.	就缺那一把。	That's the one we lost.	That's the one we don't have.	That's the one we're missing.	friendly vehicle under repair	TankRepair	A
+Wire	SquadB	0	pulling wire together, feeling it snag	You standing on it?	Ты на ней не стоишь?	你是不是踩着了？	Have you got your foot on it?	You're not standing on it?	Are you standing on it?	pulling wire	Wire	B
+Wire	GunnerA	0.48	catch yourself laughing when you see your own boot	No, it's... oh. Yeah.	Да нет, она... А, точно.	没啊，这不…哦，还真是。	No, it's... ah. I have.	No, it's... Oh, right.	No, it's... Oh, I am.	pulling wire	Wire	A
+Hammer	SquadC	0	soft mutter between hammer blows, willing it straight	Stay there, you little...	Да стой ты ровно, зараза.	别歪啊你…	Stay straight, you little...	Stay straight, damn it.	Stay straight, you...	hammering	Hammer	A
+Turf	SquadA	0	starting a new hole, offering a choice of ends	Which end you want?	Тебе с какого края удобней?	你挖哪头？	Which end do you want?	Which end's easier for you?	Which end do you want?	digging	StartDig	B
+Turf	GunnerA	0.31	testing the ground under one boot, thinking aloud	This one's softer. I'll start here.	Здесь помягче. Я отсюда.	这边土松点儿，我从这头来。	Softer here. I'll take this end.	Softer here. I'll start here.	Soil's looser here. I'll take this end.	digging	StartDig	A
+Step	TruckB	0	boarding, offering a hand as someone reaches up	Got you. Come on up.	Держу, давай.	抓稳了，来。	I've got you. Up you come.	Got you. Come on.	Hold on tight. Come on.	boarding a truck	Board	B
+Step	GunnerB	0.14	straining a little, embarrassed	Wait, my foot's caught.	Погоди, ногой зацепился.	等会儿，脚卡住了。	Hang on, my foot's stuck.	Wait, my foot's caught.	Wait, my foot's stuck.	boarding a truck	Board	A
+Idle	TruckB	0	listening to the engine tick over, quietly checking a suspicion	You hear that little knock?	Слышишь, постукивает?	听见没？有点儿哒哒响。	Hear that little knock?	Hear that knocking?	Hear that little tapping sound?	standing by a running truck	Idle	B
+Idle	GunnerA	0.65	listening seriously, then doubtful	I do now.	Теперь слышу.	你一说还真有。	Now I do.	I do now.	Now that you mention it, yeah.	standing by a running truck	Idle	A
+Cards	SquadB	0	waiting back at base, hoping to get a game going	Who's got the cards?	Карты у кого?	牌在谁那儿？	Who's got the cards?	Who's got the cards?	Who's got the cards?	waiting at base	Base	C
+Cards	GunnerB	0.17	offhand, preoccupied	My pack.	У меня в рюкзаке.	我包里呢。	In my bag.	In my pack.	In my bag.	waiting at base	Base	B
+Cards	GunnerA	0.39	remembering a small domestic disaster	They still wet?	Они хоть высохли?	晾干了没啊？	Have they dried out yet?	Did they ever dry out?	Are they dry yet?	waiting at base	Base	A
+Cut	GunnerA	0	back at base with the man who spotted the missed patch, a wary request	You get that spot in the back for me?	Ты мне сзади-то подровняешь?	后头那块儿，你帮我推推呗？	Can you fix that bit at the back?	Can you even it up in the back for me?	Can you buzz that spot in the back for me?	same pair back at base after Hair	Base	A
+Cut	GunnerB	0.22	willing, already considering the job	Sure. Hold your ears down.	Давай. Уши прижми.	行，把耳朵按住。	Of course. Hold your ears down.	Sure. Hold your ears down.	Sure. Hold your ears down.	same pair back at base after Hair	Base	B
+Cut	GunnerA	0.62	half a laugh at your own expense	Both of 'em?	Сразу оба?	俩都按啊？	Both?	Both at once?	Both of 'em?	same pair back at base after Hair	Base	A
+USHurry	GunnerB	0	still breathing a little hard	We ran all the way over here to wait?						first quiet halt after a run	AfterRun	A
+USHurry	SquadB	0.41	a breath through the nose, equally winded	You beat me here, though.						first quiet halt after a run	AfterRun	B
+USApr	GunnerA	0	picking up a story, incredulous	Twenty-seven percent on a truck?						waiting for a pickup	WaitingToBoard	A
+USApr	GunnerB	0.27	defending a friend, unconvincingly	He needed a truck.						waiting for a pickup	WaitingToBoard	B
+USApr	GunnerA	0.48	a caught laugh, keep your voice down	He traded in a truck.						waiting for a pickup	WaitingToBoard	A
+USMap	SquadC	0	asking a favour, some embarrassment	When you see the lieutenant, get my map back.						walking on a long move order	LongMarch	B
+USMap	GunnerA	0.31	uneasy, breaking the news	He wrote on it.						walking on a long move order	LongMarch	A
+USCan	GunnerB	0	quietly astonished	Is that your third energy drink?						waiting at base	Base	B
+USCan	GunnerA	0.36	tired and precise	This one's been open since yesterday.						waiting at base	Base	A
+USCharger	GunnerA	0	reminding the driver as you climb in	Hey, my phone charger still in here?						boarding a truck	Board	A
+USCharger	TruckB	0.17	fond, a little too familiar with this passenger	Yeah. Your sunglasses, too.						boarding a truck	Board	B
+USPorch	SquadA	0	a little homesick, almost to yourself	My wife painted the porch blue.						long quiet halt	LongHalt	B
+USPorch	GunnerB	0.65	trying to picture it	Like, the floor or the whole thing?						long quiet halt	LongHalt	A
+USGravel	GunnerB	0	short mutter of recognition between shovelfuls	There's that gravel again.						digging on a second occasion	SecondDig	A
+USCollege	GunnerA	0	a little uncertain	Did State play yet?						quiet foot march	March	A
+USCollege	GunnerB	0.39	bracing for an argument	You want the score or you gonna watch it?						quiet foot march	March	B
+USName	Medic	0	concentrating on the dressing, friendly	I've been saying your name wrong, haven't I?						medic treating a friend out of danger	Medic	B
+USName	GunnerB	0.45	a breath through the nose, kindly	You're closer than most.						medic treating a friend out of danger	Medic	A
+USMail	SquadB	0	going through a fresh delivery	Your mom send those cookies again?						supplies just received	Delivery	B
+USMail	GunnerA	0.24	warm, already sharing	Yeah. She put your name on a bag.						supplies just received	Delivery	A
+USCup	TruckA	0	distracted, hands busy	Hand me that cup real quick.						stopped truck being repaired	TruckRepair	B
+USCup	GunnerA	0.18	hesitate before picking it up	One with the bolts or the one you drink out of?						stopped truck being repaired	TruckRepair	A
+USFlat	GunnerA	0	admiring a neat row of sandbags	Where'd you learn to do that?						filling sandbags	Bags	A
+USFlat	SquadC	0.47	nothing remarkable about it	My folks live by the river.						filling sandbags	Bags	B
+USRental	GunnerB	0	glancing around a house, privately amused	Same cabinets I got in my apartment.						quiet just inside a house	House	B
+USRental	GunnerA	0.31	stifling a laugh, remembering the kitchen	Even that little fake drawer?						quiet just inside a house	House	A
+USRadio	SquadA	0	in the dark, asking without turning	What's that song you keep humming?						night halt	Night	B
+USRadio	GunnerB	0.49	mildly frustrated	Man, I was hoping you knew.						night halt	Night	A
+USLaundry	GunnerA	0	on the move, slowly remembering something	Did I ever get my laundry?						walking away from base	LeavingBase	A
+USLaundry	GunnerB	0.38	practical, no fuss	It's in with mine. I'll sort it out later.						walking away from base	LeavingBase	B
+RULunch	GunnerA	0	first shovelful, checking how far		Отсюда и докуда?			From here to where?		starting to dig	StartDig	A
+RULunch	SquadC	0.31	distracted, old habit		Отсюда и до обеда.			From here till lunch.		starting to dig	StartDig	C
+RULunch	GunnerB	0.56	a breath through the nose, taking pity on the new guy		Да ладно, я тебя скоро сменю.			Don't worry. I'll take over in a bit.		starting to dig	StartDig	B
+RUMilk	GunnerB	0	looking through the delivery, quietly hopeful		Сгущёнка целая?			Did the condensed milk make it?		supplies just received	Delivery	B
+RUMilk	GunnerA	0.43	a caught laugh, resigned		Ложку давай. С пакета соберём.			Give me a spoon. We'll scrape it off the bag.		supplies just received	Delivery	A
+RUTea	GunnerA	0	warning a friend before a sip		Там заварка одна, разбавь.			That's straight out of the pot. Water it down.		quiet halt	Halt	A
+RUTea	GunnerB	0.16	already taking a second sip		Да мне в самый раз.			I like it this strong.		quiet halt	Halt	B
+RUDays	SquadB	0	walking together, guessing from memory		Ну что, сорок до дембеля?			What, forty days till you're out?		quiet foot march	March	B
+RUDays	GunnerA	0.23	quiet satisfaction, counted more than once		Тридцать восемь. Сегодня не считаю.			Thirty-eight. I'm not counting today.		quiet foot march	March	A
+RUBalcony	GunnerB	0	thought coming out of nowhere, a little regret		Я ж так и не застеклил балкон.			I never did get that balcony glassed in.		long quiet halt	LongHalt	A
+RUKey	Vehicle	0	working, mildly suspicious		Ты ключ-то куда положил?			Where'd you put the wrench?		friendly vehicle under repair	Repair	B
+RUKey	GunnerB	0.22	directing a glance, no reproach		Я тебе в руку дал. В левую.			I handed it to you. Left hand.		friendly vehicle under repair	Repair	A
+RURide	TruckB	0	as someone climbs aboard, recognising him		Мы с тобой не в одной автошколе учились?			Didn't we go to the same driving school?		boarding a truck	Board	B
+RURide	GunnerA	0.54	a breath through the nose, warm recognition		А, ты ж со мной пересдавал!			Oh, we took the retest together!		boarding a truck	Board	A
+RUThermos	GunnerB	0	annoyed by a small leak, trying to locate it		У тебя термос боком лежит?			Is your thermos on its side?		walking together	Thermos	B
+RUThermos	GunnerA	0.36	a guilty realisation		А я думаю, чего спине тепло.			I was wondering why my back was warm.		walking together	Thermos	A
+RUBench	SquadA	0	late at night, lost in a thought		У нас во дворе лавку убрали.			They took the bench out of our courtyard.		night halt	Night	B
+RUBench	GunnerB	0.63	surprised, picturing the place		А дед твой где теперь сидит?			Where does your granddad sit now?		night halt	Night	A
+RUPie	GunnerA	0	offering food during a break		С картошкой будешь?			Want a potato pie?		waiting at base	Base	A
+RUPie	SquadB	0.19	mouth still a little full		Погоди, я этот дожую.			Hang on, let me finish this one.		waiting at base	Base	B
+RURug	SquadC	0	recognising a familiar pattern, quietly		У бабушки такой же ковёр был.			My gran had a rug just like that.		quiet just inside a house	House	B
+RURug	GunnerB	0.46	gently curious		На стене или на полу?			On the wall or the floor?		quiet just inside a house	House	A
+RUMushroom	GunnerA	0	remembering a family outing, genuinely interested		Ну как, набрали грибов-то?			Did they find any mushrooms?		long walk	LongMarch	A
+RUMushroom	SquadA	0.34	proud despite yourself		Три ведра. Мать фотку прислала.			Three buckets. Mum sent me a picture.		long walk	LongMarch	B
+RUPatch	Medic	0	leaning over a patient, steady and gentle		Больно было, чего молчал?			If it hurt, why didn't you say?		medic treating a friend out of danger	Medic	B
+RUPatch	GunnerB	0.47	quiet, surprised to be asked		Так ты ж занят был.			You had your hands full.		medic treating a friend out of danger	Medic	A
+RUParcel	GunnerB	0	looking over at a parcel, curious		Батя сам подписывал?			Did your dad write it himself?		supplies just received	Delivery	B
+RUParcel	GunnerA	0.54	smiling at the handwriting, warm		Ага. Видишь, всё печатными.			Yeah. See, all block letters.		supplies just received	Delivery	A
+RURoll	GunnerA	0	noticing the care taken with each sandbag		Ты их зачем так ровняешь?			Why get them all so straight?		stacking sandbags	Bags	A
+RURoll	GunnerB	0.37	a small laugh caught halfway, honest		Начал, теперь остановиться не могу.			I started. Now I can't stop.		stacking sandbags	Bags	B
+CNQuilt	GunnerB	0	watching the other man square up a sandbag, impressed			嚯，这角儿跟你叠的豆腐块儿似的。			Those corners look like the ones on your folded quilt.	stacking sandbags	Bags	B
+CNQuilt	GunnerA	0.32	a breath through the nose, making a small correction			我那被子是班长给叠的。			The squad leader folded mine.	stacking sandbags	Bags	A
+CNCook	SquadA	0	question for the man walking beside you			你怎么认识炊事班那么多人？			How come you know so many of the cooks?	quiet foot march	March	B
+CNCook	GunnerA	0.24	matter of fact, then a caught laugh			我给他们削了半个月土豆。			I peeled potatoes for them for two weeks.	quiet foot march	March	A
+CNHot	GunnerB	0	at a halt, quietly asking a favour			你那儿还有热水吗？			Have you got any hot water left?	quiet halt	Halt	A
+CNHot	SquadC	0.26	careful not to spill any			有，杯盖给我，给你倒点儿。			Yeah. Pass me the lid, I'll pour you some.	quiet halt	Halt	B
+CNChilli	GunnerA	0	going through a delivery, quietly pleased			我妈寄的辣椒酱到了。			Mum's chilli sauce is here.	supplies just received	Delivery	A
+CNChilli	GunnerB	0.19	hopeful, checking before committing			上回那种？			Same as last time?	supplies just received	Delivery	B
+CNChilli	GunnerA	0.34	quietly teasing, remembers the last jar			嗯。这回给我留点儿啊。			Yeah. Save me some this time.	supplies just received	Delivery	A
+CNVoice	SquadB	0	waiting in the dark, fond complaint			我妈发了条五十九秒的语音。			Mum sent me a fifty-nine-second voice message.	night halt	Night	B
+CNVoice	GunnerB	0.5	a little laugh through the nose, you know the routine			前半分钟又在找眼镜吧？			Spent the first half looking for her glasses again?	night halt	Night	A
+CNDumpling	GunnerA	0	quiet unsolicited thought, deep into a walk			突然想吃韭菜鸡蛋馅儿的饺子了。			I could really go for egg and chive dumplings.	long walk	LongMarch	A
+CNDoor	SquadC	0	just inside, checking with the man behind you			我是不是把人家门垫儿踢翻了？			Did I flip their doormat over?	quiet just inside a house	House	B
+CNDoor	GunnerB	0.18	reassuring, barely audible			没事，我给翻回来了。			It's fine, I put it back.	quiet just inside a house	House	A
+CNBus	TruckA	0	helping someone aboard, bright recognition			哎，又是你坐前头啊？			You up front again?	boarding a truck	Board	B
+CNBus	GunnerA	0.27	slightly embarrassed, a private explanation			坐后头我晕车。			I get carsick in the back.	boarding a truck	Board	A
+CNHand	Medic	0	checking in gently as you work			你手怎么这么凉？			How come your hand's so cold?	medic treating a friend out of danger	Medic	B
+CNHand	GunnerB	0.42	hardly any voice, a little baffled			我还以为是你的手凉。			I thought it was yours.	medic treating a friend out of danger	Medic	A
+CNEarth	SquadA	0	keeping a slow pace between shovelfuls			你小时候也下过地？			You worked the fields as a kid too?	digging	Dig	B
+CNEarth	GunnerB	0.37	fond of the memory, unhurried			嗯，放了学就去刨土豆。			Yeah. Dug potatoes after school.	digging	Dig	A
+CNLaces	GunnerB	0	reminding a friend as he passes			鞋带儿开了。			Your lace is undone.	walking together	March	B
+CNLaces	GunnerA	0.23	annoyed at the lace, almost under your breath			怎么又是这只啊。			Why's it always this one?	walking together	March	A
+CNBench	GunnerA	0	spotting familiar grease on a friend's face			哎，你脸上蹭了点儿油。			You've got grease on your face.	friendly vehicle under repair	Repair	A
+CNBench	Vehicle	0.37	a caught laugh, hands still full			先别擦，上回你给我抹匀了。			Leave it. Last time you spread it all over.	friendly vehicle under repair	Repair	B
+CNChess	SquadB	0	picking up an old disagreement, softly			昨天那盘棋还算不算？			Are we counting yesterday's chess game?	waiting at base	Base	B
+CNChess	GunnerB	0.27	calm and very certain			算啊，你都认输了。			Of course. You'd already given up.	waiting at base	Base	A
+CNExam	GunnerA	0	remembering to ask after a friend's family			你妹考上哪儿了？			Where'd your sister get in?	long quiet halt	LongHalt	A
+CNExam	SquadC	0.47	proud but still getting used to the distance			西安。光坐火车就得一宿。			Xi'an. It's a whole night on the train.	long quiet halt	LongHalt	B
+CNPears	GunnerB	0	remembering an overdue favour, sincere			上回那梨，替我谢谢你爸啊。			Thank your dad for those pears.	friend returns to the group	Return	B
+CNPears	GunnerA	0.25	pleased to have a message to take home			行，他还问你甜不甜呢。			I will. He wanted to know if they were sweet.	friend returns to the group	Return	A
+FTLine	GunnerB	0	still arguing about Sunday's football, entirely sincere				That ball was over the line.			quiet foot march	March	A
+FTLine	SquadC	0.24	a breath through the nose, fond of this old argument				You drew the line after we played.			quiet foot march	March	B
+FTOven	SquadA	0	quietly passing on neighbourhood news				The bakery has its old oven back.			long quiet halt	LongHalt	B
+FTOven	GunnerB	0.38	pleased, remembering a favourite piece				Good. I like the crust a little burnt.			long quiet halt	LongHalt	A
+FTPickup	GunnerB	0	climbing in, surprised to recognise the cab				Isn't this my uncle's pickup?			boarding a truck	Board	A
+FTPickup	TruckA	0.43	a half laugh caught in the throat, affectionate				He still calls it that?			boarding a truck	Board	B
+FTBook	SquadB	0	checking an old debt with a neighbour				Do I owe you for the glass?			waiting at base	Base	A
+FTBook	SquadA	0.31	busy remembering the account				No. Your wife paid me.			waiting at base	Base	B
+FTBook	SquadB	0.59	sudden private concern				How much did you tell her?			waiting at base	Base	A
+FTBell	GunnerB	0	low nostalgic murmur, talking to yourself				I used to ring every bell on this street.			quiet in a newly held town	Street	A
+FTFence	SquadA	0	unrolling wire, remembers a job together				Remember my father's fence?			pulling wire	Wire	B
+FTFence	GunnerB	0.45	a little laugh through the nose, rueful				I still have the scar.			pulling wire	Wire	A
+FTWedding	Medic	0	working on a friend, keeping him company				You danced with my sister.			medic treating a friend out of danger	Medic	B
+FTWedding	GunnerB	0.47	a little out of breath, grateful to be recognised				She taught me the steps.			medic treating a friend out of danger	Medic	A
+FTApricot	GunnerA	0	reaching the end of an old story, teasing very gently				So who took the apricots?			night halt	Night	A
+FTApricot	SquadC	0.64	quiet confession after many years				Me and your brother.			night halt	Night	B
+FTScore	GunnerB	0	the instant a friend returns, too curious to wait				How did the boys do?			friend returns to the group	Return	B
+FTScore	SquadA	0.26	pride creeping into your voice				Two nil. Your little one scored both.			friend returns to the group	Return	A
+FTTiles	GunnerA	0	admiring a detail inside a house				Nice work on these tiles.			quiet just inside a house	Tile	A
+FTTiles	SquadB	0.4	receiving a compliment, not quite comfortable with it				Thank you. Don't look under the sink.			quiet just inside a house	Tile	B
+FTTools	Vehicle	0	hands busy, noticing a familiar mark				That's my name on your pliers.			friendly vehicle under repair	Repair	B
+FTTools	GunnerA	0.38	a caught laugh, no attempt to deny it				I wondered when you'd see that.			friendly vehicle under repair	Repair	A
+FTFlour	GunnerB	0	squinting at a familiar sack				These are from the bakery.			filling sandbags	Bags	A
+FTFlour	SquadC	0.21	mild concern, repeating a promise				He wants them back.			filling sandbags	Bags	B
+FTJar	SquadB	0	looking through fresh supplies, recognising handwriting				This one's for you. From my aunt.			supplies just received	Delivery	B
+FTJar	GunnerB	0.49	earnest, has forgotten twice already				Remind me to give her the jar.			supplies just received	Delivery	A
+FTLake	SquadA	0	missing home, speaking to an old neighbour				We used to walk this far to swim.			long walk	LongMarch	A
+FTLake	SquadB	0.62	quietly remembering the way home				Then your father drove us back.			long walk	LongMarch	B
+FTHinge	GunnerA	0	during repair work, remembering a small unpaid favour				Your gate still dragging?			hammering	Hammer	A
+FTHinge	SquadA	0.32	warm, slightly surprised you remembered				No. Your daughter fixed it.			hammering	Hammer	B
+FLastLight	GunnerB	0	low voice as the daylight goes, thinking aloud	There's still a little light.	Ещё светло.	天还没黑呢。	There's still a little light.	There's still some light.	It's not dark yet.	daylight fading near dusk outdoors	Dusk	B
+FLastLight	GunnerA	0.63	peering down, a little wistful	Enough to finish my letter.	Письмо дописать хватит.	够我把信写完了。	Enough to finish my letter.	Enough to finish my letter.	Enough for me to finish my letter.	daylight fading near dusk outdoors	Dusk	A
+FDistance	GunnerA	0	feeling the weight of the walk ahead	All that way on foot?	И всё это пешком?	这么远，全靠走啊？	All that way on foot?	All that way on foot?	We gotta walk that far?	start of long foot move with distant known destination	StepOff	A
+FDistance	SquadB	0.35	friendly, dropping back to join someone	Yeah. I'll walk with you.	Ага. Пошли вместе.	嗯，我跟你一块儿走。	Yes. I'll walk with you.	Yeah. Let's go together.	Yeah. I'll walk with you.	start of long foot move with distant known destination	StepOff	B
+FRide	GunnerB	0	wondering aloud, a little weary	Room for all of us?	А мы все влезем?	咱们都坐得下吗？	Will we all fit?	Will we all fit?	Will we all fit sitting down?	waiting for assigned friendly transport	WaitingToBoard	A
+FRide	SquadA	0.46	picturing the load, no certainty	Maybe, with the bags on our laps.	Если рюкзаки на колени, может, и влезем.	把包搁腿上，应该能坐下。	Maybe, with the bags on our knees.	Maybe, with our packs on our laps.	Should be room with our bags on our laps.	waiting for assigned friendly transport	WaitingToBoard	B
+FGuns	GunnerA	0	quietly after an audible distant report	You hear that one?	Слышал, как грохнуло?	刚才那声听见了吧？	Did you hear that one?	Hear that boom?	You heard that just now, right?	recent distant gun audible to player during a safe halt	Guns	A
+FGuns	GunnerB	0.73	listening to the tail, almost a whisper	Yeah. I was halfway asleep.	Ага. Я уж задремал было.	嗯，我都快睡着了。	Yes. I was almost asleep.	Yeah. I'd just dozed off.	Yeah. I was almost asleep.	recent distant gun audible to player during a safe halt	Guns	B
+FWait	GunnerB	0	partway through a long wait, gently offering	Set that pack down a minute.	Ты хоть рюкзак сними.	把包放下来歇会儿吧。	Put your bag down for a minute.	At least take your pack off.	Put your bag down and rest a bit.	prolonged standing halt with no active order	Wait	B
+FWait	GunnerA	0.5	rehearsing the effort, a little weary	Last time you said that I had to run back for it.	Тогда обратно надевать поможешь.	那一会儿你得帮我背上啊。	Then help me get it back on.	Then help me get it back on.	Then you'll have to help me get it back on.	prolonged standing halt with no active order	Wait	A
+FDawn	SquadC	0	watching the first light, voice rough with sleep	I can see your face again.	Ну вот, уже лицо твоё видно.	这会儿能看清你脸了。	I can see your face again.	There, I can see your face now.	I can see your face clearly now.	daylight rising at dawn outdoors	Dawn	B
+FDawn	GunnerA	0.58	tired, a little self-conscious	How bad is it?	И как, страшное?	我这脸没法看了吧？	How do I look?	How bad is it?	How bad is it?	daylight rising at dawn outdoors	Dawn	A
+FClimb	GunnerA	0	without stopping, saving your breath	Still going up?	Всё ещё в гору?	还得往上走啊？	Still uphill?	Still uphill?	We still have to go up?	walking uphill with higher ground left on the known route	Climb	A
+FClimb	GunnerB	0.37	just as winded, keeping the answer short	A little more.	Ещё немного.	快了，再爬一小段。	A little further.	A little more.	Nearly. A little further up.	walking uphill with higher ground left on the known route	Climb	B
+FUnload	TruckB	0	letting someone know before the vehicle stops	Your bag's under the seat.	Рюкзак твой под сиденьем.	你包在座位底下。	Your bag's under the seat.	Your pack's under the seat.	Your bag's under the seat.	riding a friendly truck near its ordered drop-off	Unload	B
+FUnload	GunnerB	0.25	quiet thanks, suddenly picturing the bag	Oh, I'd have left that.	Точно. Я б так и забыл.	哎呀，我差点给忘了。	Ah, I'd have left it.	Right. I'd have left that.	Oh, I almost forgot it.	riding a friendly truck near its ordered drop-off	Unload	A

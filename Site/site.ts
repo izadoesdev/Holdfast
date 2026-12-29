@@ -199,7 +199,7 @@ function walkthrough(lesson: Element) {
         lesson.querySelector(".result")!.textContent = squadFirst ? "All six join the squad" : "Two people staff the bunkhouse"
         lesson.querySelector(".effect")!.textContent = squadFirst
           ? "Your recruits start walking in from the map edge 16 seconds later. You have nobody left to staff a bunkhouse."
-          : `The bunkhouse adds ${opening.slots} unit slots when finished. Four people are still available. You need two more before you can recruit a full squad.`
+          : `Once the bunkhouse stands, every truck brings ${opening.recruits} more people. Four people are still available. You need two more before you can recruit a full squad.`
         lesson.querySelector('[data-action="finish"] span')!.textContent = squadFirst ? "Build a bunkhouse" : "Recruit a squad"
         advance(2)
         break

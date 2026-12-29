@@ -13,28 +13,73 @@ namespace Siltline
         public float Wheel;      // scroll notches this frame, positive zooms in
         public float KeyZoom;    // -1..1 (+ / -)
         public Vector2 Pointer;  // screen position of the cursor
-        public bool Grab;        // the ground under the cursor is held (middle or Option drag)
+        public bool Grab;        // the ground under the cursor is held (middle drag, or left in a low view)
         public bool Fast;
         // The wheel is a trackpad or Magic Mouse momentum tail winding down after
         // the fingers lifted (see FieldCamera.Classify): it zooms about the point
         // its gesture began on and never counts as the player steering.
         public bool Tail;
-        // Where the wheel zooms about; the pointer when not given.
+        // The start of a scroll gesture, or the pointer for a zoom key on open ground.
+        // Keys over controls and keyboard-only play leave it unset for centre zoom.
         public Vector2? WheelAt;
     }
 
     public enum WheelKind : byte { None, Deliberate, Tail, Swallowed }
 
+    public sealed partial class FieldView
+    {
+        // Read the occupied posts, including helicopter benches, from the last drawn friendly hull.
+        internal bool SeatPoint(Group group,int slot,ref int seat,bool next,out Vector3 point)
+        {
+            var hull=groups[group.Id][slot];
+            point=default;
+            int count=hull.Crew.Length+hull.Riders.Length;
+            int attempts=next ? count : 1;
+            for (int i=0;i<attempts;i++)
+            {
+                if (next) seat=(seat+1)%count;
+                if ((uint)seat>=count) break;
+                var man=seat<hull.Crew.Length ? hull.Crew[seat].AtPost : hull.Riders[seat-hull.Crew.Length]?.Figure;
+                if (man is not { Shown:true, Act:not null }) continue;
+                point=man.Act.Bone(Takes.Chest).position;
+                return true;
+            }
+            seat=-1;
+            return false;
+        }
+
+        internal Quaternion? RideTurn(Group group,int slot)
+        {
+            var hull=groups[group.Id][slot];
+            return hull.Placed ? hull.Vehicle.SuspensionTurn(hull.GroundTilt*hull.Bearing) : null;
+        }
+    }
+
+    internal static class VehicleSuspension
+    {
+        // The rendered chassis already includes recoil and hits. Remove only its loaded rest on this grade.
+        internal static Quaternion? SuspensionTurn(this FieldView.VehicleRig rig,Quaternion road)
+        {
+            if (rig is not { Rotor:null, RideRate:>0 }) return null;
+            var rest=rig.Bed+rig.Lean(0,0);
+            return rig.ChassisRotation*Quaternion.Inverse(road*Quaternion.Euler(rest.x,0,rest.y));
+        }
+    }
+
     // The camera only moves when the player moves it or a command asks it to.
     // Commands glide; any player input takes over at once. The pivot eases to
     // the local ground height, and each change slides the look-at point along
     // the line of sight, so the picture itself never moves on its own.
-    public sealed class FieldCamera
+    public sealed partial class FieldCamera
     {
         public Camera Lens { get; }
         public Vector2 Focus { get; private set; }
         public float Span { get; private set; }
-        public float PanSpeed = 1, ZoomSpeed = 1, TurnSpeed = 1, ShiftBoost = 1.74f;
+        public float PanSpeed = 1, ZoomSpeed = 1, TurnSpeed = 1, ShiftBoost = Preferences.DefaultPanBoost*.01f;
+        internal bool EdgePan;
+        // On its way to a button in the corner the pointer may brush the edge.
+        const float EdgeWait=.12f;
+        float atEdge;
         public bool ReverseWheel;
         // Q and E belong to the build tool while a building is being placed.
         public bool SpinLocked { get; set; }
@@ -45,6 +90,7 @@ namespace Siltline
         public float Wideness => Mathf.SmoothStep(0,1,Mathf.InverseLerp(46,62,Span));
         public bool Grabbing { get; private set; }
         public bool Gliding => gliding;
+        internal float FocusRise => pivot-GroundHeight(Focus);
         public bool Turning => turning;
         public bool Anchored => zoomAt.HasValue;
         public float Pivot => pivot;
@@ -61,28 +107,26 @@ namespace Siltline
         public Vector2 Right => new Vector2(Mathf.Cos(Bearing*Mathf.Deg2Rad),-Mathf.Sin(Bearing*Mathf.Deg2Rad));
         public Vector2 North => new Vector2(Mathf.Sin(Bearing*Mathf.Deg2Rad),Mathf.Cos(Bearing*Mathf.Deg2Rad));
 
-        // Only Air View moves the listening position. The supply chart can
-        // borrow the same lens without moving the battle or its sound.
+        // The supply chart borrows the lens without moving the battle or its sound.
         internal Vector2? AirCenter { get; private set; }
         float airSpan;
-        internal Vector2 SoundFocus => AirCenter ?? Focus;
-        internal float SoundSpan => AirCenter.HasValue ? airSpan : Span;
-        internal Vector2 SoundRight => AirCenter.HasValue ? Lens.transform.right.Ground() : Right;
+        internal Vector2 SoundFocus => AirCenter ?? (LowView || filming ? ear.Ground() : Focus);
+        internal float SoundSpan => AirCenter.HasValue ? airSpan : LowView || filming ? earSpan : Span;
+        internal Vector2 SoundRight => AirCenter.HasValue || LowView || filming ? Lens.transform.right.Ground() : Right;
+        internal float? SoundHeight => LowView || filming ? ear.y : null;
 
-        const float Opening = 42;
+        internal const float Opening = 42; // Field framing for orders and selection.
         internal const float Closest=2.5f, EdgeSlack=Battlefield.Border*.25f;
         static float Slack(float span) => Mathf.Min(EdgeSlack,span*.25f);
         internal float FocusSlack => Slack(Span);
         readonly Battlefield map;
         readonly float groundTop, groundBottom;
         readonly Vector2 home;
-        readonly Vector3 marketHall;
-        readonly int side;
         Vector2 goal, lastPointer;
         Vector3 held;
-        float spanGoal, bearingGoal, pivot;
+        float spanGoal, bearingGoal, pivot, aloft;
         Vector2? zoomAt;
-        bool gliding, turning, optionDrag, overview;
+        bool gliding, turning, leftDrag, overview, visiting;
         // A trackpad keeps scrolling after the fingers lift. That tail is swallowed
         // for a moment after a window switch or a scroll over a panel, never longer,
         // so zooming on the field can't go dead while a gesture winds down.
@@ -90,7 +134,12 @@ namespace Siltline
         // The last usable width-to-height ratio: a minimised window or a
         // full-screen transition reports none for a few frames.
         float lastAspect = 1.6f;
-        (Vector2 focus, float pivot, float bearing, float span) applied;
+        (Vector2 focus,float pivot,float bearing,float span) applied, watched;
+        (Vector2 focus,float pivot,float bearing,float span) Pose
+        {
+            get => (Focus,pivot,Bearing,Span);
+            set => (Focus,pivot,Bearing,Span)=value;
+        }
         // A blast close to the middle of a close view jolts the picture for a
         // moment. Only the rendered picture moves: the lens is offset while the
         // camera draws and put straight back after, so Focus, Span, picking,
@@ -103,9 +152,17 @@ namespace Siltline
         int? fieldMask;
         static FieldCamera current;
         static bool hooked;
+        bool fieldShot;
+        internal static bool Above(Camera lens) => lens.orthographic || current is { fieldShot:true } && current.Lens==lens;
+        internal bool OnField => fieldShot && !LowView && !Lens.orthographic;
+        // Axial depth where the top ray meets the lowest ground. Also bounds shadows and ground marks.
+        internal static float FieldDepth(Camera lens) => current is { fieldShot:true } && current.Lens==lens ?
+            current.farGround : Away(2*lens.orthographicSize)+.8f*lens.orthographicSize;
+        float farGround;
 
         internal void Detach()
         {
+            LeaveEyes();
             if (current==this) current=null;
         }
 
@@ -115,12 +172,7 @@ namespace Siltline
             Lens = lens;
             this.map = map;
             (groundBottom,groundTop) = GroundRange(map);
-            this.side = side > 0 ? 1 : -1;
             home = Skirmish.Home(map.Layout,side);
-            bool urban=map.Layout.Id==District.Foundry;
-            var hall=map.Structures.Find(s=>urban ? s.Tower && (s.Center-map.Size.Center).sqrMagnitude<65*65 :
-                s.Model=="GrandBazaar")?.Center ?? map.Size.Center;
-            marketHall=hall.World(map.Natural(hall)+(urban ? 11 : 2.4f));
             current = this;
             if (!hooked)
             {
@@ -128,94 +180,219 @@ namespace Siltline
                 RenderPipelineManager.beginCameraRendering += Jolted;
                 RenderPipelineManager.endCameraRendering += Steadied;
             }
-            lens.orthographic = true;
             lens.nearClipPlane = .18f;
             lens.allowMSAA = true;
             Landscape.Sky(lens);
             SetOpening();
             Apply();
-            watched = (Focus,pivot,Bearing,Span);
+            watched = Pose;
         }
 
         void SetOpening()
         {
             var forward=map.Size.Mirror(home)-home;
-            Bearing = bearingGoal = Mathf.Atan2(forward.x,forward.y)*Mathf.Rad2Deg;
-            Focus = goal = map.Size.Clamp(home+side*new Vector2(9,-.75f));
-            Span = spanGoal = Opening;
+            Bearing = Yaw(forward);
+            Focus = map.Size.Clamp(home+forward.normalized*9);
+            // Show one yard reach from bottom to top on level ground at field pitch.
+            float pitch=Pitch(Opening)*Mathf.Deg2Rad;
+            // The two half-reaches have denominators 1 ± foreshortening.
+            float taper=Opening/(2*DistanceAt(Opening)*Mathf.Tan(pitch));
+            Span = ControlHistory.YardReach*Mathf.Sin(pitch)*(1-taper*taper);
             pivot = GroundHeight(Focus);
+            StopMotion();
         }
 
-        // Immediate: dragging the minimap and scripted camera cuts.
-        public void Center(Vector2 at,bool fieldZoom=false)
+        // At once: dragging the minimap, scripted camera cuts, and the way back from a map, where the ground
+        // under this point of the screen stays there.
+        void Cut(Vector2 at,float span,float bearing,Vector2? screen=null,float up=0)
         {
+            (Span,Bearing)=(span,bearing);
+            Focus = Bound(at);
+            pivot = GroundHeight(Focus)+up;
+            if (screen is { } point)
+            {
+                held = at.World(map.GroundHeight(at));
+                HoldPoint(point);
+            }
             StopMotion();
+            zoomAt = screen;
             sinceCommand = 0;
-            if (fieldZoom) Span=spanGoal=Opening;
-            Focus = goal = Bound(at);
-            pivot = GroundHeight(Focus);
             Apply();
         }
 
+        public void Center(Vector2 at,bool fieldZoom=false) => Cut(at,fieldZoom ? Opening : Span,Bearing);
         // A replay supplies the interpolated pose, including zoom, in one
         // step. The listener and particle detail follow this same lens.
-        internal void Frame(Vector2 at,float span)
-        {
-            Span=Mathf.Clamp(span,Closest,Widest);
-            Center(at);
-        }
-
-        // Follow the rendered marker. Steer eases focus and pivot together.
-        public void Follow(Vector2 at)
-        {
-            overview = false;
-            zoomAt = null;
-            goal = BoundGoal(at);
-            gliding = true;
-            sinceCommand = 0;
-        }
+        internal void Frame(Vector2 at,float span) => Restore(at,span,Bearing);
+        internal void Restore(Vector2 at,float span,float bearing,Vector2? screen=null) =>
+            Cut(at,Mathf.Clamp(span,Closest,Farthest(bearing)),bearing,screen);
 
         public void Inspect(Vector2 at, bool person) => Glide(at,person ? 6.7f : 18);
         // Glide to a point at the present zoom.
-        public void Look(Vector2 at) => Glide(at,spanGoal);
+        public void Look(Vector2 at,float up=0) => Glide(at,spanGoal,up);
         // Zoom about the focus instead of the cursor (while following someone).
         public bool ZoomOnFocus;
         public void Frame(Vector2 at) => Glide(at,Opening);
 
-        internal void FrameSelection(System.Collections.Generic.List<Group> groups)
+        // Into the free part of the screen, at this zoom. Without one it comes closer and never moves away.
+        // Something in the air is looked at where it is, and the camera stays as far from it as from a man on the ground.
+        internal void Locate(Vector2 point,Rect view,bool immediate=false,float? zoom=null,float up=0)
         {
-            // Fit the reported positions along the current screen axes, including at a rotated bearing.
+            float span=immediate ? Span : zoom ?? Mathf.Min(Opening,Span);
+            // The field lens looks ahead of its pivot. Aim the subject at the free
+            // centre, then account for the slope between it and the new pivot.
+            float height=GroundHeight(point);
+            var target=FocusFor(point,view.center,span,0);
+            target=FocusFor(point,view.center,span,height-GroundHeight(Bound(target)));
+            if (immediate) Cut(target,Span,Bearing,up:up);
+            else Glide(target,span,up);
+        }
+
+        // Try the present bearing first, then the smallest turn either way. Test
+        // the final eye, including the HUD offset, without moving the live lens.
+        internal void Visit(Vector2 point,Rect view,FieldHud hud,float up)
+        {
+            const float span=Opening;
+            var subject=point.World(map.Elevation(point)+up+1);
+            float pitch=Pitch(span)*Mathf.Deg2Rad;
+            Vector2 original=default;
+            for (int i=0;i<12;i++)
+            {
+                float angle=Bearing+((i+1)/2)*(i%2==0 ? -30 : 30);
+                var north=new Vector2(Mathf.Sin(angle*Mathf.Deg2Rad),Mathf.Cos(angle*Mathf.Deg2Rad));
+                var right=new Vector2(north.y,-north.x);
+                var at=FocusFor(point,view.center,span,0,right,north);
+                at=FocusFor(point,view.center,span,subject.y-up-GroundHeight(Bound(at)),right,north);
+                at=map.Size.Clamp(at,-Slack(span));
+                if (i==0) original=at;
+                var eye=(at+north*(Lift(span)/Mathf.Sin(pitch)-DistanceAt(span)*Mathf.Cos(pitch)))
+                    .World(GroundHeight(at)+up+DistanceAt(span)*Mathf.Sin(pitch));
+                if (hud.BehindHouse(subject,eye)) continue;
+                Glide(at,span,up,angle);
+                return;
+            }
+            Glide(original,span,up,Bearing);
+        }
+
+        internal void FrameRoute(Vector2 start,Vector2 end,Rect view,float margin) =>
+            Fit(new[]{start.World(map.Elevation(start)),end.World(map.Elevation(end))},view,margin,null,Widest);
+
+        // From as near as all its blocks fit, with the houses round each of them (12 m, a house and its yard).
+        internal void FrameTown(Town town,Rect view)
+        {
+            var points=new Vector3[Town.BlockCount];
+            for (int i=0;i<points.Length;i++) points[i]=town.BlockCenter(i).World(map.Elevation(town.BlockCenter(i)));
+            Fit(points,view,12,null,Widest);
+        }
+
+        internal void FrameSelection(System.Collections.Generic.List<Group> groups,Rect view,Vector2? entrance)
+        {
+            var points=new Vector3[groups.Count];
+            float rise=groups.Count==1 ? FieldGame.UnitRise(groups[0]) : 0;
+            for (int i=0;i<groups.Count;i++)
+            {
+                var unit=groups[i].Riding??groups[i];
+                points[i]=unit.Position.World(map.Elevation(unit.Position)+FieldGame.UnitRise(unit));
+            }
+            Fit(points,view,entrance.HasValue ? 4 : 8,entrance,entrance.HasValue || groups.Count==1 ? Span : Widest,rise);
+        }
+
+        // Fit the actual frustum into the free rectangle. The top and bottom rays
+        // bound the aim along the street. At that aim each depth has its own width.
+        void Fit(Vector3[] points,Rect view,float margin,Vector2? door,float limit,float rise=0)
+        {
             var right=Right;
             var north=North;
-            var min=Vector2.positiveInfinity;
-            var max=Vector2.negativeInfinity;
-            foreach (var g in groups)
+            float aspect=Aspect();
+            float height=GroundHeight(points[0].Ground())+rise;
+            Vector2 target=default;
+            float low=door.HasValue ? limit : Mathf.Min(limit,Opening), high=limit;
+            while (high-low>.01f)
             {
-                var point=new Vector2(Vector2.Dot(g.Position,right),Vector2.Dot(g.Position,north));
-                min=Vector2.Min(min,point);
-                max=Vector2.Max(max,point);
+                float mid=(high+low)*.5f;
+                if (Fits(mid)) high=mid;
+                else low=mid;
             }
-            var center=(min+max)*.5f;
-            var size=max-min;
-            float span=Mathf.Max((size.x+16)/Aspect(),size.y+16);
-            Glide(right*center.x+north*center.y,Mathf.Max(Opening,span*1.4f));
+            Fits(high);
+            Glide(target,high,rise);
+
+            bool Fits(float span)
+            {
+                float pitch=Pitch(span)*Mathf.Deg2Rad, sin=Mathf.Sin(pitch), cos=Mathf.Cos(pitch);
+                float d=DistanceAt(span), lift=Lift(span)/sin;
+                float left=(view.xMin-.5f)*span*aspect, rightEdge=(view.xMax-.5f)*span*aspect;
+                float Choose(float min,float max,Vector2 axis)
+                {
+                    float middle=(min+max)*.5f;
+                    if (door is not Vector2 at || min>max) return middle;
+                    return Mathf.Clamp((middle+Vector2.Dot(at,axis))*.5f,min,max);
+                }
+                // Refine the elevation at the new pivot on sloping ground.
+                for (int pass=0;;pass++)
+                {
+                    float bottom=float.NegativeInfinity,top=float.PositiveInfinity;
+                    foreach (var p in points)
+                    {
+                        float along=Vector2.Dot(p.Ground(),north), up=p.y-height;
+                        float At(float y)
+                        {
+                            float offset=(y-.5f)*span;
+                            return along-(offset-up*(cos+offset*sin/d))/(sin-offset*cos/d);
+                        }
+                        bottom=Mathf.Max(bottom,At(view.yMax)+margin);
+                        top=Mathf.Min(top,At(view.yMin)-margin);
+                    }
+                    float z=Choose(bottom,top,north);
+                    float west=float.NegativeInfinity,east=float.PositiveInfinity;
+                    foreach (var p in points)
+                    {
+                        float x=Vector2.Dot(p.Ground(),right);
+                        float width=1+((Vector2.Dot(p.Ground(),north)-z-margin)*cos-(p.y-height)*sin)/d;
+                        west=Mathf.Max(west,x+margin-rightEdge*width);
+                        east=Mathf.Min(east,x-margin-left*width);
+                    }
+                    var aim=right*Choose(west,east,right)+north*(z-lift);
+                    target=map.Size.Clamp(aim,-Slack(span));
+                    float next=GroundHeight(target)+rise;
+                    if (pass==2 || Mathf.Abs(height-next)<.001f)
+                    {
+                        float a=Vector2.Dot(target,north)+lift,b=Vector2.Dot(target,right);
+                        return a>=bottom && a<=top && b>=west && b<=east;
+                    }
+                    height=next;
+                }
+            }
         }
 
         public void Overview()
         {
-            StopMotion();
-            overview = true;
+            Glide(map.Size.Center,Span);
+            overview = turning = true;
             bearingGoal = 0;
-            turning = true;
-            goal = map.Size.Center;
-            gliding = true;
-            sinceCommand = 0;
         }
 
-        internal void Glide(Vector2 at, float span)
+        // At the wheel the edge of the picture turns the view, at the pace of the keys.
+        internal void Orbit(float share) => orbit+=share*76*TurnSpeed;
+
+        // The arrow on the small map: the view turns after the hand.
+        internal void Face(float bearing)
         {
             StopMotion();
+            bearingGoal = Mathf.Repeat(bearing,360);
+            turning = true;
+        }
+
+        internal void Glide(Vector2 at, float span, float up=0, float? bearing=null)
+        {
+            aloft = up;
+            StopMotion();
             sinceCommand = 0;
+            if (bearing.HasValue)
+            {
+                visiting=true;
+                bearingGoal=bearing.Value;
+                turning=bearingGoal!=Bearing;
+            }
             spanGoal = Mathf.Clamp(span,Closest,Farthest(bearingGoal));
             goal = BoundGoal(at);
             gliding = true;
@@ -224,11 +401,13 @@ namespace Siltline
         // Keep the approach in view through the first few zoom steps. The
         // subject sits just below centre in the field, centred again for
         // close inspection and the district map.
-        static float MapBlend(float span) => Mathf.SmoothStep(0,1,Mathf.InverseLerp(78,300,span));
-        static float Pitch(float span) =>
-            36 + Mathf.SmoothStep(0,3,Mathf.InverseLerp(6,28,span)) + 32*MapBlend(span);
+        internal const float DistrictSpan = 300;
+        static float MapBlend(float span) => Mathf.SmoothStep(0,1,Mathf.InverseLerp(78,DistrictSpan,span));
+        static float CommandBlend(float span) => Mathf.SmoothStep(0,1,Mathf.InverseLerp(60,140,span));
+        internal static float Pitch(float span) =>
+            33 + 21*CommandBlend(span) + 17*Mathf.SmoothStep(0,1,Mathf.InverseLerp(140,DistrictSpan,span));
         static float Lift(float span) =>
-            span*.09f*Mathf.SmoothStep(0,1,Mathf.InverseLerp(18,Opening,span))*(1-MapBlend(span));
+            span*.05f*Mathf.SmoothStep(0,1,Mathf.InverseLerp(18,Opening,span))*(1-MapBlend(span));
 
         // The HUD covers the picture. Only the window can change its aspect.
         internal float Widest => Farthest(Bearing);
@@ -243,7 +422,9 @@ namespace Siltline
             float width=map.Width+2*Battlefield.Border, height=map.Height+2*Battlefield.Border;
             float across = width*c+height*s;
             float depth = width*s+height*c;
-            float span=Mathf.Max(across/aspect,depth*Mathf.Sin(71*Mathf.Deg2Rad))*1.2f;
+            float pitch=Pitch(DistrictSpan)*Mathf.Deg2Rad;
+            float taper=DistrictSpan/(2*DistanceAt(DistrictSpan));
+            float span=(Mathf.Max(across/aspect,depth*Mathf.Sin(pitch))+depth*Mathf.Cos(pitch)*taper)*1.2f;
             fitted=(bearing,aspect,span);
             return span;
         }
@@ -274,54 +455,85 @@ namespace Siltline
 
         void Apply()
         {
+            if (LowView) return;
             // A broken number anywhere would freeze the view for good: go back to
             // the last picture that was fine, so the view doesn't jump.
             if (!(float.IsFinite(Focus.x) && float.IsFinite(Focus.y) && float.IsFinite(Span) && Span > 0 &&
                   float.IsFinite(pivot) && float.IsFinite(Bearing)))
             {
                 Debug.LogWarning($"Camera recovered from an invalid state: focus {Focus}, span {Span}, pivot {pivot}, bearing {Bearing}");
-                if (applied.span>0)
-                {
-                    Focus = goal = applied.focus;
-                    Span = spanGoal = applied.span;
-                    Bearing = bearingGoal = applied.bearing;
-                    pivot = applied.pivot;
-                }
+                if (applied.span>0) Pose = applied;
                 else SetOpening();
                 StopMotion();
             }
-            var pose = (Focus,pivot,Bearing,Span);
-            if (applied.Equals(pose)) return;
-            var rotation = Quaternion.Euler(Pitch(Span),Bearing,0);
-            float distance = CameraDistance;
-            if (Span != applied.span)
-            {
-                Lens.orthographicSize = Span*.5f;
-                Lens.farClipPlane = Mathf.Max(470,distance+Span*.5f+32);
-            }
-            if (Span!=applied.span || Bearing!=applied.bearing)
-                Landscape.Haze(Lens,rotation,distance,Span);
-            Lens.transform.SetPositionAndRotation(Focus.World(pivot)+rotation*new Vector3(0,Lift(Span),-distance),rotation);
-            applied = pose;
+            if (applied.Equals(Pose)) return;
+            var rotation=Quaternion.Euler(Pitch(Span),Bearing,0);
+            fieldShot=true;
+            float distance=CameraDistance;
+            var from=FieldCentre-rotation*Vector3.forward*distance;
+            LookDown(from,rotation,Span,Span!=applied.span || Bearing!=applied.bearing);
+            applied=Pose;
         }
 
-        float CameraDistance => 53+Span*.62f;
+        // The supply chart and the aerial survey always borrow a parallel projection.
+        void LookDown(Vector3 from,Quaternion rotation,float span,bool haze=true)
+        {
+            float distance=fieldShot ? DistanceAt(span) : Away(span);
+            Lens.orthographic=!fieldShot;
+            Lens.orthographicSize=span*.5f;
+            if (fieldShot)
+            {
+                Lens.fieldOfView=FieldAngle(span,distance);
+                var topRay=rotation*new Vector3(0,.5f*span/distance,1);
+                farGround=(from.y-groundBottom)/-topRay.y;
+            }
+            Lens.farClipPlane=Mathf.Max(470,(fieldShot ? farGround : distance+span*.5f)+32);
+            Lens.transform.SetPositionAndRotation(from,rotation);
+            if (haze) Landscape.Haze(Lens,rotation,distance,span);
+        }
+
+        static float Away(float span) => 53+span*.62f;
+        internal Vector3 FieldCentre => (Focus+North*(Lift(Span)/Mathf.Sin(Pitch(Span)*Mathf.Deg2Rad))).World(pivot);
+        // Keep the same lens through the street pan. Below 25 m ease the dolly to a
+        // stop above the roofs, matching distance and slope at the join.
+        internal static float DistanceAt(float span)
+        {
+            const float street=25;
+            float t=span/street;
+            float travel=span<street ? street*(3+t*t*t*t)/4 : span;
+            return .5f*travel/Open(Mathf.Lerp(30,20,CommandBlend(span)));
+        }
+        internal static float FieldAngle(float span,float distance) => 2*Mathf.Atan(.5f*span/distance)*Mathf.Rad2Deg;
+        float CameraDistance => DistanceAt(Span);
+        internal float SpanAt(Vector3 point)
+        {
+            if (Lens.orthographic) return 2*Lens.orthographicSize;
+            var eye=Lens.transform;
+            return 2*Open(Lens.fieldOfView)*Mathf.Max(Lens.nearClipPlane,Vector3.Dot(point-eye.position,eye.forward));
+        }
+
+        // Shared layer pairs must have enough detail for the near edge of the ground.
+        internal static float NearSize(Camera lens)
+        {
+            float size=lens.orthographicSize;
+            if (lens.orthographic || !Above(lens)) return size;
+            var t=lens.transform;
+            return t.forward.y<0 ? size/(1+Open(lens.fieldOfView)*t.up.y/-t.forward.y) : size;
+        }
+
         internal void RefreshHaze() => Landscape.Haze(Lens,Lens.transform.rotation,CameraDistance,Span);
 
         // Borrow the field lens for the logistics map. Normal visibility,
         // buildings and animated freight are rendered in the same pass.
         internal void SurveyShot(Vector2 center,float span,Quaternion? angle=null,float elevation=0)
         {
+            if (LowView) EndCampShot();
             surveying=true;
+            fieldShot=false;
             AirCenter=angle.HasValue ? center : null;
             airSpan=span;
-            var rotation=angle ?? Quaternion.Euler(90,0,0);
-            float distance=53+span*.62f;
-            Lens.orthographicSize=span*.5f;
-            Lens.farClipPlane=Mathf.Max(470,distance+span*.5f+32);
-            var position=angle.HasValue ? center.World(elevation)-rotation*Vector3.forward*distance : center.World(distance);
-            Lens.transform.SetPositionAndRotation(position,rotation);
-            Landscape.Haze(Lens,rotation,distance,span);
+            LookDown(angle is { } tilt ? center.World(elevation)-tilt*Vector3.forward*Away(span) : center.World(Away(span)),
+                angle ?? Quaternion.Euler(90,0,0),span);
         }
 
         internal void EndSurveyShot()
@@ -343,32 +555,518 @@ namespace Siltline
             Apply();
         }
 
-        // The title shot borrows only the lens, never the player's steering state.
-        public void TitleShot(float time)
+        // A 35 mm lens on a 24 mm high gate. Fit the long side across two thirds of
+        // a landscape frame, so even broadside there is space to see where the unit goes.
+        const float Gate=24, Focal=35, InTime=.65f, OutTime=.45f, Trail=InTime/6;
+        const float Horizon=256;
+        static readonly float NormalView=2*Mathf.Atan(Gate/(2*Focal))*Mathf.Rad2Deg;
+        static float Yaw(Vector2 direction) => Mathf.Atan2(direction.x,direction.y)*Mathf.Rad2Deg;
+        public bool LowView => approach>0;
+        internal bool Arrived => approach==1;
+#if SILTLINE_CHECKS && !UNITY_EDITOR
+        internal (float bearing,float range,float height)? FixedShot;
+        internal bool TurningEyes { get; private set; }
+#endif
+        float approach, orbit, zoomFactor, course, heading, range, rise, earSpan, clearance, arm;
+        Vector3 aim, ear;
+        int riderKey, seat=-1;
+        float outsideOrbit;
+        Quaternion? rideTurn;
+
+#if UNITY_EDITOR
+        internal void CheckLowView(float span,Quaternion? suspension)
         {
-            float drift = Mathf.Sin(time*.095f);
-            var rotation = Quaternion.Euler(30+2*drift,28+10*drift,0);
-            Lens.orthographicSize = (map.Layout.Id==District.Foundry ? 24 : 13)+1.2f*Mathf.Sin(time*.12f);
-            // Keep the district landmark beside the menu at any window width.
-            var target = marketHall-rotation*Vector3.right*(Lens.orthographicSize*Lens.aspect*.34f);
-            Lens.transform.SetPositionAndRotation(target-rotation*Vector3.forward*75,rotation);
-            RenderSettings.fogColor = new Color(.85f,.77f,.61f);
-            RenderSettings.fogStartDistance = 78;
-            RenderSettings.fogEndDistance = 123;
+            approach=1;
+            earSpan=span;
+            rideTurn=suspension;
+        }
+#endif
+
+        float blockedFor, extraHeight;
+        Battlefield.SurveyMask survey;
+        FieldView scene;
+        readonly System.Collections.Generic.List<(Vector3 at,Vector2 forward,Bounds box)> hulls=new();
+
+        const float ShoulderStop=.7f, EyeNear=.03f, YawLimit=131f/2, PitchLimit=125f/2;
+        internal const float HeadPeak=285;
+        const float HeadAcceleration=HeadPeak/.25f, SlipRate=4;
+        Group wearer;
+        int wearerSlot;
+        bool enterEyes;
+        float savedNear, atStop, stillFor, exitAngle=NormalView;
+        Vector2 glance, previousHead, looking, headSpeed;
+        Vector3 crossingFrom, crossingLook;
+        float crossing, crossingView;
+        internal bool InEyes => savedNear>0;
+
+        void CrossShoulder()
+        {
+            crossingFrom=Lens.transform.position;
+            crossingLook=Lens.transform.forward;
+            crossingView=Lens.fieldOfView;
+            crossing=1;
         }
 
-        public void EndTitleShot()
+        void LeaveEyes(bool beside=false)
         {
+            crossing=0;
+            enterEyes=false;
+            wearer=null;
+            glance=default;
+            atStop=0;
+            if (!InEyes) return;
+            if (beside) CrossShoulder();
+            scene.RestoreHead();
+            if (Lens) Lens.nearClipPlane=savedNear;
+            savedNear=0;
+        }
+
+        // Read the finished joints, before departures, smoke and sound use this picture.
+        internal void PoseEyes(float dt)
+        {
+            if (wearer==null) return;
+            float angle=2*Mathf.Atan(1/Aspect())*Mathf.Rad2Deg;
+            float shoulderClearance=clearance;
+            clearance=Clearance(EyeNear,angle);
+            if (!scene.SoldierEye(wearer,wearerSlot,out var pupil,out var head,out var gaze,out var chest) ||
+                !Clear(pupil) || !Sight(pupil,aim) || !InEyes && !scene.HideHead(wearer,wearerSlot))
+            {
+                LeaveEyes();
+                clearance=shoulderClearance;
+                Beside();
+                return;
+            }
+            float bearing=Yaw(chest);
+            if (!InEyes)
+            {
+                CrossShoulder();
+                savedNear=Lens.nearClipPlane;
+                Lens.nearClipPlane=EyeNear;
+                shake=0;
+                tremor=default;
+                headSpeed=default;
+                looking=WithinNeck(Angles(gaze));
+                previousHead=Angles(head);
+            }
+            // Compensate angular motion about the fixation, never the position of the pupil.
+            // The eye leads the turn. The existing pose then brings the head and weapon around.
+            var nextHead=Angles(head);
+            var slip=new Vector2(.23f*Mathf.DeltaAngle(previousHead.x,nextHead.x),.25f*(nextHead.y-previousHead.y));
+            previousHead=nextHead;
+            if (!Grabbing) glance*=Mathf.Exp(-dt/Trail);
+            var goal=Angles(gaze)+glance;
+            // A remembered contact can be behind his pack. His eyes can only lead as far as his neck turns.
+            var gap=WithinNeck(goal+Vector2.ClampMagnitude(slip,SlipRate*dt))-looking;
+            gap.x=Mathf.DeltaAngle(0,gap.x);
+#if SILTLINE_CHECKS && !UNITY_EDITOR
+            TurningEyes=gap.magnitude>2*SlipRate*dt;
+#endif
+            // Brake once the angle left is the stopping distance at this speed.
+            float speed=Mathf.Min(HeadPeak,Mathf.Sqrt(2*HeadAcceleration*gap.magnitude));
+            headSpeed=Vector2.MoveTowards(headSpeed,gap.normalized*speed,HeadAcceleration*dt);
+            var step=headSpeed*dt;
+            if (step.sqrMagnitude>=gap.sqrMagnitude && Vector2.Dot(step,gap)>=0)
+            {
+                step=gap;
+                headSpeed=default;
+            }
+            looking=WithinNeck(looking+step);
+            var forward=Quaternion.Euler(looking.y,looking.x,0)*Vector3.forward;
+            arm=1;
+            bool entering=crossing>0;
+            GroundShot(pupil+forward,Yaw(forward.Ground()),forward.Ground().magnitude,-forward.y,angle,1,0,0,dt);
+            if (entering) scene.HideHelmetNear(Lens.transform.position,pupil);
+            if (crossing==0) scene.LookThrough(pupil,dt);
+
+            Vector2 WithinNeck(Vector2 v)
+            {
+                float yaw=bearing+Mathf.Clamp(Mathf.DeltaAngle(bearing,v.x),-YawLimit,YawLimit);
+                return new(yaw,Mathf.Clamp(v.y,-PitchLimit,PitchLimit));
+            }
+            static Vector2 Angles(Vector3 v) => new(Yaw(v.Ground()),Mathf.Atan2(-v.y,v.Ground().magnitude)*Mathf.Rad2Deg);
+        }
+
+        float Clearance(float near,float angle) => near*Mathf.Sqrt(1+Mathf.Pow(Open(angle),2)*(1+Aspect()*Aspect()));
+
+        void Beside(float dt=0) => GroundShot(aim,heading,range,rise,exitAngle,approach,-.2f*Mathf.Sin((heading-course)*Mathf.Deg2Rad),0,dt);
+
+        // The field pose stays put throughout, including when the player turns back halfway.
+        internal void Follow(FieldGame play,Group unit,int slot,in Motion motion,float fraction,float dt)
+        {
+            rideTurn=null;
+            if (unit==null && !LowView) return;
+            if (wearer!=null && (unit!=wearer || slot!=wearerSlot || !play.ShowsMember(wearerSlot,riderKey)))
+            {
+                if (unit==null && InEyes)
+                {
+                    if (motion.Dead || (uint)wearerSlot<wearer.Reports.Length && wearer.Reports[wearerSlot].Key==riderKey &&
+                        wearer.Reports[wearerSlot].Condition==Condition.Dead) stillFor=2*Trail;
+                    // The flight home starts at the last thing he saw.
+                    var forward=Lens.transform.forward;
+                    aim=Lens.transform.position+forward;
+                    heading=course=Yaw(forward.Ground());
+                    range=forward.Ground().magnitude;
+                    rise=-forward.y;
+                    exitAngle=Lens.fieldOfView;
+                }
+                LeaveEyes();
+            }
+            if (unit!=null) stillFor=0;
+            if (stillFor>0) { stillFor-=dt; return; }
+            if (unit==null) { enterEyes=false; crossing=0; }
+            bool entering=!LowView;
+            if (unit==null && Arrived) heading=Bearing+Mathf.DeltaAngle(Bearing,heading);
+            approach=Mathf.MoveTowards(approach,unit==null ? 0 : 1,dt/(unit==null ? OutTime : InTime));
+            if (!LowView) { EndCampShot(); return; }
+            sinceCommand=0;
+            float follow=entering ? 1 : 1-Mathf.Exp(-dt/Trail);
+            arm=Mathf.Lerp(arm,1,follow);
+            var game=play.Game;
+            scene=play.View;
+            survey??=new Battlefield.SurveyMask(map);
+            survey.Refresh(game.Armies,game.Viewer);
+            float near=InEyes ? savedNear : Lens.nearClipPlane;
+            clearance=Clearance(near,NormalView);
+            hulls.Clear();
+            for (int i=0;i<game.OwnGroups.Count;i++)
+            {
+                var g=game.OwnGroups[i];
+                if (!g.Stats.Human && g.ReportedAt>=0 && !g.Safe)
+                    Hull(g.Vehicle,game.FriendlyMotion(g,0,fraction));
+            }
+            // Only the last picture the player actually saw may obstruct a camera.
+            if (!scene.RevealEnemies && !scene.AirFeed)
+                for (int i=0;i<scene.EnemyPoses.Count;i++)
+                {
+                    var enemy=scene.EnemyPoses[i];
+                    if (!enemy.Stats.Human) Hull(enemy.Vehicle,enemy.Motion);
+                }
+            if (unit!=null)
+            {
+                exitAngle=NormalView;
+                bool nextSeat=enterEyes && unit.Vehicle!=null;
+                if (nextSeat) enterEyes=false;
+                if (enterEyes || wearer!=null)
+                {
+                    enterEyes=false;
+                    if (Arrived && unit.Stats.Human && motion.Health is Condition.Fit or Condition.Exhausted &&
+                        !motion.Indoors && !motion.CrossingDoor && !motion.Aboard && !motion.Roping && motion.Transit==0 &&
+                        !motion.BeingDragged && !motion.Unconscious && motion.Pose!=Duty.Evacuated &&
+                        motion.ClimbTicks==0)
+                    {
+                        wearer=unit;
+                        wearerSlot=slot;
+                        if (InEyes)
+                        {
+                            aim=scene.FollowPoint(unit,slot,motion,Skirmish.TorsoHeight(true,motion.Stance));
+                            return;
+                        }
+                    }
+                    else LeaveEyes(beside:!motion.Indoors && !motion.CrossingDoor && !motion.Aboard && !motion.Roping);
+                }
+                var machine=unit.Vehicle;
+                bool flying=unit.Stats.Helicopter;
+                var body=machine?.Plates?.Envelope ?? default;
+                float length=machine==null ? 2*unit.Stats.Eye : flying ?
+                    Mathf.Max(machine.Airframe.Length,2*machine.Airframe.Radius) :
+                    body.size.x>0 ? body.size.x : 2*Routes.WreckSize(unit).x;
+                float back=Framing(length,Aspect());
+                float height=machine==null ? Skirmish.TorsoHeight(true,motion.Stance) : body.center.y;
+                float up=flying ? 0 : machine==null ? unit.Stats.Eye-Skirmish.TorsoHeight(true,Stance.Stand)+2*near :
+                    body.max.y+2*near-height;
+                var target=scene.FollowPoint(unit,slot,motion,height);
+                float facing=Yaw(motion.Facing);
+#if SILTLINE_CHECKS && !UNITY_EDITOR
+                // Film a matched pair of hulls or strides. Leave room for boots below the chest.
+                if (!motion.Indoors && FixedShot is { } shot)
+                {
+                    float centre=machine==null ? unit.Stats.Eye*.5f : height;
+                    aim=target+Vector3.up*(centre-height);
+                    heading=course=shot.bearing;
+                    range=shot.range;
+                    rise=shot.height-centre;
+                    GroundShot(aim,heading,range,rise,NormalView,approach,0,0);
+                    return;
+                }
+#endif
+                if (motion.Indoors && game.Structures[motion.Building] is { Collapsed:false } house && motion.Storey<house.RoofLevel)
+                {
+                    bool window=house.HasPort(motion.Post);
+                    var outwards=window ? house.Facing(motion.Post) : (house.Door-house.Doorway).normalized;
+                    var opening=window ? house.Window(motion.Post) : house.Door;
+                    float sill=window ? house.Storey(motion.Post)+house.PortHeight(motion.Post) : house.DoorHeight*.5f;
+                    target=(opening+outwards*clearance).World(house.Foundation+house.Floor+sill);
+                    facing=Yaw(-outwards);
+                }
+                if (entering || riderKey!=unit.Reports[slot].Key)
+                {
+                    seat=-1;
+                    riderKey=unit.Reports[slot].Key;
+                    blockedFor=extraHeight=atStop=0;
+                    zoomFactor=1;
+                }
+                if (entering)
+                {
+                    orbit=-30;
+                    course=facing;
+                }
+                if (machine!=null)
+                {
+                    rideTurn=scene.RideTurn(unit,slot);
+                    bool seated=seat>=0;
+                    if (zoomFactor==ShoulderStop && (nextSeat || seated) &&
+                        scene.SeatPoint(unit,slot,ref seat,nextSeat,out var chest))
+                    {
+                        if (nextSeat)
+                        {
+                            if (!seated) outsideOrbit=orbit;
+                            // Look in from the occupied side, then leave the orbit to the player.
+                            float side=Vector2.Dot((chest-target).Ground(),Vector2.Perpendicular(motion.Facing));
+                            orbit=side>=0 ? 90 : -90;
+                        }
+                        target=chest;
+                        up=ShotPath.ChestToCrown;
+                        back=(body.extents.z+Skirmish.TorsoHeight(true,Stance.Stand)/Open(NormalView))/ShoulderStop;
+                    }
+                    else if (seated)
+                    {
+                        seat=-1;
+                        orbit=outsideOrbit;
+                    }
+                }
+                // After six time constants less than one part in 400 of a step remains.
+                course=Mathf.LerpAngle(course,facing,1-Mathf.Exp(-dt/(3*Trail)));
+                range=Mathf.Lerp(range,back*zoomFactor,follow);
+                rise=Mathf.Lerp(rise,up+extraHeight,follow);
+                aim=Vector3.Lerp(aim,target,follow);
+                float desired=course+orbit;
+                if (entering) heading=Bearing+Mathf.DeltaAngle(Bearing,desired);
+                // Test the requested side first, then alternate sides of the same orbit.
+                float best=float.PositiveInfinity, free=heading;
+                for (int i=0;i<16;i++)
+                {
+                    float yaw=desired+((i+1)/2)*(i%2==0 ? 22.5f : -22.5f);
+                    float cost=Mathf.Abs(Mathf.DeltaAngle(yaw,desired))+.5f*Mathf.Abs(Mathf.DeltaAngle(heading,yaw));
+                    if (cost>=best) continue;
+                    var eye=From(yaw);
+                    if (!Clear(eye) || !Sight(eye,aim)) continue;
+                    best=cost;
+                    free=yaw;
+                    if (i==0) break;
+                }
+                heading=Mathf.LerpAngle(heading,free,follow);
+                // Let a passing shoulder go by. Make just one small correction per rider.
+                if (Arrived && machine==null && !motion.Indoors && blockedFor>=0 && !Grabbing)
+                {
+                    var eye=From(heading);
+                    blockedFor=scene.BehindSoldier(unit,slot,eye,target) ? blockedFor+dt : 0;
+                    if (blockedFor>2*Trail)
+                    {
+                        blockedFor=-1;
+                        float turn=Mathf.Atan2(Skirmish.BodyGap,range)*Mathf.Rad2Deg;
+                        for (int i=0;i<3;i++)
+                        {
+                            float shift=i==0 ? turn : i==1 ? -turn : 0;
+                            var moved=aim+Quaternion.Euler(0,shift,0)*(eye-aim);
+                            if (i==2) moved.y+=Skirmish.BodyGap;
+                            if (!Clear(moved) || !Sight(moved,target) || scene.BehindSoldier(unit,slot,moved,target)) continue;
+                            orbit+=shift;
+                            extraHeight=moved.y-eye.y;
+                            break;
+                        }
+                    }
+                }
+            }
+            Beside(dt);
+
+            Vector3 From(float yaw) => aim-Quaternion.Euler(0,yaw,0)*Vector3.forward*range+Vector3.up*rise;
+
+            void Hull(VehicleSpec vehicle,in Motion pose)
+            {
+                if (pose.Recovered || vehicle?.Plates==null) return;
+                float floor=vehicle.Airframe.Radius>0 ? pose.FlightLevel : map.ViewedFloor(pose.Position);
+                hulls.Add((pose.Position.World(floor),pose.Facing,vehicle.Plates.Envelope));
+            }
+        }
+
+        bool Sight(Vector3 a,Vector3 b)
+        {
+            if (!map.Size.Inside(a.Ground()) || !map.Size.Inside(b.Ground())) return true;
+            return map.SurveyGeometry(a.Ground(),a.y,b.Ground(),b.y,survey);
+        }
+
+        float Floor(Vector2 at)
+        {
+            float floor=scene.CameraFloor(at);
+            foreach (var room in map.ShotCandidates(at,at))
+                if (!room.Cleared && !room.Collapsed && (room.Service==null || !survey.Unpublished(room.Service)) &&
+                    room.Contains(at,clearance)) floor=Mathf.Max(floor,room.Foundation+room.Height);
+            return floor+clearance;
+        }
+
+        bool Clear(Vector3 eye)
+        {
+            if (eye.y<Floor(eye.Ground())) return false;
+            foreach (var hull in hulls)
+            {
+                var d=eye-hull.at;
+                var local=new Vector3(Vector2.Dot(d.Ground(),hull.forward),d.y,Vector2.Dot(d.Ground(),Vector2.Perpendicular(hull.forward)));
+                if (hull.box.SqrDistance(local)<clearance*clearance) return false;
+            }
+            // Narrow walls, ruins and scenery share the player's surveyed geometry.
+            var side=Vector3.right*clearance;
+            var front=Vector3.forward*clearance;
+            return Sight(eye-side,eye+side) && Sight(eye-front,eye+front);
+        }
+
+        void Protect(ref Vector3 eye,Vector3 target)
+        {
+            // Ease back out after passing a wall. Approach a new obstruction only as far as is safe.
+            if (arm<1) eye=Vector3.Lerp(target,eye,Mathf.Lerp(1,arm,Ease(approach)));
+            if (Clear(eye)) return;
+            // During a turn sweep in towards the subject. Refine the last clear interval to a few cm.
+            for (int step=1;step<8;step++)
+            {
+                float hit=step/8f;
+                var closer=Vector3.Lerp(eye,target,hit);
+                if (!Clear(closer) || !Sight(closer,target)) continue;
+                float blocked=hit-1/8f;
+                for (int i=0;i<5;i++)
+                {
+                    float test=(blocked+hit)*.5f;
+                    var point=Vector3.Lerp(eye,target,test);
+                    if (Clear(point) && Sight(point,target)) hit=test;
+                    else blocked=test;
+                }
+                eye=Vector3.Lerp(eye,target,hit);
+                arm*=1-hit;
+                return;
+            }
+            // An enclosed court can leave no clear shoulder. Get above its roof.
+            eye.y=Mathf.Max(eye.y,Floor(eye.Ground()));
+            for (float step=clearance;step<Horizon && !Clear(eye);step*=2) eye.y+=step;
+        }
+
+        // Distance to the plane in focus, in metres.
+        internal float Reach { get; private set; }
+
+        // The camp lies before a real lens near the ground. It borrows the camera only, never the player's
+        // steering state. After a battle the lens comes from the field, with a share of the way behind it: over
+        // the land first, then down where nothing stands, with an eye on the camp all the while.
+        internal void CampShot(Camp camp,float time,float way=1,bool departing=false)
+        {
+            float drift=Mathf.Sin(time*.095f)*(departing ? way : 1);
+            float rise=Camp.Sharp*Mathf.Tan(camp.Tilt*Mathf.Deg2Rad);
+            var to=(camp.At(new(0,Camp.Sharp))+camp.Toward(90)*(.15f*drift)).World(map.Natural(camp.Eye)+camp.Height-rise);
+            GroundShot(to,camp.Bearing,Camp.Sharp,rise,camp.View,way,.42f,-.4f*drift,departing:departing);
+        }
+
+        static float Open(float view) => Mathf.Tan(.5f*view*Mathf.Deg2Rad);
+        static float Ease(float t)
+        {
+            t=Mathf.Clamp01(t);
+            return t*t*t*(t*(6*t-15)+10);
+        }
+
+        // Travel over roofs first, then descend. Match the field's projected height at the pivot.
+        void GroundShot(Vector3 to,float bearing,float range,float rise,float angle,float way,float offset,float drift,float dt=0,bool departing=false)
+        {
+            const float roofs=40;
+            float over=Ease(way/.7f), down=Ease((way-.42f)/.58f), pitch=Pitch(Span)*Mathf.Deg2Rad;
+            if (departing) over=down=Ease(way);
+            var from=FieldCentre;
+            float narrow=FieldAngle(Span,CameraDistance);
+            float view=Mathf.Lerp(narrow,angle,over), open=Open(view);
+            float off=CameraDistance;
+            float travel=LowView ? Ease(way) : over;
+            float back=Zoom(off*Mathf.Cos(pitch),range), high=Zoom(off*Mathf.Sin(pitch),roofs);
+            if (LowView)
+            {
+                high=back*Mathf.Tan(Mathf.Lerp(pitch,Mathf.Atan2(rise,range),down));
+                open=Zoom(.5f*Span,Mathf.Sqrt(range*range+rise*rise)*Open(angle))/Mathf.Sqrt(back*back+high*high);
+                view=2*Mathf.Atan(open)*Mathf.Rad2Deg;
+            }
+            // Half way the picture is most of the way wide, and a long journey still reads as one.
+            float half=.8f*Vector2.Distance(from.Ground(),to.Ground())/(2*Aspect()*Open(.5f*(narrow+angle)));
+            high+=4*over*(1-over)*Mathf.Max(0,Mathf.Sqrt(Mathf.Max(0,half*half-off*Mathf.Cos(pitch)*range))-
+                Mathf.Sqrt(off*Mathf.Sin(pitch)*roofs));
+            if (!LowView) high=Mathf.Lerp(high,rise,down);
+            // The closing shot travels only within the town. No climb to a
+            // survey height and no change of heading halfway through the move.
+            if (departing)
+            {
+                back=Mathf.Lerp(off*Mathf.Cos(pitch),range,over);
+                high=Mathf.Lerp(off*Mathf.Sin(pitch),rise,over);
+            }
+            float aside=down*Mathf.Atan(offset*open*Aspect())*Mathf.Rad2Deg;
+            // Stay on the same arc even if a moving subject turns through the opposite bearing.
+            float heading=LowView ? Mathf.Lerp(Bearing,bearing,over) : Mathf.LerpAngle(Bearing,bearing,over);
+            var target=Vector3.Lerp(from,to,over);
+            var eye=target-Quaternion.Euler(0,heading,0)*Vector3.forward*back+Vector3.up*high;
+            if (LowView)
+            {
+                if (crossing>0)
+                {
+                    // Pass over the pack along the same arc in either direction.
+                    crossing=Mathf.Max(0,crossing-dt/(1.5f*Trail));
+                    float t=Ease(1-crossing);
+                    var look=Vector3.Slerp(crossingLook,(target-eye).normalized,t);
+                    eye=Vector3.Lerp(crossingFrom,eye,t)+Vector3.up*(4*t*(1-t)*Skirmish.BodyGap);
+                    target=eye+look*Mathf.Lerp(1,Vector3.Distance(eye,to),t);
+                    aside*=t;
+                    view=Mathf.Lerp(crossingView,view,t);
+                    open=Open(view);
+                }
+                Protect(ref eye,target);
+                high=eye.y-target.y;
+                var along=(target-eye).Ground();
+                back=along.magnitude;
+                if (back>.001f) heading=Yaw(along);
+                // The listener approaches the action, never the distant virtual eye of the narrow lens.
+                var fieldEar=Focus.World(map.Elevation(Focus)+Span*.9f);
+                ear=Vector3.Lerp(fieldEar,Vector3.Lerp(to,eye,down),over);
+                earSpan=Mathf.Lerp(Span,2*range*Open(angle),over);
+            }
+            Reach=Mathf.Sqrt(back*back+high*high);
+            var rotation=Quaternion.Euler(Mathf.Atan2(high,back)*Mathf.Rad2Deg,heading+aside+drift,0);
+            if (LowView && rideTurn is { } turn) rotation=Quaternion.Slerp(Quaternion.identity,turn,down)*rotation;
+            fieldShot=false;
+            Lens.orthographic=false;
+            Lens.fieldOfView=view;
+            Lens.clearFlags=CameraClearFlags.Skybox;
+            // What is drawn how finely still goes by the size of a flat view.
+            Lens.orthographicSize=LowView ? Reach*open : Mathf.Max(Camp.Fineness,Reach*open);
+            Lens.farClipPlane=LowView ? Reach+Horizon : Mathf.Max(Camp.Horizon,2*Reach);
+            Lens.transform.SetPositionAndRotation(eye,rotation);
+            Landscape.Haze(Lens,rotation,Reach,2*Lens.orthographicSize);
+            // Along the ground the air is brighter than from above.
+            RenderSettings.fogColor=Mathf.Lerp(1,1.14f,down)*Lens.backgroundColor;
+            RenderSettings.fogStartDistance=Mathf.Lerp(RenderSettings.fogStartDistance,Camp.Clear,down);
+            RenderSettings.fogEndDistance=Mathf.Lerp(RenderSettings.fogEndDistance,LowView ? Horizon : Camp.Hazy,down);
+
+            float Zoom(float a,float b) => a*Mathf.Pow(b/a,travel);
+        }
+
+        public void EndCampShot()
+        {
+            LeaveEyes();
+            stillFor=0;
+            if (LowView || scene!=null) Grabbing=leftDrag=false;
+            approach=0;
+            scene=null;
             Landscape.Sky(Lens);
-            // The title shot changed the lens without changing the steering pose.
+            // Both shots borrow the lens without changing the steering pose.
             applied = default;
             Apply();
         }
 
+        // In Follow the saved map span says nothing about how close the lens is.
+        bool SuppressShake => filming || (LowView ? rideTurn.HasValue : Wide);
+
         public void Shake(float strength)
         {
             // One impulse per frame. A burst cannot add up to a runaway pan.
-            if (strength<=shake || Wide) return;
+            if (SuppressShake || strength<=shake) return;
             shake=Mathf.Min(1,strength);
             shakeClock=0;
             Settle(0);
@@ -378,12 +1076,12 @@ namespace Siltline
         // offset before any order, label or cursor projection is evaluated.
         public void Settle(float dt)
         {
-            if (Wide) shake=0;
+            if (SuppressShake) shake=0;
             if (shake<=0) { tremor=Vector3.zero; return; }
             shakeClock+=dt;
             shake=Mathf.Max(0,shake-2.3f*dt);
             var lens=Lens.transform;
-            float reach=shake*(.42f+.58f*shake)*Span*.016f*(1-Wideness);
+            float reach=shake*(.42f+.58f*shake)*.016f*(LowView ? Mathf.Min(earSpan,Opening) : Span*(1-Wideness));
             float t=shakeClock;
             tremor=(lens.up*Mathf.Cos(42*t)+lens.right*(.43f*Mathf.Sin(63*t+.7f)))*reach;
         }
@@ -401,6 +1099,7 @@ namespace Siltline
                 return;
             }
             if (rig.surveying || rig.shaken || rig.tremor == Vector3.zero) return;
+            if (rig.LowView && !rig.Clear(camera.transform.position+rig.tremor)) return;
             camera.transform.position += rig.tremor;
             rig.shaken = true;
         }
@@ -419,42 +1118,70 @@ namespace Siltline
             rig.shaken = false;
         }
 
-        // Invert the orthographic projection at the picked height. This keeps
+        // Invert the projection at the picked height. This keeps
         // the same bank under a drag or zoom across pitch changes without
         // moving the lens and updating haze twice in the same frame.
-        Vector2 HeldFocus(Vector2 screen)
+        internal Vector2 FocusFor(Vector2 point,Vector2 uv,float span,float elevation) =>
+            FocusFor(point,uv,span,elevation,Right,North);
+
+        Vector2 FocusFor(Vector2 point,Vector2 uv,float span,float elevation,Vector2 right,Vector2 north)
         {
-            var uv = Lens.ScreenToViewportPoint(screen);
-            float pitch = Pitch(Span)*Mathf.Deg2Rad;
-            float across = (uv.x-.5f)*Span*Aspect();
-            float along = ((uv.y-.5f)*Span+Lift(Span)-(held.y-pivot)*Mathf.Cos(pitch))/Mathf.Sin(pitch);
-            return held.Ground()-Right*across-North*along;
+            float pitch = Pitch(span)*Mathf.Deg2Rad;
+            // Intersect this pixel's ray with the horizontal plane through the held point.
+            float rise=DistanceAt(span)*Mathf.Sin(pitch);
+            float height=span*(rise-elevation)/(rise-(uv.y-.5f)*span*Mathf.Cos(pitch));
+            float across = (uv.x-.5f)*height*Aspect();
+            float along = ((uv.y-.5f)*height+Lift(span)-elevation*Mathf.Cos(pitch))/Mathf.Sin(pitch);
+            return point-right*across-north*along;
         }
+
+        void HoldPoint(Vector2 screen)
+        {
+            var desired = FocusFor(held.Ground(),Lens.ScreenToViewportPoint(screen),Span,held.y-pivot);
+            Focus = Bound(desired);
+            // Reversing at an edge should never have to undo overshoot.
+            held += (Focus-desired).World(0);
+        }
+
+        // The survey is north-up. Reapply the field bearing, pitch and height
+        // around the same ground point, before projecting the first frame back.
+        internal void FromDistrict(Vector2 point,float span,Vector2? screen) => Restore(point,span,Bearing,screen);
 
         // Cuts change the earth and a lost or replaced deck changes the first hit.
-        struct Probe
-        {
-            public Vector3 Origin, Direction, Point;
-            public int Revision;
-        }
-        Probe pointer;
-        readonly Probe[] corners = new Probe[4];
+        (Vector3 origin,Vector3 direction,int revision,Vector3 hit) pointer;
+        readonly (Vector3,Vector3,int,Vector3)[] corners = new (Vector3,Vector3,int,Vector3)[4];
 
-        Vector3 Sample(Ray ray, ref Probe probe)
+        Vector3 Sample(Ray ray, ref (Vector3 origin,Vector3 direction,int revision,Vector3 hit) probe)
         {
-            if (probe.Revision!=map.GroundVersion ||
-                !probe.Origin.Equals(ray.origin) || !probe.Direction.Equals(ray.direction))
-                probe = new Probe { Origin=ray.origin, Direction=ray.direction,
-                    Revision=map.GroundVersion, Point=GroundPoint(ray) };
-            return probe.Point;
+            if (probe.revision!=map.GroundVersion || !probe.origin.Equals(ray.origin) || !probe.direction.Equals(ray.direction))
+                probe = (ray.origin,ray.direction,map.GroundVersion,GroundPoint(ray));
+            return probe.hit;
         }
 
-        Vector3 PointerPoint(Vector2 screen) => Sample(Lens.ScreenPointToRay(screen),ref pointer);
-        public Vector2 Intersect(Vector2 screen) => PointerPoint(screen).Ground();
+        // Build the direction before translating into world space. Subtracting two
+        // positions on a short near plane loses precision at the far side of town.
+        internal Ray ViewRay(Vector2 uv)
+        {
+            if (!OnField) return Lens.ViewportPointToRay(uv);
+            float open=Open(Lens.fieldOfView);
+            var eye=Lens.transform;
+            var direction=eye.rotation*new Vector3((2*uv.x-1)*open*Aspect(),(2*uv.y-1)*open,1);
+            return new Ray(eye.position+direction*Lens.nearClipPlane,direction);
+        }
+
+        internal Ray ScreenRay(Vector2 screen) => ViewRay(Lens.ScreenToViewportPoint(screen));
+
+        internal Vector3 PointerPoint(Vector2 screen,out Ray ray)
+        {
+            ray=ScreenRay(screen);
+            return Sample(ray,ref pointer);
+        }
+
+        public Vector2 Intersect(Vector2 screen) => PointerPoint(screen,out _).Ground();
         public Vector2 ViewCorner(Vector2 uv)
         {
             int index = (uv.x > .5f ? 1 : 0) + (uv.y > .5f ? 2 : 0);
-            return Sample(Lens.ViewportPointToRay(uv),ref corners[index]).Ground();
+            return Sample(ViewRay(uv),ref corners[index]).Ground();
         }
 
         // Bed interpolates the loaded survey. Get the
@@ -481,9 +1208,11 @@ namespace Siltline
         Vector3 GroundPoint(Ray ray)
         {
             var dir = ray.direction;
-            if (dir.y>=0 || ray.origin.y<=groundBottom) return ray.origin;
-            float near = Mathf.Max(0,(groundTop-ray.origin.y)/dir.y);
-            float far = Mathf.Min((groundBottom-ray.origin.y)/dir.y,Lens.farClipPlane-Lens.nearClipPlane);
+            if (dir.y>=0 && !LowView || ray.origin.y<=groundBottom) return ray.origin;
+            // A rising ray can still hit a roof, a soldier or higher ground before the haze.
+            float near = dir.y>=0 ? 0 : Mathf.Max(0,(groundTop-ray.origin.y)/dir.y);
+            float far = (Lens.farClipPlane-Lens.nearClipPlane)/Vector3.Dot(ray.direction,Lens.transform.forward);
+            if (dir.y<0) far=Mathf.Min((groundBottom-ray.origin.y)/dir.y,far);
             if (near>=far) return ray.GetPoint(far);
             float cell = map.GroundVersion==0 ? 1 : .5f;
             (float next,float step) Edge(float at,float speed)
@@ -551,14 +1280,14 @@ namespace Siltline
             heldAtHalt.Clear();
             Quarantine(Keyboard.current,true);
             gestureAnchored = false;
-            quietUntil = Time.unscaledTime+.25f;
+            quietUntil = FilmTime.Now+.25f;
         }
 
         // Keys that read held now count again only once released or pressed anew.
         void Quarantine(Keyboard keyboard, bool modifiers)
         {
             if (keyboard == null) return;
-            foreach (var key in navigationKeys)
+            foreach (var key in Bindings.Navigation)
                 if ((modifiers || key is not (Key.LeftShift or Key.RightShift)) && keyboard[key].isPressed)
                     heldAtHalt.Add(key);
         }
@@ -575,15 +1304,14 @@ namespace Siltline
         {
             Grabbing = false;
             goal = Focus;
-            gliding = turning = overview = false;
+            gliding = turning = overview = visiting = false;
             spanGoal = Span;
             bearingGoal = Bearing;
             zoomAt = null;
         }
 
-        static readonly Key[] navigationKeys = {Key.W,Key.A,Key.S,Key.D,Key.UpArrow,Key.DownArrow,
-            Key.LeftArrow,Key.RightArrow,Key.Q,Key.E,Key.Equals,Key.Minus,Key.NumpadPlus,
-            Key.NumpadMinus,Key.LeftShift,Key.RightShift};
+        static readonly BattleKeys defaults=new(false);
+        internal BattleKeys Bindings=defaults;
         readonly System.Collections.Generic.HashSet<Key> heldAtHalt = new();
 
         // Read the live level, not a remembered key-down. Only quarantine
@@ -626,10 +1354,10 @@ namespace Siltline
                 {
                     PanelWheel=wheel;
                     gestureAnchored = false;
-                    quietUntil = Time.unscaledTime+GestureGap;
+                    quietUntil = FilmTime.Now+GestureGap;
                     kind = WheelKind.Swallowed;
                 }
-                else if (wheel != 0 && (Time.unscaledTime >= quietUntil || Mathf.Abs(wheel) >= 1))
+                else if (wheel != 0 && (FilmTime.Now >= quietUntil || Mathf.Abs(wheel) >= 1))
                 {
                     input.Wheel = wheel;
                     input.Tail = kind == WheelKind.Tail;
@@ -650,7 +1378,7 @@ namespace Siltline
         // overPanel: the cursor is on the HUD, where the wheel never zooms.
         // pointerBusy: the left button is drawing a box, a line or a minimap
         // drag, so no camera drag may start; the wheel still zooms.
-        public CameraInput Update(float dt, bool overPanel, bool pointerBusy, bool survey=false)
+        public CameraInput Update(float dt, bool overPanel, bool pointerBusy, bool survey=false,bool drive=false)
         {
             if (!survey) EndSurveyShot();
             var key = Keyboard.current;
@@ -665,28 +1393,40 @@ namespace Siltline
                 if (key.leftMetaKey.wasReleasedThisFrame || key.rightMetaKey.wasReleasedThisFrame)
                     Quarantine(key,false);
                 // Every key is read every frame, so none misses its press.
-                int right = Held(key,Key.D) | Held(key,Key.RightArrow), left = Held(key,Key.A) | Held(key,Key.LeftArrow);
-                int up = Held(key,Key.W) | Held(key,Key.UpArrow), down = Held(key,Key.S) | Held(key,Key.DownArrow);
+                var clockwise=Bindings.Physical(Action.TurnRight);
+                var counter=Bindings.Physical(Action.TurnLeft);
+                int Pan(Action order,Key arrow)
+                {
+                    var binding=Bindings.Physical(order);
+                    int primary=Held(key,binding), other=Held(key,arrow);
+                    return LowView && !survey ? (binding==arrow ? 0 : primary) : primary|other;
+                }
+                int right=Pan(Action.PanRight,Key.RightArrow), left=Pan(Action.PanLeft,Key.LeftArrow);
+                int up=Pan(Action.PanUp,Key.UpArrow), down=Pan(Action.PanDown,Key.DownArrow);
                 if (SpinLocked)
                 {
-                    if (key.eKey.isPressed) heldAtHalt.Add(Key.E); else heldAtHalt.Remove(Key.E);
-                    if (key.qKey.isPressed) heldAtHalt.Add(Key.Q); else heldAtHalt.Remove(Key.Q);
+                    if (key[clockwise].isPressed) heldAtHalt.Add(clockwise); else heldAtHalt.Remove(clockwise);
+                    if (key[counter].isPressed) heldAtHalt.Add(counter); else heldAtHalt.Remove(counter);
                 }
-                else input.Spin = Held(key,Key.E)-Held(key,Key.Q);
-                int closer = Held(key,Key.Equals) | Held(key,Key.NumpadPlus);
-                int farther = Held(key,Key.Minus) | Held(key,Key.NumpadMinus);
+                else input.Spin = Held(key,clockwise)-Held(key,counter);
+                int closer = Held(key,Bindings.Physical(Action.ZoomIn)) | Held(key,Key.NumpadPlus);
+                int farther = Held(key,Bindings.Physical(Action.ZoomOut)) | Held(key,Key.NumpadMinus);
                 input.Pan = new Vector2(right-left,up-down);
                 input.KeyZoom = closer-farther;
+                if (input.KeyZoom!=0 && input.Wheel==0 && !overPanel && mouse!=null && Lens.pixelRect.Contains(input.Pointer))
+                    input.WheelAt = input.Pointer;
                 input.Fast = (Held(key,Key.LeftShift) | Held(key,Key.RightShift)) != 0;
             }
             else heldAtHalt.Clear();
             if (mouse != null)
             {
-                if (!Grabbing)
-                    optionDrag = !mouse.middleButton.wasPressedThisFrame && key != null && key.altKey.isPressed;
-                var button = optionDrag ? mouse.leftButton : mouse.middleButton;
-                input.Grab = !overPanel && button.isPressed && (!optionDrag || key!=null && key.altKey.isPressed) &&
+                if (!Grabbing) leftDrag=LowView && mouse.leftButton.wasPressedThisFrame;
+                var button = leftDrag ? mouse.leftButton : mouse.middleButton;
+                input.Grab = !overPanel && button.isPressed &&
                     (Grabbing || (!pointerBusy && button.wasPressedThisFrame));
+                var edge=EdgePan && !survey && !drive && !pointerBusy && !input.Grab ? AtEdge(input.Pointer) : default;
+                atEdge=edge==default ? 0 : atEdge+dt;
+                if (input.Pan==default && atEdge>EdgeWait) input.Pan=edge;
                 // A stuck mouse button cannot block keyboard takeover.
                 if (input.Pan!=Vector2.zero || input.Spin!=0) input.Grab=false;
             }
@@ -695,8 +1435,24 @@ namespace Siltline
                 // The overhead map owns navigation until it closes.
                 CancelNavigation();
             }
+            else if (drive)
+            {
+                var camera=input;
+                sawInput|=input.Pan!=default;
+                camera.Pan=default;
+                Steer(dt,camera);
+            }
             else Steer(dt,input);
             return input;
+        }
+
+        // The outermost pixels, where a pointer that is pushed on comes to rest. Outside the window it does nothing.
+        static Vector2 AtEdge(Vector2 at)
+        {
+            const float Reach=2;
+            float wide=Screen.width, tall=Screen.height;
+            if (at.x<0 || at.y<0 || at.x>wide || at.y>tall) return default;
+            return new Vector2(at.x<Reach ? -1 : at.x>=wide-Reach ? 1 : 0,at.y<Reach ? -1 : at.y>=tall-Reach ? 1 : 0);
         }
 
         // macOS keeps sending scroll for up to a second or two after the fingers
@@ -782,18 +1538,42 @@ namespace Siltline
             // A momentum tail is the end of a gesture already made, not new input.
             bool manualZoom = (input.Wheel != 0 && !input.Tail) || input.KeyZoom != 0;
             sawInput |= manualZoom || Steered;
-            if ((Steered || (zoom && !ZoomOnFocus)) && (gliding || turning))
+            if (LowView)
+            {
+                // A drag or turn orbits. A pan releases the rider before the field can move.
+                Steered=input.Pan!=Vector2.zero;
+                var drag=input.Grab && Grabbing ? (input.Pointer-lastPointer)*(180*TurnSpeed/Lens.pixelWidth) : Vector2.zero;
+                Grabbing=input.Grab;
+                lastPointer=input.Pointer;
+                if (InEyes)
+                {
+                    glance.x=Mathf.Clamp(glance.x+drag.x,-YawLimit,YawLimit);
+                    glance.y=Mathf.Clamp(glance.y-drag.y,-PitchLimit,PitchLimit);
+                    if (input.Wheel<0 && !input.Tail || input.KeyZoom<0) LeaveEyes(beside:true);
+                    return;
+                }
+                orbit+=drag.x+input.Spin*76*TurnSpeed*dt;
+                float before=zoomFactor;
+                // Reaching the shoulder, including an inertial tail, consumes that gesture.
+                if (Arrived && before==ShoulderStop && input.Wheel>0 && !input.Tail && atStop>=GestureGap) enterEyes=true;
+                atStop=before==ShoulderStop && !zoom ? atStop+dt : 0;
+                zoomFactor=Mathf.Clamp(before*Mathf.Exp((-.18f*input.Wheel-2.4f*input.KeyZoom*dt)*ZoomSpeed),ShoulderStop,2);
+                ManuallyZoomed=manualZoom && before!=zoomFactor;
+                return;
+            }
+            if ((Steered || (zoom && (visiting || !ZoomOnFocus))) && (gliding || turning))
                 StopMotion();
             if (Steered || zoom) overview = false;
-            if (Steered || ZoomOnFocus || input.KeyZoom != 0) zoomAt = null;
+            bool anchor = input.Wheel != 0 || input.WheelAt.HasValue;
+            if (Steered || ZoomOnFocus || (zoom && !anchor)) zoomAt = null;
             if (input.Grab && !Grabbing)
-                held = PointerPoint(input.Pointer);
+                held = PointerPoint(input.Pointer,out _);
             var wheelAt = input.WheelAt ?? input.Pointer;
             if (!float.IsFinite(wheelAt.x) || !float.IsFinite(wheelAt.y)) wheelAt = input.Pointer;
-            if (input.Wheel != 0 && !Steered && !ZoomOnFocus && zoomAt != wheelAt)
+            if (zoom && anchor && !Steered && !ZoomOnFocus && zoomAt != wheelAt)
             {
                 zoomAt = wheelAt;
-                held = PointerPoint(wheelAt);
+                held = PointerPoint(wheelAt,out _);
             }
 
             if (turning)
@@ -826,7 +1606,7 @@ namespace Siltline
                 // Interpolate both coordinates toward one fixed destination.
                 // Sampling relief at each intermediate point fed height changes
                 // back into the path, even after a command had almost settled.
-                float t = 1-Mathf.Exp(-23*dt), height = GroundHeight(goal);
+                float t = 1-Mathf.Exp(-23*dt), height = GroundHeight(goal)+aloft;
                 Focus = Vector2.Lerp(Focus,goal,t);
                 pivot = Mathf.Lerp(pivot,height,t);
                 if ((Focus-goal).sqrMagnitude < 1e-6f && Mathf.Abs(height-pivot) < .001f)
@@ -844,15 +1624,11 @@ namespace Siltline
             if (dragging || (resizing && (input.Grab || zoomAt.HasValue)))
             {
                 pivot = Mathf.Lerp(pivot,GroundHeight(Focus),1-Mathf.Exp(-3*dt));
-                var desired = HeldFocus(input.Grab ? input.Pointer : zoomAt.Value);
-                Focus = Bound(desired);
-                // Discard overshoot so reversing a drag at an edge responds
-                // immediately, without dragging back through the dead travel.
-                held += (Focus-desired).World(0);
+                HoldPoint(input.Grab ? input.Pointer : zoomAt.Value);
             }
             // Consecutive samples about one pixel must hold the same world
             // point, even if moving the lens reveals a nearer hillside.
-            if (Span == spanGoal && input.Wheel == 0) zoomAt = null;
+            if (Span == spanGoal && !zoom) zoomAt = null;
             Grabbing = input.Grab;
             lastPointer = input.Pointer;
             Apply();
@@ -865,16 +1641,14 @@ namespace Siltline
         // receives none of it. ready: the window has focus and no menu is up.
         bool sawInput, reportedDrift, reportedIgnored;
         float sinceCommand, drift, ignored, sinceIgnored;
-        (Vector2, float, float, float) watched;
         public string Alarm { get; private set; }
 
         public void Watch(float dt, bool ready, bool overPanel)
         {
             // One long frame (loading, a stall) never counts as a second on its own.
             dt = Mathf.Min(dt,.1f);
-            var pose = (Focus,pivot,Bearing,Span);
-            bool moved = !pose.Equals(watched);
-            watched = pose;
+            bool moved = !Pose.Equals(watched);
+            watched = Pose;
             sinceCommand += dt;
             // A command glides for well under a second; following repeats its command every frame.
             drift = moved && !sawInput && sinceCommand > 1.5f ? drift+dt : 0;
@@ -882,16 +1656,8 @@ namespace Siltline
             else if (Intent(overPanel)) { ignored += dt; sinceIgnored = 0; }
             else if ((sinceIgnored += dt) > .5f) ignored = 0;
             sawInput = false;
-            if (drift > 1 && !reportedDrift)
-            {
-                reportedDrift = true;
-                Report("moved for 1 s with no input or command");
-            }
-            if (ignored > 1 && !reportedIgnored)
-            {
-                reportedIgnored = true;
-                Report("ignored 1 s of keys or wheel in a focused window");
-            }
+            Report(drift,ref reportedDrift,"moved for 1 s with no input or command");
+            Report(ignored,ref reportedIgnored,"ignored 1 s of keys or wheel in a focused window");
         }
 
         // What the devices say the player is doing, before any gating.
@@ -899,25 +1665,23 @@ namespace Siltline
         {
             var key = Keyboard.current;
             if (key != null)
-                foreach (var name in navigationKeys)
-                    if (name is not (Key.LeftShift or Key.RightShift) && !(SpinLocked && name is Key.Q or Key.E) && key[name].isPressed)
+                foreach (var name in Bindings.Navigation)
+                    if (name is not (Key.LeftShift or Key.RightShift) && !(SpinLocked && (name==Bindings.Physical(Action.TurnLeft) || name==Bindings.Physical(Action.TurnRight))) && key[name].isPressed)
                         return true;
             var mouse = Mouse.current;
             return mouse != null && !overPanel && Mathf.Abs(mouse.scroll.ReadValue().y) >= .005f;
         }
 
-        void Report(string what)
+        void Report(float seconds, ref bool reported, string what)
         {
-            var pressed = new System.Collections.Generic.List<Key>();
-            var key = Keyboard.current;
-            if (key != null)
-                foreach (var name in navigationKeys)
-                    if (key[name].isPressed) pressed.Add(name);
+            if (seconds <= 1 || reported) return;
+            reported = true;
+            var pressed = System.Array.FindAll(Bindings.Navigation,name => Keyboard.current is { } key && key[name].isPressed);
             Alarm = what;
             Debug.LogWarning($"Camera watchdog: {what} at {Time.realtimeSinceStartup:F1} s; focus {Focus}, span {Span:F2}, " +
                 $"bearing {Bearing:F1}, pivot {pivot:F2}, gliding {gliding}, turning {turning}, grabbing {Grabbing}, " +
                 $"zoom anchor {zoomAt}, spin locked {SpinLocked}, zoom on focus {ZoomOnFocus}, " +
-                $"quiet {Mathf.Max(0,quietUntil-Time.unscaledTime):F2} s, keys down [{string.Join(",",pressed)}], " +
+                $"quiet {Mathf.Max(0,quietUntil-FilmTime.Now):F2} s, keys down [{string.Join(",",pressed)}], " +
                 $"waiting for a fresh press [{string.Join(",",heldAtHalt)}], lens {Lens.pixelWidth}x{Lens.pixelHeight}, " +
                 $"window focused {Application.isFocused}");
         }

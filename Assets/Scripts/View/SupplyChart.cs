@@ -20,8 +20,8 @@ namespace Siltline
             public SupplyPoint Point;
             public TruckReport Report;
             public Vector2 Anchor;
-            public Rect Pin;
-            public int Stack,Count,Waiting;
+            public Rect Pin,Sign;
+            public int Stack,Count,Waiting,Cargo,Capacity;
             public bool Open;
             public bool Grouped => Count>3 && !Open;
         }
@@ -31,7 +31,7 @@ namespace Siltline
         readonly List<(int index,Rect box)> stockLabels=new(32);
 
         const float SurveyBottom=44;
-        float MapHeader => HeaderBottom+VoteSpace+(ShowsTraining && (play.Training.Active || play.Training.Finished)?36:0);
+        float MapHeader => HeaderBottom+VoteSpace;
         float SurveyTop => MapHeader+48;
         Rect MapSpace => new Rect(0,SurveyTop,w-Side,h-SurveyTop-SurveyBottom);
         float DistrictScale => Mathf.Min(MapSpace.width/Game.Map.Width,MapSpace.height/Game.Map.Height);
@@ -186,7 +186,7 @@ namespace Siltline
                 routePage=0;
                 FitNetwork(true,onlyIfOutside:true);
             }
-            else if (dropTarget.Valid) routeNotice="Truck busy. Its current orders are unchanged.";
+            else if (dropTarget.Valid) routeNotice="The truck is busy and keeps its orders.";
             CancelTruckDrag();
             return true;
         }
@@ -194,61 +194,47 @@ namespace Siltline
         void DrawTruckDrag()
         {
             bool busy=Game.SupplyFor(dragTruck)==null && !IdleTruck(dragTruck);
-            var tint=busy?accent:dropTarget.Valid?calm:amber;
-            var a=OnSupplyMap(TruckPosition(dragTruck));
-            var b=dropTarget.Valid?OnSupplyMap(dropTarget.Position):mouse;
-            if (ClipSegment(NetworkBounds,ref a,ref b))
+            var tint=busy?white:dropTarget.Valid?friendlyMark:white;
+            var target=dropTarget.Valid?OnSupplyMap(dropTarget.Position):mouse;
+            if (SpanIn(NetworkBounds,OnSupplyMap(TruckPosition(dragTruck)),target,out var a,out var b))
             {
                 Stroke(a,b,7,Fade(ink,.85f));
                 Stroke(a,b,3,tint);
                 if (dropTarget.Valid) Dot(b,58,tint,true);
             }
-            var prompt=busy?Report(dragTruck).Why:dropTarget.Valid?Join("Preview delivery to ",dropTarget.Name):"Drop on a site or group";
-            float width=Length(prompt,16,Type.Heavy)+28;
+            var prompt=busy?Report(dragTruck).Why:dropTarget.Valid?Join("Plan a trip to ",dropTarget.Name):"Drop it on a base or a unit";
+            float width=Length(prompt,Letters.Body,Type.Heavy)+28;
             var box=new Rect(Mathf.Clamp(mouse.x-width*.5f,chart.x+5,chart.xMax-width-5),
                 Mathf.Clamp(mouse.y-71,chart.y+6,chart.yMax-44),width,36);
             Paint(box,ink);
             Border(box,tint);
-            Text(prompt,box.center.x,box.center.y,16,tint,Type.Heavy,Align.Center);
+            Text(prompt,box.center.x,box.center.y,Letters.Body,tint,Type.Heavy,Align.Center);
             hint=null;
         }
 
         void SupplyZoomButtons(Rect r)
         {
-            StationButton(new Rect(r.x,r.y,28,r.height),"-",Action.SupplyZoom,-1,paper,"Zoom out");
-            StationButton(new Rect(r.x+31,r.y,r.width-62,r.height),"Fit network",Action.SupplyZoom,0,ice,"Show every reported site and group");
-            StationButton(new Rect(r.xMax-28,r.y,28,r.height),"+",Action.SupplyZoom,1,paper,"Zoom in");
+            StationButton(new Rect(r.x,r.y,r.height,r.height),"−",Action.SupplyZoom,-1,paper,"Zoom out");
+            StationButton(new Rect(r.x+r.height+3,r.y,r.width-2*(r.height+3),r.height),"Fit all",Action.SupplyZoom,0,paper,"Show all your bases and units");
+            StationButton(new Rect(r.xMax-r.height,r.y,r.height,r.height),"+",Action.SupplyZoom,1,paper,"Zoom in");
         }
 
         Vector2 OnSupplyMap(Vector2 p) => new(chart.x+(p.x-supplyWindow.x)*chart.width/supplyWindow.width,
             chart.yMax-(p.y-supplyWindow.y)*chart.height/supplyWindow.height);
 
-        static bool ClipSegment(Rect r,ref Vector2 a,ref Vector2 b)
+        void SupplyHead()
         {
-            for (int edge=0;edge<4;edge++)
-            {
-                int axis=edge%2;
-                float bound=edge<2?r.min[axis]:r.max[axis];
-                bool first=edge<2?a[axis]<bound:a[axis]>bound;
-                bool last=edge<2?b[axis]<bound:b[axis]>bound;
-                if (first && last) return false;
-                if (first==last) continue;
-                var p=Vector2.Lerp(a,b,(bound-a[axis])/(b[axis]-a[axis]));
-                if (first) a=p; else b=p;
-            }
-            return true;
+            float middle=(MapHeader+SurveyTop)*.5f;
+            Sign("chart",new Vector2(Edge+10,middle),Signs.Middle,white);
+            Code(ChartTitle,Edge+28,middle,paper,Letters.Body);
+            float width=Mathf.Max(150,2*34+6+Length("Fit all",Letters.Body,Type.Heavy)+2*Gap);
+            SupplyZoomButtons(new Rect(Mathf.Min(MapSpace.xMax,MapBar.x)-Gap-width,middle-17,width,34));
         }
 
         void SupplyTerrain()
         {
             var area=MapSpace;
-            float top=MapHeader;
-            Block(0,top,area.width,48,ink);
-            Icon(28,16,top+14,19,ice);
-            Code(ChartTitle,44,top+24,paper,14);
-            LayerTabs(new Rect(area.center.x-138,top+4,276,40));
-            SupplyZoomButtons(new Rect(area.xMax-254,top+7,150,34));
-            CloseMap(new Rect(area.xMax-98,top+7,88,34));
+            Block(0,MapHeader,area.width,area.y-MapHeader,ink);
             if (chart.x>.1f)
             {
                 Block(0,area.y,chart.x,area.height,ink);
@@ -260,10 +246,10 @@ namespace Siltline
                 Block(0,chart.yMax,area.width,chart.y-area.y,ink);
             }
             Hitbox(chart,Action.Map);
-            Paint(chart,Fade(ground,.27f));
+            Paint(chart,Fade(ink,.27f));
             // The fine grid and scale use actual metres at every zoom level.
             int step=supplyZoom>=6?10:supplyZoom>=3?20:supplyZoom>=1.5f?40:80;
-            var grid=Fade(ice,.11f);
+            var grid=Fade(paper,.11f);
             for (int i=0;i<=Game.Map.Width;i+=step)
             {
                 var p=OnSupplyMap(new Vector2(i,i));
@@ -274,28 +260,45 @@ namespace Siltline
             var strip=new Rect(0,area.yMax,area.width,SurveyBottom);
             Hitbox(strip,Action.Block);
             Paint(strip,ink);
-            float cy=strip.center.y;
-            Dot(new Vector2(19,cy),10,accent);
-            Text("Low stock",31,cy,15,paper,Type.Heavy);
-            Block(122,cy-1,23,3,calm);
-            Text("Automatic",153,cy,15,paper,Type.Heavy);
-            for (int i=0;i<3;i++) Block(249+i*10,cy-1,6,3,amber);
-            Text("Truck",283,cy,15,paper,Type.Heavy);
-            for (int i=0;i<3;i++) Block(350+i*10,cy-2,6,4,ice);
-            Text("Selected",384,cy,15,paper,Type.Heavy);
-            ViewToggle(new Rect(476,cy-15,110,30),1,"Coverage",showCoverage,
-                Join(Phrase("Solid ring for infantry {0} m",Skirmish.InfantryReach),Phrase(", reserves and vehicles {0} m",Game.Own.ResupplyReach),
+            float cy=strip.center.y,x=Gap;
+            float Width(string text) => Length(text,Letters.Body,Type.Heavy);
+            float toggle=Mathf.Max(Width("Coverage"),Width("All labels"))+36;
+            float scaleSpace=Length("80 m",Letters.Body)+5*Gap;
+            // Keep both switches fixed as the scale bar changes with zoom.
+            float legend=strip.width-scaleSpace-2*toggle-4*Gap;
+            bool brief=17+23+52+12*Gap+Width("Low stock")+Width("Automatic")+Width("Truck")+Width("Selected")>legend;
+            void Key(string label,float mark)
+            {
+                Text(label,x+mark+Gap,cy,Letters.Body,paper,Type.Heavy);
+                x+=mark+Width(label)+3*Gap;
+            }
+            Border(new Rect(x,cy-5,17,10),white,2);
+            Key(brief?"Low":"Low stock",17);
+            Block(x,cy-1,23,3,friendlyMark);
+            Key(brief?"Auto":"Automatic",23);
+            for (int i=0;i<3;i++) Block(x+i*10,cy-1,6,3,white);
+            Key("Truck",26);
+            if (x+26+Width("Selected")+3*Gap<=legend)
+            {
+                for (int i=0;i<3;i++) Block(x+i*10,cy-2,6,4,paper);
+                Key("Selected",26);
+            }
+            ViewToggle(new Rect(x,cy-16,toggle,32),1,"Coverage",showCoverage,
+                Join(Phrase("How far supplies reach: soldiers {0} m",Skirmish.InfantryReach),Phrase(", reserves and vehicles {0} m",Game.Own.ResupplyReach),
                     Phrase(", parked trucks {0} m",Game.Own.TruckReach),
                     Phrase(Game.Own.LightTransport==Role.Warden ? ", parked IFVs and pickups {0} m." : ", parked IFVs and MRAPs {0} m.",
                         Game.Own.ArmorSupplyReach)));
-            ViewToggle(new Rect(594,cy-15,108,30),0,"All labels",allLabels,"Show names and reserves for healthy groups too");
-            float room=strip.width>=980 && fleet.Count>0?920:774;
-            while (scale+room>strip.width && step%2==0) { step/=2; scale*=.5f; }
+            x+=toggle+Gap;
+            ViewToggle(new Rect(x,cy-16,toggle,32),0,"All labels",allLabels,"Show names and ammunition of all units, not only those running low");
+            x+=toggle+2*Gap;
+            while (scale+x+scaleSpace>strip.width && step%2==0) { step/=2; scale*=.5f; }
+            if (x+scale+scaleSpace>strip.width) return;
             float start=strip.xMax-scale-18;
-            Code(Phrase("{0} m",step),start-10,cy,quiet,13,Align.Right);
-            Block(start,cy,scale,2,quiet);
-            Block(start,cy-5,2,7,quiet); Block(start+scale-2,cy-5,2,7,quiet);
-            if (start>884 && fleet.Count>0) Text("Drag truck to plan",719,cy,14,quiet);
+            Code(Phrase("{0} m",step),start-10,cy,muted,Letters.Body,Align.Right);
+            Block(start,cy,scale,2,muted);
+            Block(start,cy-5,2,7,muted); Block(start+scale-2,cy-5,2,7,muted);
+            if (fleet.Count>0 && x+Length("Drag a truck to plan",Letters.Body)+scale+scaleSpace+Gap<=strip.width)
+                Text("Drag a truck to plan",x,cy,Letters.Body,muted);
         }
 
         void ViewToggle(Rect r,int id,string title,bool on,string help)
@@ -304,8 +307,8 @@ namespace Siltline
             Paint(r,over?raised:on?slate:ink);
             if (!on) Border(r,steel);
             var p=new Vector2(r.x+15,r.center.y);
-            Dot(p,12,on?ice:quiet,!on);
-            Text(title,r.x+28,r.center.y,15,on?white:quiet,Type.Heavy);
+            Dot(p,12,on?paper:muted,!on);
+            Text(title,r.x+28,r.center.y,Letters.Body,on?white:muted,Type.Heavy);
         }
 
         Rect NetworkBounds => Grow(chart,-4);
@@ -358,9 +361,7 @@ namespace Siltline
 
         void RouteSegment(Vector2 from,Vector2 to,Color32 tint,bool manual,bool active=false)
         {
-            var a=OnSupplyMap(from);
-            var b=OnSupplyMap(to);
-            if (!ClipSegment(NetworkBounds,ref a,ref b)) return;
+            if (!SpanIn(NetworkBounds,OnSupplyMap(from),OnSupplyMap(to),out var a,out var b)) return;
             float distance=(b-a).magnitude;
             if (distance<1) return;
             var along=(b-a)/distance;
@@ -370,9 +371,7 @@ namespace Siltline
             {
                 // Bring separated strokes back to the actual turns and bays.
                 var join=along*Mathf.Min(14,distance*.23f);
-                var start=a+offset+join;
-                var end=b+offset-join;
-                if (!ClipSegment(NetworkBounds,ref start,ref end)) return;
+                if (!SpanIn(NetworkBounds,a+offset+join,b+offset-join,out var start,out var end)) return;
                 Stroke(a,start,3,tint);
                 Stroke(end,b,3,tint);
                 a=start;
@@ -435,24 +434,16 @@ namespace Siltline
             // It has no arrows: the truck's current leg owns the direction.
             if (ShowTerminals)
             {
-                var a=OnSupplyMap(Pickup.Position);
-                var b=OnSupplyMap(destination.Position);
-                if (ClipSegment(NetworkBounds,ref a,ref b)) Stroke(a,b,2,Fade(ice,.32f));
+                if (SpanIn(NetworkBounds,OnSupplyMap(Pickup.Position),OnSupplyMap(destination.Position),out var a,out var b))
+                    Stroke(a,b,2,Fade(paper,.32f));
             }
             if (hasRoadTruck)
                 foreach (var point in stops)
                 {
                     if (point.Site?.Parent is not { Lost:false } parent) continue;
-                    if (point.Road is { Moving:true } run && run.Source==parent) continue;
-                    RouteSegment(parent.Position,point.Position,point.Paused?quiet:point.Interrupted?accent:calm,false);
+                    if (point.Service is { Convoy:true, Stage:SupplyStage.Delivering } line && line.Source==parent) continue;
+                    RouteSegment(parent.Position,point.Position,point.Paused?muted:point.Service?.Blocked==true?white:friendlyMark,false);
                 }
-            foreach (var owner in Game.Sites)
-            {
-                if (!hasRoadTruck || owner.Lost || owner.Run is not { Idle:false, Wrecked:false } run) continue;
-                var color=InterruptedRoad(run)?accent:calm;
-                if (run.Moving) TruckCourse(run.Position,run.Bay??run.LegEnd,run.Road,color,false,false);
-                SupplyBay(run.Bay,color);
-            }
             foreach (var vehicle in fleet)
             {
                 var g=vehicle.Group;
@@ -462,9 +453,9 @@ namespace Siltline
                 // a free bay here: that would consult traffic and expire leases.
                 var next=draft ? Draft.next : Report(g).NextStop;
                 if (next is not Vector2 stop) continue;
-                var color=selected?ice:amber;
+                var color=selected?paper:white;
                 if (selected) selectedStop=stop;
-                TruckCourse(TruckPosition(g),stop,!draft && g.ActiveOrder?g.Course:null,color,true,selected);
+                TruckCourse(TruckPosition(g),stop,!draft && g.ActiveOrder?Way(g):null,color,true,selected);
                 if (!draft) SupplyBay(vehicle.Service?.Bay,color);
             }
         }
@@ -486,7 +477,7 @@ namespace Siltline
                 float x=center.x+Mathf.Cos(angle)*radius, dy=Mathf.Sin(angle)*radius;
                 var a=Vector2.Min(bounds.max,Vector2.Max(bounds.min,new Vector2(x,center.y-dy)));
                 var b=Vector2.Min(bounds.max,Vector2.Max(bounds.min,new Vector2(x,center.y+dy)));
-                if (top.x>a.x) Quad(a,top,bottom,b,Fade(ice,.045f),default);
+                if (top.x>a.x) Quad(a,top,bottom,b,Fade(paper,.045f),default);
                 top=a; bottom=b;
             }
             var last=center+Vector2.right*radius;
@@ -494,9 +485,8 @@ namespace Siltline
             {
                 float angle=i*(2*Mathf.PI/count);
                 var p=center+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*radius;
-                var a=last; var b=p;
-                if ((infantry || i%3!=0) && ClipSegment(NetworkBounds,ref a,ref b))
-                    Stroke(a,b,1.7f,infantry?Fade(calm,.68f):Fade(ice,.48f));
+                if ((infantry || i%3!=0) && SpanIn(NetworkBounds,last,p,out var a,out var b))
+                    Stroke(a,b,1.7f,infantry?Fade(friendlyMark,.68f):Fade(paper,.48f));
                 last=p;
             }
         }
@@ -511,7 +501,7 @@ namespace Siltline
                 frame.x=i%2==0?chart.x+12:chart.xMax-frame.width-12;
                 frame.y=i<2?chart.y+12:NetworkBounds.yMax-frame.height-9;
                 if (!Clear(Grow(frame,10))) continue;
-                bool hot=Hitbox(frame,Action.SupplyZoom,"View the whole district",3);
+                bool hot=Hitbox(frame,Action.SupplyZoom,"Show the whole map",3);
                 Paint(frame,ink);
                 var inset=new Rect(frame.x+5,frame.y+5,width,width*.8f);
                 var area=Locator(inset,supplyWindow);
@@ -520,20 +510,20 @@ namespace Siltline
                 if (destination.Valid)
                 {
                     var end=Point(destination.Position);
-                    if (ShowTerminals) Stroke(Point(Pickup.Position),end,1.4f,Fade(ice,.32f));
+                    if (ShowTerminals) Stroke(Point(Pickup.Position),end,1.4f,Fade(paper,.32f));
                     if (truck!=null)
                     {
                         var vehicle=Point(TruckPosition(truck));
-                        if (selectedStop is Vector2 next) Stroke(vehicle,Point(next),1.2f,ice);
-                        Dot(vehicle,6,ink); Dot(vehicle,4,ice);
+                        if (selectedStop is Vector2 next) Stroke(vehicle,Point(next),1.2f,paper);
+                        Dot(vehicle,6,ink); Dot(vehicle,4,paper);
                     }
                     Dot(end,8,ink);
-                    Dot(end,6,amber);
+                    Dot(end,6,white);
                 }
-                Border(area,amber,1.5f);
-                Text("District",frame.x+8,frame.yMax-14,14,paper,Type.Heavy);
-                Code(GridName(supplyWindow.center),frame.xMax-8,frame.yMax-14,amber,13,Align.Right);
-                Border(frame,hot?amber:steel);
+                Border(area,white,1.5f);
+                Text("District",frame.x+8,frame.yMax-14,Letters.Body,paper,Type.Heavy);
+                Code(GridName(supplyWindow.center),frame.xMax-8,frame.yMax-14,white,Letters.Body,Align.Right);
+                Border(frame,hot?white:steel);
                 reserved.Add(frame);
                 break;
             }
@@ -548,89 +538,81 @@ namespace Siltline
             return true;
         }
 
+        Rect SupplySpace => Grow(NetworkBounds,-19);
+
         void SupplyChart()
         {
-            SupplyTerrain();
+            Draw(static h => h.SupplyTerrain());
             ClearReservations();
-            var bounds=Grow(NetworkBounds,-19);
+            reserved.Add(TimePlate);
+            reserved.Add(objectiveBounds);
+            if (!play.Watching) reserved.Add(StoresPlate);
             if (play.View?.RevealEnemies==true)
             {
-                foreach (var report in play.Picture.Values)
-                {
-                    var p=OnSupplyMap(report.Position);
-                    if (!bounds.Contains(p)) continue;
-                    Dot(p,6,ContactTint(report.Key,accent));
-                    ChartContactHint(p,report.Key);
-                }
+                Draw(static h => h.SupplyContacts());
                 for (int r=0;r<RivalCount;r++)
                 {
-                    var enemy=RivalAt(r);
-                    RivalTraffic(enemy);
-                    for (int i=0;i<enemy.Sites.Count;i++)
-                    {
-                        var site=enemy.Sites[i];
-                        if (!play.View.ShowsSite(site) || play.View.RivalSiteTaken(enemy,i)) continue;
-                        var p=OnSupplyMap(site.Position);
-                        if (!bounds.Contains(p)) continue;
-                        Icon(Glyph(site.Type),p.x-7,p.y-7,14,OpponentTint(enemy.Side,Game.Viewer,accent));
-                        if (Game.Rules.TeamCount>2 && (p-mouse).sqrMagnitude<64) hint=RivalSiteName(site,i);
-                    }
+                    var rival=(hud:this,force:RivalAt(r));
+                    Frame.Part(rival,static t => t.hud.RivalTraffic(t.force));
+                    Frame.Each(rival,rival.force.Sites.Count,static (t,i) => t.hud.SupplyRivalSite(t.force,i),
+                        static (t,i) => Frame.Of(t.force.Sites[i]));
                 }
             }
-            if (showCoverage)
+            if (showCoverage) Draw(static h => h.SupplyCoverage());
+            Draw(static h => h.SupplyRoutes());
+            if (Game.Own.SupplyRoot!=null)
+            if (Game.Inbound.OnMap && !Game.Sites[0].Lost) Draw(static h => h.SupplyConvoy());
+            Draw(static h => h.SupplyMarkers(h.SupplySpace));
+            if (draggingTruck) Draw(static h => h.DrawTruckDrag());
+        }
+
+        void SupplyContacts()
+        {
+            var bounds=SupplySpace;
+            foreach (var report in play.Picture.Values)
             {
-                foreach (var stop in stops)
-                    if (stop.Site!=null && stop.Stock>0 && Skirmish.ServiceOpen(stop.Site))
-                    {
-                        SupplyRange(stop.Position,Skirmish.InfantryReach,infantry:true);
-                        SupplyRange(stop.Position,Game.Own.ResupplyReach);
-                    }
-                    else if (stop.Group is { Stats:{ ArmoredSupply:true }, ActiveOrder:false } && stop.Stock>0) SupplyRange(stop.Position,Game.Own.ArmorSupplyReach);
-                foreach (var vehicle in fleet)
-                    if (vehicle.Stock>0 && IdleTruck(vehicle.Group)) SupplyRange(TruckPosition(vehicle.Group),Game.Own.TruckReach);
+                var p=OnSupplyMap(report.Position);
+                if (!bounds.Contains(p)) continue;
+                bool shown=play.View.InSight.Contains(report.Key);
+                if (HeardContact(p,report,shown)) continue;
+                Sign("hostile",p,Signs.Small,ContactTint(report,enemyMark,shown));
+                ChartContactHint(p,report.Key);
             }
-            SupplyRoutes();
-            bool supplied=Game.Own.SupplyRoot!=null;
-            foreach (var owner in Game.Sites)
-            {
-                if (!supplied || owner.Lost || owner.Run is not { Idle:false } run) continue;
-                var at=OnSupplyMap(run.Position);
-                if (!bounds.Contains(at)) continue;
-                if (run.Destination!=null && !run.Wrecked)
+        }
+
+        void SupplyRivalSite(Force enemy,int i)
+        {
+            var site=enemy.Sites[i];
+            if (!play.View.ShowsSite(site) || play.View.RivalSiteTaken(enemy,i)) return;
+            var p=OnSupplyMap(site.Position);
+            if (!SupplySpace.Contains(p)) return;
+            var badge=new Rect(p.x-11,p.y-11,22,22);
+            ChartSite(badge,site,false,OwnerTint(enemy.Side));
+            reserved.Add(badge);
+            if (Game.Rules.TeamCount>2 && (p-mouse).sqrMagnitude<64) hint=RivalSiteName(site,i);
+        }
+
+        void SupplyCoverage()
+        {
+            foreach (var stop in stops)
+                if (stop.Site!=null && stop.Stock>0 && Skirmish.ServiceOpen(stop.Site))
                 {
-                    var badge=new Rect(at.x-13,at.y-13,26,26);
-                    var tint=InterruptedRoad(run)?accent:calm;
-                    Dot(at,26,ink);
-                    Dot(at,25,tint,true);
-                    Icon(9,at.x-8,at.y-8,16,tint);
-                    if (run.Destination==destination.Site && run.InboundCargo)
-                    {
-                        var label=new Rect(at.x-36,at.y-44,72,26);
-                        if (bounds.Contains(label.min) && bounds.Contains(label.max) && Clear(label))
-                        {
-                            Paint(label,ink);
-                            Text(Phrase("+{0}",run.Cargo),label.center.x,label.center.y,16,tint,Type.Heavy,Align.Center);
-                            reserved.Add(label);
-                            Hitbox(label,Action.SupplySite,Join("Inbound to ",run.Destination.Name),Game.Sites.IndexOf(run.Destination));
-                        }
-                    }
-                    reserved.Add(badge);
-                    if (Hitbox(badge,Action.SupplySite,null,Game.Sites.IndexOf(run.Destination)))
-                        hint=Join("Automatic truck  /  ",FreightLabel(owner),Phrase("  /  {0} stores",run.Cargo));
+                    SupplyRange(stop.Position,Skirmish.InfantryReach,infantry:true);
+                    SupplyRange(stop.Position,Game.Own.ResupplyReach);
                 }
-                else Vehicle(at,run);
-            }
-            if (Game.Inbound.OnMap && !Game.Sites[0].Lost)
+                else if (stop.Group is { Stats:{ ArmoredSupply:true }, ActiveOrder:false } && stop.Stock>0) SupplyRange(stop.Position,Game.Own.ArmorSupplyReach);
+            foreach (var vehicle in fleet)
+                if (vehicle.Stock>0 && IdleTruck(vehicle.Group)) SupplyRange(TruckPosition(vehicle.Group),Game.Own.TruckReach);
+        }
+
+        void SupplyConvoy()
+        {
+            var p=OnSupplyMap(Game.Inbound.Position);
+            if (SupplySpace.Contains(p))
             {
-                var p=OnSupplyMap(Game.Inbound.Position);
-                if (bounds.Contains(p))
-                {
-                    reserved.Add(new Rect(p.x-9,p.y-9,18,18));
-                    Vehicle(p,null);
-                }
+                reserved.Add(new Rect(p.x-9,p.y-9,18,18));
+                Vehicle(p);
             }
-            SupplyMarkers(bounds);
-            if (draggingTruck) DrawTruckDrag();
         }
 
         void AddSupplyMark(SupplyPoint point,Rect bounds,SupplyPoint hover)
@@ -659,6 +641,8 @@ namespace Siltline
             if (mark.Stack==index) parkedTrucks[(x,y)]=index;
             ref var stack=ref supplyMarks[mark.Stack];
             stack.Count++;
+            stack.Cargo+=mark.Report.Cargo;
+            stack.Capacity+=mark.Report.Capacity;
             if (mark.Report.Waiting) stack.Waiting++;
             stack.Open|=point.Group==truck || point.Same(hover);
         }
@@ -737,7 +721,16 @@ namespace Siltline
 
         string StackSummary(in SupplyMark mark) => Join(Phrase("{0} trucks",mark.Count),Phrase(" · {0} waiting",mark.Waiting));
         string TruckCaption(TruckReport report) => Join(report.State," · ",CargoText(report));
-        Color32 MarkTint(in SupplyMark mark) => !mark.Point.Truck?PointTint(mark.Point):mark.Report.Waiting?amber:ice;
+        Color32 MarkTint(in SupplyMark mark) => !mark.Point.Truck?PointTint(mark.Point):mark.Report.Waiting?white:paper;
+
+        string SupplyDetail(in SupplyMark mark)
+        {
+            var stop=mark.Point;
+            if (stop.Truck) return TruckCaption(mark.Report);
+            return stop.Inbound>0?Join(StockText(stop),Phrase("   +{0}",stop.Inbound)):StockText(stop);
+        }
+
+        float SupplyTagPitch => Mathf.Max(20,Tall(Letters.Body)+2);
 
         void DrawSupplyTag(in SupplyMark mark,Rect box,bool hover)
         {
@@ -748,21 +741,21 @@ namespace Siltline
             {
                 var summary=StackSummary(mark);
                 if (hot) hint=summary;
-                Icon(9,box.x+8,box.center.y-10,20,amber);
-                Text(summary,box.x+33,box.center.y,16,paper,Type.Heavy,max:box.width-39);
+                UnitSign(stop.Group.Stats,new Vector2(box.x+18,box.center.y),Signs.Middle,friendlyMark);
+                Text(summary,box.x+33,box.center.y,Letters.Body,paper,Type.Heavy,max:box.width-39);
                 return;
             }
             if (hot) hint=SupplyHint(stop);
             var tint=MarkTint(mark);
-            Block(box.x,box.y,3,box.height,Focused(stop)?amber:tint);
-            Text(stop.Name,box.x+11,box.y+14,17,white,Type.Heavy,max:box.width-(stop.Truck?36:18));
+            Block(box.x,box.y,3,box.height,Focused(stop)?white:tint);
+            float pitch=SupplyTagPitch,top=box.y+4+pitch*.5f;
+            Text(stop.Name,box.x+11,top,Letters.Body,white,Type.Heavy,max:box.width-(stop.Truck?36:18));
             if (stop.Truck)
-                for (int i=0;i<6;i++) Block(box.xMax-16+i%2*5,box.y+8+i/2*5,2.5f,2.5f,quiet);
-            string detail=stop.Truck?TruckCaption(mark.Report):
-                stop.Inbound>0?Join(StockText(stop),Phrase("   +{0}",stop.Inbound)):StockText(stop);
-            Text(detail,box.x+11,box.y+34,15,tint,Type.Heavy,max:box.width-18);
+                for (int i=0;i<6;i++) Block(box.xMax-16+i%2*5,box.y+8+i/2*5,2.5f,2.5f,muted);
+            if (stop.Truck || stop.Site!=null) AmmoLabel(SupplyDetail(mark),box.x+11,top+pitch,box.width-18,tint);
+            else Text(SupplyDetail(mark),box.x+11,top+pitch,Letters.Body,tint,Type.Heavy,max:box.width-18);
             if (stop.Truck && (stop.Group==truck || hover))
-                Text(mark.Report.Why,box.x+11,box.y+54,15,paper,Type.Heavy,max:box.width-18);
+                Text(mark.Report.Why,box.x+11,top+2*pitch,Letters.Body,paper,Type.Heavy,max:box.width-18);
             StockBar(new Rect(box.x+11,box.yMax-7,box.width-20,3),stop);
         }
 
@@ -778,13 +771,13 @@ namespace Siltline
                 (a,b)=leg;
                 break;
             }
-            if (!ClipSegment(bounds,ref a,ref b)) return;
+            if (!SpanIn(bounds,a,b,out a,out b)) return;
             var direction=(b-a).normalized;
             var report=Report(truck);
             var heading=Join(PreviewTrip?"Preview":report.State," · ",Phrase("{0} m",Mathf.RoundToInt(Vector2.Distance(position,next))));
             string why=!PreviewTrip ? report.Why : next==draftPickup.Position ?
                 Join("Pickup at ",draftPickup.Name) : Join("To ",destination.Name);
-            float width=Mathf.Max(168,Mathf.Max(Length(heading,17,Type.Heavy),Length(why,16,Type.Heavy))+54);
+            float width=Mathf.Max(168,Mathf.Max(Length(heading,Letters.Body,Type.Heavy),Length(why,Letters.Body,Type.Heavy))+54);
             var panel=new Rect(Mathf.Clamp(b.x-width*.5f,bounds.x,bounds.xMax-width),
                 Mathf.Clamp(b.y-31,bounds.y,bounds.yMax-62),width,62);
             var edge=panel.position;
@@ -796,20 +789,20 @@ namespace Siltline
                 if (vertical) panel.y=Mathf.Clamp(edge.y+step*68,bounds.y,bounds.yMax-panel.height);
                 else panel.x=Mathf.Clamp(edge.x+step*(width+6),bounds.x,bounds.xMax-width);
             }
-            bool hot=Hitbox(panel,Action.SupplyZoom,"View the whole trip",2);
+            bool hot=Hitbox(panel,Action.SupplyZoom,"Show the whole trip",2);
             Paint(panel,hot?raised:ink);
-            Border(panel,ice);
+            Border(panel,paper);
             var tip=new Vector2(panel.x+22,panel.center.y)+direction*9;
             var side=Vector2.Perpendicular(direction)*7;
-            Stroke(tip-direction*12-side,tip,3,ice);
-            Stroke(tip-direction*12+side,tip,3,ice);
-            Text(heading,panel.x+42,panel.y+18,17,white,Type.Heavy);
-            Text(why,panel.x+42,panel.y+42,16,ice,Type.Heavy);
+            Stroke(tip-direction*12-side,tip,3,paper);
+            Stroke(tip-direction*12+side,tip,3,paper);
+            Text(heading,panel.x+42,panel.y+18,Letters.Body,white,Type.Heavy);
+            Text(why,panel.x+42,panel.y+42,Letters.Body,paper,Type.Heavy);
             reserved.Add(panel);
         }
 
         string TruckHint(Group driver,TruckReport report) =>
-            Join(driver.Call,"  /  ",TruckCaption(report),Join("  /  ",report.Why));
+            Join(driver.Call," · ",TruckCaption(report),Join(" · ",report.Why));
 
         string SupplyHint(SupplyPoint point)
         {
@@ -826,19 +819,21 @@ namespace Siltline
                     service=Shipment(point.Site,point.Group,source,driver).wait ?? service;
                 else service=NoFreeTruck;
             }
-            return Join(point.Name,"  /  ",stock,Join("  /  ",service));
+            return Join(point.Name," · ",stock,Join(" · ",service));
         }
 
         void PlaceSupplyPin(ref SupplyMark mark,Rect bounds,Rect hoveredTag)
         {
             var point=mark.Point;
             var at=mark.Anchor;
-            float size=Focused(point)?38:point.Site!=null || point.Truck?33:24;
+            bool focus=Focused(point);
+            var size=point.Site!=null ? Vector2.one*(focus?28:24) : new Vector2(focus?44:36,focus?24:20);
+            if (mark.Grouped) size.x+=Length(Phrase("×{0}",mark.Count),Letters.Small)+4;
+            size.y+=6;
             bool close=point.Truck && !mark.Grouped && chart.width/supplyWindow.width>=9 &&
                 Grow(NetworkBounds,-29).Contains(at);
             for (int slot=close?-1:0;slot<33;slot++)
             {
-                float width=slot<0?56:size;
                 var p=at;
                 if (slot>0)
                 {
@@ -846,12 +841,16 @@ namespace Siltline
                     p+=new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*(55*(1+(slot-1)/8));
                     if (!bounds.Contains(p)) continue;
                 }
-                var box=new Rect(p.x-width*.5f,p.y-width*.5f,width,width);
+                var box=new Rect(p-size*.5f,size);
+                // In the close camera keep the truck and its loading animation clickable below the sign.
+                if (slot<0) box=new Rect(at.x-28,at.y-28-size.y,56,56+size.y);
+                if (!NetworkBounds.Contains(box.min) || !NetworkBounds.Contains(box.max)) continue;
                 // Opening a stack creates more pins. Keep the expanded
                 // label under the pointer instead of parking a pin on it.
                 if (slot>0 && hoveredTag.width>0 && Grow(box,7).Overlaps(hoveredTag)) continue;
                 if (!Clear(Grow(box,7))) continue;
                 mark.Pin=box;
+                mark.Sign=new Rect(box.center.x-size.x*.5f,box.y,size.x,size.y);
                 reserved.Add(box);
                 if (slot>0)
                 {
@@ -862,44 +861,27 @@ namespace Siltline
             }
         }
 
+        void SupplyMeter(Rect pin,int stock,int capacity,bool low,int inbound=0)
+        {
+            Block(pin.x,pin.yMax-6,pin.width,6,ink);
+            if (low) Border(Grow(pin,2),white,2);
+            StockBar(new Rect(pin.x+2,pin.yMax-5,pin.width-4,3),stock,capacity,low?white:friendlyMark,inbound);
+        }
+
         void SupplyPin(in SupplyMark mark,bool hot)
         {
             var point=mark.Point;
-            var p=mark.Pin.center;
+            var pin=mark.Sign;
+            var face=pin;
+            face.height-=6;
             bool focus=Focused(point);
-            float size=mark.Pin.width;
-            bool close=size==56;
-            var tint=MarkTint(mark);
-            if (!close && (focus || hot))
-            {
-                Dot(p,size+17,Fade(amber,.16f));
-                Dot(p,size+9,hot?white:amber,true);
-            }
-            if (close)
-            {
-                // Leave the vehicle, its load and its animation visible.
-                for (int i=0;i<4;i++)
-                {
-                    var sign=new Vector2(i%2==0?1:-1,i<2?-1:1);
-                    var corner=p+sign*(size*.5f);
-                    var x=corner-Vector2.right*(sign.x*10);
-                    var y=corner-Vector2.up*(sign.y*10);
-                    Stroke(x,corner,5,ink); Stroke(y,corner,5,ink);
-                    Stroke(x,corner,2.5f,tint); Stroke(y,corner,2.5f,tint);
-                }
-            }
-            else
-            {
-                Dot(p,size,ink);
-                Dot(p,size-2,tint,true);
-                if (mark.Grouped) Text(Number(mark.Count),p.x,p.y,17,tint,Type.Heavy,Align.Center);
-                else Icon(point.Icon,p.x-size*.29f,p.y-size*.29f,size*.58f,tint);
-            }
-            if (point.Group!=null && !point.Truck && !focus && !point.Low && !allLabels)
-            {
-                Block(p.x-12,p.y+13,24,5,ink);
-                StockBar(new Rect(p.x-11,p.y+14,22,3),point);
-            }
+            if (hot || focus) Border(Grow(pin,4),white,2);
+            var tint=hot || focus?white:friendlyMark;
+            if (point.Site!=null) ChartSite(face,point.Site,point.Site.Lost,tint);
+            else Badge(face,point.Group.Stats.Sign,mark.Grouped?Phrase("×{0}",mark.Count):null,tint,rim);
+            if (mark.Grouped)
+                SupplyMeter(pin,mark.Cargo,mark.Capacity,Group.LowSupply(mark.Cargo,mark.Capacity));
+            else SupplyMeter(pin,point.Stock,point.Goal,point.Low,point.Inbound);
             if (Hitbox(Grow(mark.Pin,4),point.Command,null,point.Id))
                 hint=mark.Grouped?StackSummary(mark):SupplyHint(point);
         }
@@ -908,12 +890,13 @@ namespace Siltline
         {
             ref var mark=ref supplyMarks[index];
             var point=mark.Point;
-            var at=mark.Pin.center;
+            var at=mark.Sign.center;
             bool details=point.Truck && !mark.Grouped && (point.Group==truck || hot);
-            float width=mark.Grouped?190:point.Truck?158:Mathf.Max(125,Length(point.Name,17,Type.Heavy)+24);
-            if (point.Truck && !mark.Grouped) width=Mathf.Max(width,Length(TruckCaption(mark.Report),15,Type.Heavy)+22);
-            if (details) width=Mathf.Max(width,Length(mark.Report.Why,15,Type.Heavy)+22);
-            float height=mark.Grouped?36:details?74:54;
+            float width=mark.Grouped?Mathf.Max(190,Length(StackSummary(mark),Letters.Body,Type.Heavy)+40):
+                Mathf.Max(point.Truck?158:125,Length(point.Name,Letters.Body,Type.Heavy)+(point.Truck?36:24));
+            if (!mark.Grouped) width=Mathf.Max(width,Length(SupplyDetail(mark),Letters.Body,Type.Heavy)+(point.Truck || point.Site!=null?42:20));
+            if (details) width=Mathf.Max(width,Length(mark.Report.Why,Letters.Body,Type.Heavy)+22);
+            float height=mark.Grouped?Mathf.Max(36,SupplyTagPitch+6):14+(details?3:2)*SupplyTagPitch;
             float pad=point.Site==null?point.Truck?54:32:Mathf.Clamp(point.Site.Plan.Radius*chart.width/supplyWindow.width+11,32,121);
             var origin=at;
             if (point.Truck && supplyMarks[mark.Stack].Count>1)
@@ -953,15 +936,13 @@ namespace Siltline
                     bool crosses=false;
                     foreach (var leg in selectedLeg)
                     {
-                        var (a,b)=leg;
-                        if (ClipSegment(test,ref a,ref b)) { crosses=true; break; }
+                        if (SpanIn(test,leg.a,leg.b,out _,out _)) { crosses=true; break; }
                     }
                     if (crosses) continue;
                 }
-                var edge=new Vector2(Mathf.Clamp(at.x,box.x,box.xMax),Mathf.Clamp(at.y,box.y,box.yMax));
-                var from=Vector2.MoveTowards(at,edge,mark.Pin.width*.5f);
-                Stroke(from,edge,3,ink);
-                Stroke(from,edge,1.3f,MarkTint(mark));
+                var edge=Nearest(box,at);
+                Stroke(at,edge,3,ink);
+                Stroke(at,edge,1.3f,MarkTint(mark));
                 stockLabels.Add((index,box));
                 reserved.Add(box);
                 return;
@@ -974,8 +955,9 @@ namespace Siltline
         internal void BindSupplyCheck(FieldGame field)
         {
             play=field;
+            printMaterial=PrintMaterial();
             LoadLayout();
-            page=Action.Chart;
+            ShowPanel(Action.Chart,redraw:false);
             layer=MapLayer.Supply;
         }
 
@@ -1006,7 +988,7 @@ namespace Siltline
         internal (bool field,bool overlay,bool board) CheckLowStock(Site site)
         {
             ReadNetwork();
-            return (SiteLabel(site,false).tint.Equals(amber),SiteLabel(site,true).tint.Equals(accent),
+            return (SiteLabel(site,false).tint.Equals(white),SiteLabel(site,true).tint.Equals(enemyMark),
                 FindStop(site,null).Low);
         }
 
@@ -1027,12 +1009,12 @@ namespace Siltline
             return (chart,selectedStop,selectedLeg);
         }
 
-        internal IEnumerable<(Group group,Site site,Rect pin,Rect tag,int trucks,int waiting)> SupplyCheckLabels()
+        internal IEnumerable<(Group group,Site site,Rect pin,Rect sign,Rect tag,int trucks,int waiting)> SupplyCheckLabels()
         {
             foreach (var (index,box) in stockLabels)
             {
                 var mark=supplyMarks[index];
-                yield return (mark.Point.Group,mark.Point.Site,mark.Pin,box,mark.Grouped?mark.Count:1,mark.Waiting);
+                yield return (mark.Point.Group,mark.Point.Site,mark.Pin,mark.Sign,box,mark.Grouped?mark.Count:1,mark.Waiting);
             }
         }
 #endif

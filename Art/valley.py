@@ -1,56 +1,32 @@
 """Open windbreaks, orchard trees and river scrub at Alder Reach."""
 from functools import cache
-from hashlib import sha256
-import json
 from math import sin, cos, pi
 from random import Random
 
-import bmesh
-import bpy
+import autumn
 import numpy as np
 from PIL import Image, ImageDraw
 from mathutils import Vector
 
-from mesh import Atlas, Model, MODELS, ROOT, Part, authored, rotation
-from paint import image, noise, rgb
+from mesh import Atlas, Model, MODELS, RESOURCES, Part, blender, rotation
+from paint import encoded, image, noise, rgb
 
 COLORS = {
-    "pine0": "384635", "pine1": "45583c", "pine2": "61734a", "bark": "524736",
-    "leaf0": "535f32", "leaf1": "697941", "leaf2": "88904e", "birch": "aba590",
-    "ochre0": "635f33", "ochre1": "80783d", "ochre2": "a69b51", "grass": "a19c5d",
-    "rock0": "736f61", "rock1": "817f71", "rock2": "968d7e", "rush": "81804a",
+    "bark": "524736", "birch": "c6c1b4", "grass": "a19c5d", "rush": "81804a",
     "grain": "bd9f55", "poppy": "737c3d", "daisy": "86914c", "bulrush": "728345",
     "sunflower": "71823c", "maize": "8c983b", "lavender": "738062", "flax": "738842",
     "fern": "577c37", "iris": "739153", "goldenrod": "8b883c", "thistle": "7c9064",
-    "copper": "a45833", "willow": "809553", "blossom": "719044", "pineblue": "48635c"
 }
-# The full height of the birch tile carries its vertical grain. Use the
-# other half for eight 128 px clusters, without a new sheet or material.
-CROWNS = {
-    "fir": ("pine0","pine1"), "leader": ("pine1","pine2"),
-    "spruce": ("pineblue","pineblue","pine1"), "aspen": ("leaf0","leaf1","leaf2"),
-    "gold": ("ochre0","ochre1","ochre2"), "orchard": ("leaf1","blossom","blossom"),
-    "bronze": ("copper","copper","ochre0","copper"), "drape": ("leaf1","willow","willow"),
-}
-CROWN_CELLS = {key:(2+i%2,i//2) for i,key in enumerate(CROWNS)}
 
 
-class GroveAtlas(Atlas):
-    def region(self,tile):
-        x,y=self.tiles["birch"]
-        if tile=="birch":
-            return x,y,.5,1
-        if tile in CROWN_CELLS:
-            i,j=CROWN_CELLS[tile]
-            return x+i*.25,y+j*.25,.25,.25
-        return super().region(tile)
-
-
-GROVE = GroveAtlas("Grove", COLORS, 4)
+GROVE = Atlas("Grove", ("skirt","skirtTip","fir","bark","leaf0","leaf1","leaf2","birch","ochre0","ochre1","ochre2",
+                       "grass","rock0","rock1","rock2","rush","grain","poppy","daisy","bulrush",
+                       "sunflower","maize","lavender","flax","fern","iris","goldenrod","thistle","copper",
+                       "pinna","pinnaTip","fibre"),4)
 
 
 def spray(name, base, rnd):
-    """A stem, pairs of side shoots and clusters of individual leaves, in a 442px UV inset."""
+    """Crop and grass cutouts, within the 442 px UV inset."""
     tile = Image.new("RGBA",(512,512))
     d = ImageDraw.Draw(tile)
     uniform = rnd.uniform
@@ -203,121 +179,71 @@ def spray(name, base, rnd):
         tile=Image.fromarray(values)
         return tile
 
-    fir = name.startswith("pine")
-    # Vary the leader and narrow it towards the bud. Grow each lateral
-    # from the curved centreline so gaps in the cutout reveal connected wood.
-    def axis(t):
-        return 256+(14 if fir else 28)*sin(5*t)*t,480-417*t
-    for j in range(24):
-        a,b=axis(j/24),axis((j+1)/24)
-        d.line([a,b],"#483627",9-j//3)
-        d.line([a,b],"#8e744e",3-j//9)
-    for j in range(17):
-        t = j/17
-        a = (1 if j%2 else -1)*uniform(.78,1.43)
-        length = uniform(143,201)*(1-t**2*.81)
-        x0,y0=axis(.124+t*.8)
-        dx,dy = length*sin(a),-length*cos(a)
-        def lateral(u):
-            return x0+u*dx,y0+u*dy+u*(1-u)*length*(.28 if fir else .52)
-        d.line([lateral(k/11) for k in range(12)],"#5b4d36",4)
-        for k in range(10):
-            u = (k+1)/11
-            cx,cy = lateral(u)
-            b = a+(-1 if k%2 else 1)*uniform(.38,1.29)
-            reach = uniform(37,79)*(1-u*.43)
-            ex,ey = reach*sin(b),-reach*cos(b)
-            d.line((cx,cy,cx+ex,cy+ey),"#685436",2)
-            tone = uniform(.71,1.16)*(.83+t*.22+.13*u)
-            count=18 if fir else 6
-            for n in range(count):
-                # Opposing ranks of needles spread at the heel of each shoot
-                # and converge at its tip. Larger leaves follow alternating buds.
-                v = (n+rnd.random())/count
-                x,z = cx+v*ex,cy+v*ey
-                yaw = b+(-1)**n*uniform(.43,1.41)*(1-.52*v)
-                size = uniform(8,19 if fir else 17)
-                if name=="willow":
-                    size*=1.17
-                vx,vz = size*sin(yaw),-size*cos(yaw)
-                light = tone*uniform(.77,1.23)*(.79+.42*v)
-                if fir:
-                    w=rnd.randint(2,4)
-                    d.line((x,z,x+vx,z+vz),tint(light*.85),w)
-                    d.line((x+vx*.28,z+vz*.28,x+vx,z+vz),tint(light*1.23),w-1)
-                else:
-                    px,pz = x+vx*.54,z+vz*.54
-                    # Long willow blades and round orchard leaves catch the
-                    # light on different sides of the vein.
-                    w = .16 if name=="willow" else .47 if name=="blossom" else .39
-                    for side in (-w,w):
-                        leaf=[(x,z),(x+vx*.26-vz*side*.84,z+vz*.26+vx*side*.84),
-                              (px-vz*side,pz+vx*side),(x+vx*.81-vz*side*.55,z+vz*.81+vx*side*.55),
-                              (x+vx,z+vz)]
-                        d.polygon(leaf,tint(light*(1+side*.35)))
-                    d.line((x,z,x+vx*.74,z+vz*.74),tint(light*1.32),1)
-                    if name=="blossom" and rnd.random()<.28:
-                        petal=rnd.choice(("#efc8ba","#faf0d6","#da958e"))
-                        for petal_index in range(5):
-                            angle=yaw+petal_index*2*pi/5
-                            d.line((x,z,x+6*cos(angle),z+6*sin(angle)),petal,6)
-                        d.ellipse((x-2,z-2,x+2,z+2),"#da9153")
-    return tile
+    raise ValueError(f"Missing Grove spray for {name}")
 
 
-def crown_tiles(sheet):
-    """Layer the same branch sprays radially. Solid centres survive minification
-    while broken outer shoots keep a leafy silhouette above the ground."""
-    x,y=(i*512 for i in GROVE.tiles["birch"])
-    sheet.paste(sheet.crop((x,y,x+512,y+512)).resize((256,512),Image.Resampling.LANCZOS),(x,y))
-    rnd=Random(8733)
-    rng=np.random.default_rng(704)
-    for key,tiles in CROWNS.items():
-        crown=Image.new("RGBA",(384,384))
-        for j in range(23):
-            # Outer boughs first, short bright sprays at the apex.
-            scale=(1-.68*(j/23)**2)*rnd.uniform(.68,1)
-            width=round(202*scale)
-            a,b=(i*512 for i in GROVE.tiles[rnd.choice(tiles)])
-            spray=sheet.crop((a+35,b+35,a+477,b+477)).resize((width,width),Image.Resampling.LANCZOS)
-            branch=Image.new("RGBA",crown.size)
-            branch.paste(spray,(192-width//2,199-width))
-            crown.alpha_composite(branch.rotate(j*137.51,Image.Resampling.BILINEAR))
-        # Self-shade where boughs overlap. Preserve the light/dark clusters
-        # within each crown even after individual twigs become subpixel.
-        pixels=np.array(crown)
-        v,u=np.ogrid[-192:192,-192:192]
-        light=.63-.13*np.minimum(1,np.hypot(u,v)/165)
-        if key in ("fir","spruce","bronze"):
-            light+=.09
-        pockets=noise(rng,384,384,8)+.39*noise(rng,384,384,21)
-        light+=np.clip(pockets*.38,-.35,.2)
-        pixels[:,:,:3]=(pixels[:,:,:3]*light[:,:,None]).clip(0,255)
-        cell=np.array(Image.fromarray(pixels).resize((128,128),Image.Resampling.LANCZOS))
-        # Below the material's .5 clip threshold this padding is invisible.
-        # Tint it and leave enough coverage that a two-texel crown survives
-        # the atlas-wide alpha test, even on a low-resolution overview.
-        alpha=cell[:,:,3]
-        cell[alpha==0,:3]=cell[alpha>127,:3].mean(axis=0)
-        cell[:,:,3]=np.maximum(alpha,74)
-        i,j=CROWN_CELLS[key]
-        sheet.paste(Image.fromarray(cell),(x+i*128,y+j*128))
+def sandstone(sheet):
+    # Paint relative to half reflectance. The field gives the stone its local colour.
+    rng=np.random.default_rng(731)
+    def grain(x,y=None):
+        return noise(rng,512,512,x,y)
+    def scan(tile):
+        with Image.open(RESOURCES/f"{tile}.png") as picture:
+            return picture.getchannel("B")
+    def paint(tile,value):
+        shade=value-value.mean()
+        colour=encoded(np.clip(.5+shade,0,1))
+        i,j=GROVE.tiles[tile]
+        sheet.paste(image(np.rint(255*colour)).convert("RGB"),(i*512,j*512))
+
+    # A single split slab from the same scan as the cliff. Cross joints cut through the beds.
+    slab=scan("Ledges").crop((347,669,650,874)).resize((512,512),Image.Resampling.BICUBIC)
+    seam=grain(5,3)+.14*grain(23)+.038*grain(91)
+    crack=np.maximum(0,1-abs(seam)*39)
+    grit=grain(41,59)+.8*grain(177)+rng.normal(0,.8,(512,512))
+    chips=np.clip((grain(29,53)+.45*grit-.77)*5,0,1)
+    face=.052*grit+.11*np.gradient(chips,axis=0)-.09*chips-.27*crack
+    paint("rock0",face+np.asarray(slab)*.0013)
+
+    # Uneven layers end at a fracture, but continue around the edge of a block.
+    y=np.arange(512)[:,None]+11*grain(3,5)+2*grain(13,31)
+    beds=np.interp(y,np.arange(-32,545,4),rng.normal(0,.07,145))
+    split=np.maximum(0,1-abs(grain(4,17)+.15*grain(23,83))*10)
+    paint("rock1",face+.5*beds+.05*grain(4,30)-.14*split+.09*np.gradient(split,axis=0)+.085*grain(7,8))
+    sand=np.asarray(scan("Scree").resize((512,512)),dtype="f")
+    paint("rock2",.0018*sand+.043*grit)
+    sheet.save(MODELS/"Grove.png")
+
+
+def paint_fir(sheet,atlas):
+    x,y=atlas.tiles["fir"]
+    sheet.paste(autumn.needles(),(512*x,512*y))
 
 
 @cache
-def grove_sheet():
+def grove_sheet(patch=None):
+    path = MODELS/"Grove.png"
+    if patch and path.exists():
+        sheet = Image.open(path)
+        patch(sheet,GROVE)
+        sheet.save(path)
+        return
     rng, rnd = np.random.default_rng(489), Random(383)
+    # The grass and crops began this far into the shared MT19937 stream.
+    # Preserve their exact stems and seeds after removing the old trees.
+    rnd.getrandbits(144351*32)
     sheet = Image.new("RGBA",(512*GROVE.columns,512*GROVE.rows))
-    for tile,(i,j) in GROVE.tiles.items():
-        base = rgb(COLORS[tile])
-        if tile in ("bark","birch") or tile.startswith("rock"):
+    for tile,tint in COLORS.items():
+        i,j = GROVE.tiles[tile]
+        base = rgb(tint)
+        if tile in ("bark","birch"):
             def grain(x,y=None):
                 return noise(rng,512,512,x,y)
             value = grain(6)*14+grain(31)*9+grain(128)*9+rng.normal(0,6,(512,512))
             if tile=="birch":
                 # Paper curls at the scars, short horizontal dark lenticels.
                 scars=grain(8,66)+grain(15,172)*.49
-                value -= 92*np.clip((scars-.54)*6,0,1)
+                value -= 112*np.clip((scars-.57)*7,0,1)
                 value += 27*((scars>.42)&(scars<.54))
                 value += 13*grain(4,185)
             elif tile=="bark":
@@ -331,39 +257,32 @@ def grove_sheet():
             detail=np.random.default_rng(i+4*j)
             def texture(x,y=None):
                 return noise(detail,512,512,x,y)
-            if tile.startswith("rock"):
-                stratum=np.arange(512)[:,None]*.078+grain(4)*3+grain(15)*.36
-                seam=grain(5)+.22*grain(21)+.054*grain(76)
-                color+=np.clip((np.sin(stratum)-.94)*15,0,1)[:,:,None]*23
-                color-=np.maximum(0,1-abs(seam)*28)[:,:,None]*49
-                color+=np.maximum(0,1-abs(seam-.041)*42)[:,:,None]*27
-                moss=np.clip((grain(8)+grain(38)*.51+value*.012-.59)*3,0,1)
-                color+=(rgb("83843c")+value[:,:,None]*.8-color)*moss[:,:,None]*.78
-                color+=np.clip((.18-abs(moss-.4))*6,0,1)[:,:,None]*26
-                # Flaking beds, quartz inclusions and pits. Highlights sit
-                # on the edge above the recessed chips rather than their centre.
-                rock=texture(17,26)+.56*texture(47,82)+.25*texture(171)
-                chips=np.clip((rock-.32)*5,0,1)
-                edge=np.gradient(chips,axis=0)
-                color+=(30*edge-14*chips)[:,:,None]
-                quartz=np.clip((texture(119)+rock*.22-.64)*6,0,1)
-                color+=(rgb("dfd4b9")-color)*(.63*quartz*(1-moss))[:,:,None]
+            # Trunks are much taller than their circumference. Split
+            # the grain into short plates around flattened branch scars.
+            y,x=np.ogrid[:512,:512]
+            warp=texture(8,17)*3+texture(31,80)
+            for a,b,w in ((132,117,37),(356,218,58),(208,343,49)):
+                ring=np.hypot((x-a)/w,(y-b+warp)*7/w)
+                knot=np.clip(1-ring,0,1)
+                lip=np.clip(1-abs(ring-1)*3,0,1)
+                color+=(rgb("322a1e")-color)*knot[:,:,None]
+                color+=(lip*34*np.sign(b-y))[:,:,None]
+            flakes=texture(18,26)+.53*texture(48,79)+.3*texture(83,133)
+            ridge=np.clip((flakes+.14)*4,0,1)
+            color+=((ridge-.5)*13+np.gradient(ridge,axis=1)*35)[:,:,None]
+            if tile=="birch":
+                # Coal-black plates opening through the paper low on the stem.
+                plates=texture(13,36)+texture(44,87)*.54+texture(113,210)*.36
+                split=np.clip((plates-.91+y*.00138)*8,0,1)
+                color+=(rgb("373632")-color)*split[:,:,None]*.88
             else:
-                # Trunks are much taller than their circumference. Split
-                # the grain into short plates around flattened branch scars.
-                y,x=np.ogrid[:512,:512]
-                warp=texture(8,17)*3+texture(31,80)
-                for a,b,w in ((132,117,37),(356,218,58),(208,343,49)):
-                    ring=np.hypot((x-a)/w,(y-b+warp)*7/w)
-                    knot=np.clip(1-ring,0,1)
-                    lip=np.clip(1-abs(ring-1)*3,0,1)
-                    color+=(rgb("322a1e")-color)*knot[:,:,None]
-                    color+=(lip*34*np.sign(b-y))[:,:,None]
-                flakes=texture(18,26)+.53*texture(48,79)+.3*texture(83,133)
-                ridge=np.clip((flakes+.14)*4,0,1)
-                color+=((ridge-.5)*13+np.gradient(ridge,axis=1)*35)[:,:,None]
-                damp=np.clip((np.arange(512)[:,None]-360)/127+grain(14)*.18,0,1)
-                color+=(rgb("444831")-color)*damp[:,:,None]*.78
+                # Break vertical fissures with short lifting slabs and lichen.
+                plates=texture(33,84)+.41*texture(69,235)
+                color+=((plates*13)+(np.gradient(plates,axis=0)*34))[:,:,None]
+                lichen=np.clip((texture(17,41)+.68*texture(39,121)+.3*texture(119,255)-.63)*4,0,1)
+                color+=(rgb("878570")-color)*lichen[:,:,None]*.52
+            damp=np.clip((np.arange(512)[:,None]-435)/84+grain(14)*.18,0,1)
+            color+=(rgb("444831")-color)*damp[:,:,None]*.62
             art = image(color)
         else:
             art = spray(tile,base,rnd)
@@ -371,14 +290,16 @@ def grove_sheet():
             pixels=np.array(art)
             leaf_rng=np.random.default_rng(i+4*j)
             light=1.14-.31*np.arange(512)[:,None]/512
-            if tile.startswith(("pine","leaf","ochre")):
-                light*=1.21
             light=light+.12*noise(leaf_rng,512,512,7,9)+.07*noise(leaf_rng,512,512,31)
             pixels[:,:,:3]=np.clip(pixels[:,:,:3]*light[:,:,None],0,255)
             art=Image.fromarray(pixels)
         sheet.paste(art,(i*512,j*512))
-    crown_tiles(sheet)
-    sheet.save(MODELS/"Grove.png")
+    for name in autumn.SHOOTS:
+        x,y=GROVE.tiles[name]
+        sheet.paste(autumn.shoot(name),(x*512,y*512))
+    autumn.paint_palm(sheet,GROVE)
+    paint_fir(sheet,GROVE)
+    sandstone(sheet)
 
 
 class Cards:
@@ -387,47 +308,69 @@ class Cards:
     def __init__(self,*args):
         super().__init__(*args)
         self.cards=set()
-        self.bowed=set()
+        self.leaf_normals={}
+        self.shoots=[]
+        self.sprays=[]
+        self.spray_tiles=[]
+        self.arrivals=None
 
-    def frond(self,p,tip,side,tile,bow=0):
+    def frond(self,p,tip,side,tile):
         start = len(self.faces)
-        if not bow:
-            Part.frond(self,p,tip,side,tile)
-        else:
-            # Bow the spray over its supporting branch, preserving the
-            # original UV at both ends. Far meshes keep the single card.
-            a,b,v=Vector(p),Vector(tip),Vector(side)
-            mid=a.lerp(b,.5)+Vector((0,bow,0))
-            # Twist the tip away from the midrib to break up flat silhouettes.
-            tip_side=v*.67+(b-a).cross(v).normalized()*(v.length*.29)
-            for sign in (-1,1):
-                k=len(self.verts)
-                self.verts.extend((a-v*.8,a+v*.8,mid+v,mid-v,b+tip_side,b-tip_side))
-                for ids,t in (((k,k+1,k+2,k+3),1),((k+3,k+2,k+4,k+5),.5)):
-                    self.bowed.add(len(self.faces))
-                    self.face(ids[::sign],tile,[(0,t),(1,t),(1,t-.5),(0,t-.5)][::sign])
+        self.sprays.append(tuple(range(len(self.verts),len(self.verts)+4)))
+        self.spray_tiles.append(tile)
+        Part.frond(self,p,tip,side,tile)
         self.cards.update(range(start,len(self.faces)))
+        if self.name.endswith(("_LOD1","_LOD2")) and self.name.startswith(("Maple","Sapling")):
+            # Include a little more of the transparent margin on the large middle sprays.
+            expand = .09 if self.name.startswith("Sapling") else .071
+            w,h = self.atlas.columns,self.atlas.rows
+            self.uvs[-8:] = [(u+(u*w%1-.5)*expand/w,v+(v*h%1-.5)*expand/h) for u,v in self.uvs[-8:]]
+
+    def ranks(self):
+        """When each spray leaves as a tree thins, from 0 to 1."""
+        if self.arrivals:
+            return self.arrivals
+        sprays = self.shoots or self.sprays
+        order = list(range(len(sprays)))
+        Random(self.name.replace("_Copper","")).shuffle(order)
+        # The close mesh retains more bare twigs in front of the squad.
+        last = .962 if self.shoots else .994
+        ranks = np.empty(len(sprays))
+        ranks[order] = [(i+.5)/len(sprays)*last for i in range(len(sprays))]
+        return ranks
 
     def object(self,material,collection):
         obj = Part.object(self,material,collection)
+        if hasattr(self,"stone_normals"):
+            obj.data.normals_split_custom_set_from_vertices([blender(n) for n in self.stone_normals])
         if not self.cards:
             return obj
         data = obj.data
+        if self.name.startswith(tuple(autumn.TREES)):
+            # Both faces and both halves of a bent spray leave together. Wood keeps 255.
+            colour = np.ones((len(data.vertices),4),'f')
+            sprays = [ids for _,_,ids in self.shoots] or [range(ids[0],ids[0]+8) for ids in self.sprays]
+            for ids,rank in zip(sprays,self.ranks(),strict=True):
+                colour[ids,3] = rank
+            assert np.count_nonzero(colour[:,3]<1)==4*len(self.cards)
+            data.color_attributes.new(name="Parting",type="BYTE_COLOR",domain="POINT").data.foreach_set("color_srgb",colour.ravel())
+        if self.leaf_normals:
+            # Compare principal stretches in square swatches, including distant crowns.
+            data.calc_loop_triangles()
+            leaves = [t for t in data.loop_triangles if t.polygon_index in self.cards]
+            xyz = np.asarray(self.verts)[[t.vertices[:] for t in leaves]]
+            uv = np.asarray(self.uvs)[[t.loops[:] for t in leaves]]*(self.atlas.columns,self.atlas.rows)
+            frame = np.linalg.solve(uv[:,1:]-uv[:,:1],xyz[:,1:]-xyz[:,:1])
+            major,minor = np.linalg.svd(frame,compute_uv=False).T
+            if np.any(major>1.5*minor):
+                raise ValueError(f"{self.name}: stretched leaves")
         normals = [(0,0,0)] * len(data.vertices)
         for index in self.cards:
             face = data.polygons[index]
             face.use_smooth = True
             for i in face.vertices:
                 p = data.vertices[i].co
-                normals[i] = Vector((p.x,p.y,1.45)).normalized()
-        if self.bowed:
-            # Splitting twisted cards changes the local frame of each corner.
-            # Use the FBX exporter's triangulation before encoding split normals.
-            bm = bmesh.new()
-            bm.from_mesh(data)
-            bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if f.index in self.bowed])
-            bm.to_mesh(data)
-            bm.free()
+                normals[i] = self.leaf_normals.get(i) or Vector((p.x,p.y,1.45)).normalized()
         data.normals_split_custom_set([normals[loop.vertex_index] for loop in data.loops])
         return obj
 
@@ -437,387 +380,434 @@ class Foliage(Cards,Part):
 
 
 class Plant(Cards,Model):
-    """A plant drawn close up, with `<name>_LOD1` as the cheaper mesh the landscape
+    """A plant drawn close up, with `<name>_LOD1` and `_LOD2` as the cheaper meshes the landscape
     instances once the view is wide."""
-    def __init__(self,name,build=None):
+    def __init__(self,name):
         super().__init__(name,GROVE)
-        if build:
-            build(self,True)
-            far = Foliage(name+"_LOD1",(0,0,0),GROVE)
-            self.parts.append(far)
-            build(far,False)
 
     def export(self,material):
-        grove_sheet()
-        if reviewed_plant(self):
-            group = bpy.data.collections.new(self.name)
-            bpy.context.scene.collection.children.link(group)
-            for part in self.parts:
-                part.object(material,group)
-            bpy.context.view_layer.update()
-            return group
+        # A stone-only bake must leave every leaf and crop texel untouched.
+        path = MODELS/"Grove.png"
+        if self.name=="Stone" and path.exists():
+            sandstone(Image.open(path))
+        else:
+            grove_sheet(autumn.paint_palm if self.name.startswith("Palm") else
+                        paint_fir if self.name.startswith("Fir") else None)
+        if self.name.startswith("Palm"):
+            import bpy
+            sheet = bpy.data.materials.get("GroveSheet")
+            if not sheet:
+                sheet = (material(GROVE) if callable(material) else material).copy()
+                sheet.name = "GroveSheet"
+            material = sheet
         return super().export(material)
 
 
-def trunk(m,base,top,r,tip,tile,fine,lean=(0,0)):
-    """Tapered trunk with a root flare; close up it is rounder and slightly sinuous."""
-    a,b = Vector(base),Vector(top)
-    points = [a,b]
-
-    # Place every branch root on the actual trunk at its fork height. The
-    # upper stem can be thinner than the offset introduced by trunk lean.
-    def fork(y):
-        for p,q in zip(points,points[1:]):
-            if y<=q.y:
-                return p.lerp(q,(y-p.y)/(q.y-p.y))
-        return points[-1]
-
-    if not fine:
-        m.pipe(base,top,r,tile,tip,n=8)
-        return fork
-    points = [a.lerp(b,t)+Vector((lean[0]*sin(t*5.1),0,lean[1]*sin(t*3.7)))*t for t in (0,.04,.12,.3,.55,.8,1)]
-    radii = [r*1.55,r*1.2,r,r*.85,r*.62,(r*.4+tip),tip]
-    m.tube(points,radii,tile,12)
-    for i in range(6):
-        angle=i*2.4
-        reach=.63+.21*sin(i*13)
-        dx,dz=reach*cos(angle),reach*sin(angle)
-        m.tube([(0,.39,0),(dx*.42,.095,dz*.42),(dx,-.084,dz)],
-               [.122,.093,.014],tile,5)
-    m.trunk_end=len(m.faces)
-    return fork
-
-
-def alternative(model,name,build):
-    for suffix in ("","_LOD1"):
-        part=Foliage(model.name+"_"+name+suffix,(0,0,0),GROVE)
-        model.parts.append(part)
-        build(part,not suffix)
-
-
-def crown_fan(m,x,z,peak,low,reach,yaw,shade,rnd,rim):
-    """Irregular, sloping sprays with a common tip and continuous UVs."""
-    hub=len(m.verts)
-    m.verts.append((x,peak,z))
-    uv=[]
-    for i in range(rim):
-        a=i*2*pi/rim+yaw
-        r=reach*rnd.uniform(.85,1.34)
-        m.verts.append((x+r*cos(a),low+rnd.uniform(-.24,.24)*reach,z+r*sin(a)))
-        uv.append((.5+.55*cos(a-yaw),.5+.55*sin(a-yaw)))
-    for i in range(rim):
-        j=(i+1)%rim
-        m.cards.add(len(m.faces))
-        m.face((hub,hub+1+j,hub+1+i),shade,[(.5,.5),uv[j],uv[i]])
-
-
-def crown(model,tile,radius,base,variant=""):
-    """Fir and spruce tiers for the steep overview camera."""
-    name=model.name+("_"+variant if variant else "")
-    source=next(p for p in model.parts if p.name==name)
-    h=max(v[1] for v in source.verts)
-    m=Foliage(name+"_LOD2",(0,0,0),GROVE)
-    model.parts.append(m)
-    m.pipe((0,-.35,0),(.1,h*.9,0),.21,"bark",.055,n=4)
-    rnd=Random(name)
-    layers=7
-    for layer in range(layers):
-        t=layer/(layers-1)
-        yaw=2.4*layer
-        # Long drooping lower tiers, tight overlapping sprays at the tip.
-        reach=radius*.91*(1-.77*t**1.4)
-        low=base+(h-base)*t*.89
-        peak=min(h,low+(h-base)*(.23-.108*t))
-        shade="leader" if tile=="fir" and layer>=4 else tile
-        a,b=cos(yaw),sin(yaw)
-        x,z=.12*a,.12*b
-        crown_fan(m,x,z,peak,low,reach,yaw,shade,rnd,9)
-        if layer%2==0:
-            end=reach*.99
-            start=(x,peak-(peak-low)*.65,z)
-            tip=(x+end*a,low,z+end*b)
-            m.frond(start,tip,(-b*end*.45,.22,a*end*.45),CROWNS[shade][0])
-
-
-def pine(k):
-    def build(m,fine):
-        rnd = Random(3412+k)
-        h = (12.6,14.5,10.4)[k]
-        fork=trunk(m,(0,-.38,0),(.107,h,-.13),.181,.018,"bark",fine,(.05,.04))
-        # Matching random draws keep the leader and outermost boughs in
-        # place when we remove branch wood and secondary sprays.
-        count = 110
-        for j in range(count):
-            t = j/count
-            a = 2.4*j+rnd.uniform(-.47,.47)
-            # Long mid-level boughs and a short leader; avoid bare spires at the tip.
-            r = (2.16-.14*k)*(1-t**1.45*.86)*rnd.uniform(.71,1.23)
-            x,z = r*cos(a),r*sin(a)
-            y = h*((.19,.31,.16)[k]*(1-t)+t)
-            center = fork(y)
-            droop = rnd.uniform(-.91,-.15)*(1-t)+.55*t
-            tip = (x+.107*y/h,y+droop,z-.13*y/h)
-            color = "pine"+str(min(2,int(t*1.7+rnd.random())))
-            if fine and j%2 == 0 and t < .85:
-                # A drooping bough under each layered spray.
-                mid = (x*.55+center[0],y+droop*.35+.12,z*.55+center[2])
-                m.tube([center,mid,(x*.85+center[0],y+droop*.8,z*.85+center[2])],[.05*(1-t)+.012,.025,.008],"bark",4)
-            elif j%(4 if fine else 8)==0:
-                m.pipe(center,(x*.7,y*.4+tip[1]*.6,z*.7),.041,"bark",.012,n=4)
-            m.frond(center,tip,(-.49*z,rnd.uniform(-.26,.26),.49*x),color,.14*r if fine else 0)
-            if fine or j%2==0:
-                m.frond(center,tip,(-.19*z,-.33*r,.19*x),color)
-            if fine and j%3 == 0:
-                # A second, shorter layer under the bough thickens the tier.
-                under = (x*.8+center[0],y+droop-.25,z*.8+center[2])
-                m.frond((center[0],y-.15,center[2]),under,(-.4*z,.1,.4*x),"pine"+str(max(0,int(t*1.7)-1)))
-    m=Plant("Fir"+str(k),build)
-    crown(m,"fir",2.56-.15*k,(1.67,3.66,.96)[k])
-    if k==0:
-        def spruce(part,fine):
-            rnd=Random(562)
-            trunk(part,(0,-.31,0),(0,12.5,0),.205,.025,"bark",fine)
-            for layer in range(14):
-                for j in range(9):
-                    a=j*2.4+layer*1.71
-                    r=(2.35-layer*.153)*rnd.uniform(.85,1.17)
-                    if not fine and j%3==1:
-                        continue
-                    y=1.44+layer*.82
-                    dx,dz=r*cos(a),r*sin(a)
-                    tip=(dx,y-.34*r+.44,dz)
-                    tile="pineblue" if j%4 else "pine1"
-                    if fine:
-                        part.pipe((0,y,0),tip,.046,"bark",.009,n=4)
-                    part.frond((0,y+.24,0),tip,(-dz*.58,.11,dx*.58),tile,.13*r if fine else 0)
-                    part.frond((0,y+.69,0),tip,(-dz*.29,-.41,dx*.29),tile)
-        alternative(m,"Spruce",spruce)
-        crown(m,"spruce",2.84,.84,"Spruce")
-    return m
-
-
-def broadleaf(part,fine,name):
-    # A low spreading orchard crown, taller copper canopy and pendulous willow
-    # all use the existing single-trunk footprint.
-    rnd=Random(612)
-    willow=name=="Willow"
-    h={"Willow":8.9,"Blossom":8.1,"Copper":11.8}[name]
-    fork=trunk(part,(0,-.37,0),(.16,h*.86,0),.24,.058,"bark",fine,(.11,-.08))
-    count=22
-    for j in range(count):
-        t=j/count
-        a=j*2.4
-        r=(2.52 if willow else 2.08)*rnd.uniform(.76,1.14)*(1-.79*t**3)
-        x,z=r*cos(a),r*sin(a)
-        y=h*(.56+.4*t)
-        elbow=(x*.56,y-.74,z*.56)
-        origin=fork(h*(.26+.49*t))
-        part.tube([origin,elbow,(x,y,z)],[.119,.072,.022],"bark",5 if fine else 3)
-        for k in range(10):
-            u=a+2.4*k
-            dx,dz=cos(u),sin(u)
-            tile=name.lower() if k%4 else ("ochre1" if name=="Copper" else "leaf1")
-            if willow:
-                drop=rnd.uniform(1.48,3.82)
-                if not fine and k>=4:
-                    continue
-                start=(x+dx*.38,y+.42,z+dz*.38)
-                tip=(x*1.17+dx*.54,y-drop,z*1.17+dz*.54)
-                part.frond(start,tip,(-dz*.54,0,dx*.54),tile,.28 if fine else 0)
-                part.frond((x*.54,y-.79,z*.54),start,(dz*.75,.44,-dx*.75),"willow")
-            else:
-                tip=(x+dx*1.02,y+rnd.uniform(-.38,1.19),z+dz*1.02)
-                if not fine and k>=4:
-                    continue
-                part.frond((x*.62,y-.58,z*.62),tip,(-dz*.83,.25,dx*.83),tile,.29 if fine else 0)
-                part.frond((x*.74,y-.35,z*.74),tip,(dz*.42,.72,-dx*.42),tile)
-
-
-def aspen(k):
-    def build(m,fine):
-        rnd = Random(8932+k)
-        bark = "birch" if k else "bark"
-        h = 10.4+k*1.62
-        fork=trunk(m,(0,-.31,0),(.23,h,.1),.193,.032,bark,fine,(.08,.06))
-        for i in range(19):
-            t = i/19
-            a = i*2.4+rnd.uniform(-.34,.34)
-            # The orchard variety forks into a rounder crown than the upright birch.
-            r = (1.94-k*.61)*rnd.uniform(.64,1.21)*sin(pi*(.18+t*.8))**.62
-            origin = fork(h*(.29+t*.65))
-            x,y,z = r*cos(a),origin[1]+rnd.uniform(.91,1.67),r*sin(a)
-            if fine:
-                # A bent limb that thins out into the crown.
-                elbow = (origin[0]*.5+x*.5,origin[1]*.4+y*.6+.25,origin[2]*.5+z*.5)
-                m.tube([origin,elbow,(x,y,z)],[.085*(1-t*.68),.05*(1-t*.5),.015],bark,6)
-            else:
-                m.pipe(origin,(x,y,z),.079*(1-t*.68),bark,.017,n=5)
-            for j in range(10):
-                b = a+j*2.4
-                dx,dz = cos(b),sin(b)
-                span = rnd.uniform(.78,1.32)*(1-k*.17)
-                base = (x*.81,y-.45,z*.81)
-                top = (x+dx*span,y+rnd.uniform(-.61,1.16),z+dz*span)
-                hue = "ochre" if k and i%3 else "leaf"
-                tint = hue+str(min(2,int(1.56*t+rnd.random()*1.44)))
-                side=(dz*.62,rnd.uniform(-.44,.44),-dx*.62)
-                if not fine and j>=7:
-                    continue
-                m.frond(base,top,side,tint,.28*span if fine else 0)
-                if j%2==0:
-                    m.frond(base,top,(-.27*dz,.51,.27*dx),tint)
-    m=Plant("Aspen"+str(k),build)
-    if k:
-        gold, copper = distant_cards(m, "_LOD2", "_Copper_LOD2")
-        m.parts.append(gold)
-        alternative(m,"Copper",lambda part,fine: broadleaf(part,fine,"Copper"))
-        m.parts.append(copper)
-    else:
-        tree, willow, blossom = distant_cards(m, "_LOD2", "_Willow_LOD2", "_Blossom_LOD2")
-        m.parts.append(tree)
-        for name in ("Willow","Blossom"):
-            alternative(m,name,lambda part,fine: broadleaf(part,fine,name))
-        m.parts.extend((willow, blossom))
-    return m
-
-
-STONE_LIBRARY = ROOT/"Art"/"Stone.blend"
-REVIEWED_PLANTS = {
-    "Brush": (ROOT/"Art"/"Brush.blend", "faad5eb26aad27baef1e5c6daa2373a25e8b9197169e7fe3d013f2a3cb18d873"),
-    "Aspen0": (ROOT/"Art"/"Orchard.blend", "c264c86fc9ac4bf367fee7819ec616e1e3da0c35cecdc043b5ecd6cb28d7fa4c"),
-    "Aspen1": (ROOT/"Art"/"Aspen.blend", "82510624c3eada05d8eb0afc70ea3a0fe102b6caafa2e55e27e2fae277d77695"),
+# Opposite corners, metres, in the original survey frame. Preserve the root as well as the span.
+STONE_BOUNDS = {
+    "Stone": ((-1.777,-.720,-1.381),(1.482,1.097,1.215)),
+    "Stone_Ledge": ((-1.658,-.661,-1.290),(1.429,1.226,1.383)),
+    "Stone_Scree": ((-1.538,-.286,-1.405),(1.582,.696,1.566)),
 }
 
 
-class AuthoredCards(Foliage):
-    """Keep the two sides separate. The closed-mesh loader welds coincident points."""
-    def __init__(self, obj, library_digest):
-        super().__init__(obj.name, (0,0,0), GROVE)
-        self.library_digest = library_digest
-        data = obj.data
-        if not data.polygons or not data.has_custom_normals or "Paint" not in data.uv_layers:
-            raise ValueError(f"{obj.name}: missing leaf cards, split normals or Paint UVs")
-        paint = data.uv_layers["Paint"].data
-        for tri in data.loop_triangles:
-            a,b,c = (paint[i].uv for i in tri.loops)
-            if abs((b-a).cross(c-a)) <= 1e-10:
-                raise ValueError(f"{obj.name}: collapsed Paint UVs")
-        self.verts = [(v.co.x, v.co.z, -v.co.y) for v in data.vertices]
-        self.faces = [p.vertices[:] for p in data.polygons]
-        self.smooth = [p.index for p in data.polygons if p.use_smooth]
-        self.uvs = [loop.uv[:] for loop in paint]
-        self.normals = [n.vector[:] for n in data.corner_normals]
-
-    def object(self, material, collection):
-        obj = super().object(material, collection)
-        obj.data.normals_split_custom_set(self.normals)
-        return obj
-
-
-def distant_cards(model, *suffixes):
-    library, _ = REVIEWED_PLANTS[model.name]
-    library_digest = sha256(library.read_bytes()).digest()
-    names = [model.name+suffix for suffix in suffixes]
-    with bpy.data.libraries.load(str(library), link=True) as (available, source):
-        missing = set(names).difference(available.objects)
-        if missing:
-            raise ValueError(f"{library}: missing {sorted(missing)}")
-        source.objects = names
-    try:
-        for obj in source.objects:
-            bpy.context.scene.collection.objects.link(obj)
-        graph = bpy.context.evaluated_depsgraph_get()
-        return [AuthoredCards(obj.evaluated_get(graph), library_digest) for obj in source.objects]
-    finally:
-        bpy.data.libraries.remove(source.objects[0].library)
-
-
-def checked_library(library, parts):
-    # The catalogue can queue detached meshes before an artist saves a new revision.
-    digest = sha256(library.read_bytes())
-    revision = digest.digest()
-    for part in parts:
-        if part.library_digest != revision:
-            raise ValueError(f"{library} changed while loading {part.name}. Restart the bake.")
-    return digest
-
-
-def reviewed_plant(model):
-    """Preserve the approved custom normals only while the entire bake is unchanged."""
-    if model.name == STONE_LIBRARY.stem:
-        checked_library(STONE_LIBRARY, model.parts)
-        return False
-    if model.name not in REVIEWED_PLANTS:
-        return False
-    library, expected = REVIEWED_PLANTS[model.name]
-    digest = checked_library(library, (p for p in model.parts if isinstance(p, AuthoredCards)))
-    target = MODELS/f"{model.name}.fbx"
-    if not target.is_file():
-        return False
-    for p in model.parts:
-        if not isinstance(p, Cards):
-            return False
-        data = (p.name, p.atlas.name, p.pivot, p.verts, p.faces, p.uvs, p.smooth,
-                sorted(p.cards), sorted(p.bowed), getattr(p,"normals",()))
-        digest.update(json.dumps(data, default=list, allow_nan=False).encode())
-    digest.update(target.read_bytes())
-    return digest.hexdigest()==expected
-
-
-def brush():
-    def build(m):
-        rnd = Random(26)
-        count = 40
-        for i in range(count):
-            a = 2*pi*i/count
-            radius = rnd.uniform(.32,1.19)
-            x,z = cos(a)*radius,sin(a)*radius
-            y = rnd.uniform(.77,2.28)-.48*radius
-            if i%2==0:
-                m.tube([(.12*x,-.11,.12*z),(x*.45,y*.5,z*.45),(x*.78,y*.79,z*.78)],[.035,.02,.008],"bark",4)
-            elif i%3==0:
-                m.pipe((.12*x,-.11,.12*z),(x*.78,y*.79,z*.78),.031,"bark",.009,n=4)
-            side=(-.53*sin(a),.17,.53*cos(a))
-            fork=(x*.45,y*.5,z*.45)
-            m.frond(fork,(x,y,z),side,"leaf"+str(i%2),.13)
-            m.frond((x*.12,-.07,z*.12),(x*.89,y*.67,z*.89),(.32*cos(a),-.12,.32*sin(a)),"leaf0",.12)
-        for j in range(9):
-            a=j*2.4
-            x,z=cos(a),sin(a)
-            m.frond((.09*x,1.02,.09*z),(.83*x,1.48+.49*sin(4.3*j),.83*z),
-                    (-z*.46,.15,x*.46),"leaf1" if j%3 else "leaf0",.12)
-    def briar(m):
-        for j in range(26):
-            a=j*2.4
-            dx,dz=cos(a),sin(a)
-            h=.87+.52*sin(4.91*j)
-            m.tube([(0,-.13,0),(dx*.46,h*.56,dz*.46),(dx*.93,h*.67,dz*.93)],[.032,.02,.009],"bark",4)
-            m.frond((0,-.04,0),(dx,h,dz),(-dz*.54,.24,dx*.54),"blossom" if j%3==0 else "leaf0",.18)
-            if j%2==0:
-                m.frond((dx*.17,.42,dz*.17),(dx*.83,1.32+.19*sin(3.7*j),dz*.83),
-                        (-dz*.49,.12,dx*.49),"blossom" if j%4==0 else "leaf1",.23)
-            m.frond((dx*.51,h*.64,dz*.51),(dx*1.23,.16,dz*1.23),(-dz*.4,.05,dx*.4),"leaf1")
-    m=Plant("Brush")
-    build(m)
-    flowering=Foliage("Brush_Briar",(0,0,0),GROVE)
-    briar(flowering)
-    far,far_briar = distant_cards(m, "_LOD1", "_Briar_LOD1")
-    m.parts.extend((far,flowering,far_briar))
-    return m
-
-
 def boulders():
-    # Each LOD1 shares its master's mesh. The Blender modifiers reduce
-    # the faces and fit each stone back to its original bounds.
-    def build(part, _fine):
-        # A name-only cache hit could pair a new digest with an older mesh.
-        part.library_digest = sha256(STONE_LIBRARY.read_bytes()).digest()
-        part.fit(authored.__wrapped__(STONE_LIBRARY.stem,part.name),(0,0,0),(1,1,1))
+    from scipy.spatial import ConvexHull
 
-    m=Plant(STONE_LIBRARY.stem,build)
-    alternative(m,"Ledge",build)
-    alternative(m,"Scree",build)
+    # Offset the split faces by a rolling sphere. At the maps' .56–1.12 scale
+    # the same 43 mm shoulder runs from 24 to 48 mm, including at a joint.
+    radius=.043
+    hand=.09/.56
+
+    def rounded(core,level):
+        # The face tangencies are the distant chamfers. Only the close
+        # mesh needs samples between them on the cylinders and corners.
+        hull=ConvexHull(core)
+        normals=[[] for _ in core]
+        close=.995
+
+        def sample(i,n,limit=close):
+            n=n/np.linalg.norm(n)
+            if all(n@m<limit for m in normals[i]):
+                normals[i].append(n)
+
+        def tangents(limit=close):
+            for tri,eq in zip(hull.simplices,hull.equations):
+                for i in tri: sample(i,eq[:3],limit)
+
+        for axis in np.vstack([np.eye(3),-np.eye(3)]):
+            sample((hull.points@axis).argmax(),axis)
+        tangents(.77)
+        wear=[np.mean(fan,axis=0) if fan else None for fan in normals]
+        if level==2:
+            # Over a whole valley a shoulder is far thinner than a pixel. Keep the bare block.
+            normals=[[] if fan is None else [fan/np.linalg.norm(fan)] for fan in wear]
+        if level==0:
+            tangents()
+            for tri,adj,eq in zip(hull.simplices,hull.neighbors,hull.equations):
+                for j,other in enumerate(adj):
+                    a,b=eq[:3],hull.equations[other,:3]
+                    if a@b>.94: continue
+                    for i in np.delete(tri,j):
+                        for t in (.25,.5,.75): sample(i,a*(1-t)+b*t)
+            for i,fan in enumerate(normals):
+                if fan: sample(i,np.mean(fan,axis=0))
+        points,shading=[],[]
+        for p,fan,direction in zip(core,normals,wear):
+            for n in fan:
+                points.append(p+radius*n)
+                shading.append(Vector(n+.46*direction).normalized())
+        return points,shading
+
+    def build(part,level):
+        name=part.name.split("_LOD")[0]
+        lo,hi=np.array(STONE_BOUNDS[name])
+        part.stone_normals=[]
+        rnd=Random(name)
+
+        if name=="Stone":
+            blocks=[
+                (hi[1],-.13,.12,[(-1.45,-.38),(-1.19,-.88),(-.27,-1.13),(.08,-.91),
+                                 (.45,.45),(.14,1),(-.78,.84),(-1.26,.47)]),
+                (.71,.12,-.17,[(.15,-.91),(.68,-1.06),(1.23,-.57),(1.11,.22),
+                               (.71,.64),(.51,.44)])]
+            pocket=(-1.20,.64,.24,1.20,.86,-.12)
+        elif name=="Stone_Ledge":
+            blocks=[
+                (hi[1],.19,-.18,[(-1.35,-.48),(-.93,-.94),(.01,-1.12),(.25,-.09),(-.91,.34),(-1.24,.15)]),
+                (.88,.11,-.13,[(.09,-1.08),(.64,-.88),(1.18,-.59),(.96,-.24),(.32,-.10)]),
+                (.61,.08,-.07,[(-1.09,.79),(.95,-.19),(1.21,.34),(.81,.79),(-.58,1.12),(-1.26,.96)])]
+            pocket=(-1.02,.35,.27,1.24,.79,-.12)
+        else:
+            blocks=[
+                (hi[1],-.21,.13,[(-1.17,-.74),(-.9,-1.17),(-.25,-.93),(.06,-.39),(-.64,.08),(-1.03,-.13)]),
+                (.52,.13,-.06,[(-.45,.08),(.25,-.32),(.55,.22),(.02,.59),(-.28,.50)]),
+                (.43,-.12,-.08,[(.09,-.83),(.56,-.95),(.97,-.55),(.84,-.21),(.31,-.39)]),
+                (.30,.06,-.03,[(-1.03,.49),(-.65,.21),(-.53,.55),(-.78,.76),(-1.06,.71)]),
+                (.37,-.04,-.07,[(.23,.65),(.85,.36),(1.12,.62),(.56,1.18),(.29,.98)])]
+            pocket=(.39,.67,.16,.92,.69,-.255)
+
+        def broken(foot):
+            """Split long edges where the stone cracked, never quite in line."""
+            foot=np.array(foot,dtype=float)
+            out=[]
+            for a,b in zip(foot,np.roll(foot,-1,axis=0)):
+                run=b-a
+                cuts=int(np.linalg.norm(run)/.5)
+                out.append(a)
+                for i in range(1,cuts+1):
+                    t=(i+rnd.uniform(-.27,.27))/(cuts+1)
+                    push=rnd.uniform(.05,.13)*4*t*(1-t)
+                    out.append(a+run*t+push*np.array((run[1],-run[0]))*turn(foot))
+            return np.array(out)
+
+        def turn(foot):
+            x,z=foot.T
+            return np.sign(np.sum(x*np.roll(z,-1)-z*np.roll(x,-1)))
+
+        blocks=[(height,dx,dz,broken(foot) if level<2 else np.array(foot,dtype=float)) for height,dx,dz,foot in blocks]
+        plan=np.vstack([foot for *_,foot in blocks])
+        scale=(hi[[0,2]]-lo[[0,2]]-2*radius)/np.ptp(plan,axis=0)
+
+        def fit(xz):
+            return lo[[0,2]]+radius+(xz-plan.min(0))*scale
+
+        def surface(points,normals,bedding=None):
+            hull=ConvexHull(points)
+            ids={}
+            for i in hull.vertices:
+                ids[i]=len(part.verts)
+                part.verts.append(hull.points[i])
+                part.stone_normals.append(normals[i])
+            for tri,eq in zip(hull.simplices,hull.equations):
+                a,b,c=hull.points[tri]
+                n=eq[:3]
+                if np.cross(b-a,c-a)@n<0: tri=tri[::-1]
+                tile="rock0" if bedding else "rock2"
+                projection=hull.points[tri][:,[0,2]]
+                if abs(n[1])<=.75:
+                    projection[:,0]=hull.points[tri,0 if abs(n[2])>abs(n[0]) else 2]
+                    projection[:,1]=hull.points[tri,1]
+                    if bedding:
+                        # Continue the bedding around the sides along the dip.
+                        tile="rock1"
+                        projection[:,1]-=hull.points[tri][:,[0,2]]@bedding+.5
+                uv=.5+projection/4
+                part.smooth.append(len(part.faces))
+                part.face(tuple(ids[i] for i in tri),tile,uv)
+            return hull
+
+        for height,dx,dz,foot in blocks:
+            base=fit(foot)
+            center=base.mean(0)
+            # The widest course is buried. Each shoulder retreats from it.
+            shoulder=np.array([center+(v-center)*rnd.uniform(.82,.98) for v in base])
+            # A bed splits along one plane. Let the weather take more from
+            # some shoulders than others without tilting the cap into flakes.
+            cap=np.array([center+(v-center)*rnd.uniform(.49,.93) for v in base])
+            dip=cap@(dx,dz)
+            if height>1:
+                # The top bulges a little.
+                cap=np.vstack((cap,center))
+                dip=np.r_[dip,center@(dx,dz)+.05]
+            top=height-radius+dip-dip.max()
+            assert top.min()>hand
+            buried=max(-.3,lo[1]+.09) if level<2 else lo[1]
+            core=[(x,buried+radius,z) for x,z in base]
+            core.extend((x,y,z) for (x,z),y in zip(cap,top))
+            for (x,z),y in zip(shoulder,top):
+                core.append((x,max(hand,y*rnd.uniform(.42,.86)),z))
+
+            rock=surface(*rounded(core,level),(dx,dz))
+            outline=ConvexHull(rock.points[:,[0,2]])
+            assert rock.points[outline.vertices,1].max()<=.2*height
+
+            if level==2: continue
+            # Each underside meets a separate footing of earth, recessed on
+            # level ground and keyed back into the survey pivot on a slope.
+            bed=[(x,buried+.005,z) for x,z in base]
+            bed.extend((x*.77,lo[1],z*.77) for x,z in base)
+            bed.append((0,lo[1],0))
+            surface(bed,[Vector((x-center[0],y,z-center[1])).normalized() for x,y,z in bed])
+
+        # A sand tongue in the sheltered cleft, carried with the split as
+        # the map turns the block. Feather its toe into the bed.
+        x,z,crest,runout,width,toe=pocket
+        drift=[(x,crest,z),(x,-.28,z)]
+        normals=[(0,1,0),(0,-1,0)]
+        if name=="Stone_Scree":
+            # Carry the ridge to the last stone, then turn down into the soil.
+            drift.append((.22,.043,1.03))
+            normals.append(Vector((-.11,1,.20)).normalized())
+        toes=24 if level<2 else 12
+        for i in range(toes):
+            u,v=cos(i*2*pi/toes),sin(i*2*pi/toes)
+            run=min(x-lo[0],width) if u<0 else runout
+            reach=hi[2]-z if v>0 else width
+            drift.append((x+run*u*(1+.32*v*v),toe,z+reach*v*(1+.32*u*u)))
+            normals.append(Vector(((crest-toe)*u/run,1,(crest-toe)*v/reach)).normalized())
+        sand=surface(drift,normals)
+        assert abs(sand.equations[:,1]).min()>=cos(33*pi/180)
+
+        xyz=np.array(part.verts)
+        assert len(part.faces)<=(4000,700,200)[level], (part.name,len(part.faces))
+        assert all(0<u<.75 and .5<v<.625 for u,v in part.uvs)
+        assert np.allclose(xyz.min(0),lo,atol=.09*(level==2)) and np.allclose(xyz.max(0),hi,atol=.09*(level==2))
+
+    m=Plant("Stone")
+    for name in STONE_BOUNDS:
+        for level in range(3):
+            part=m
+            if level or name!=m.name:
+                part=Foliage(name+("_LOD%d"%level if level else ""),(0,0,0),GROVE)
+                m.parts.append(part)
+            build(part,level)
+    for near,far in zip(m.parts[::3],m.parts[1::3],strict=True):
+        assert set(map(tuple,far.verts))<=set(map(tuple,near.verts))
     return m
+
+
+def yard_litter(m,kind):
+    """Paper, split packing boards and tins caught against a wall, or piled on a torn sack."""
+    rnd=Random(m.name)
+    heap=kind=="Heap"
+    if heap:
+        m.hull([(-.045,1.21,.69,.15,0,0),(.074,.97,.56,.18,-.033,.04),
+                (.13,.52,.32,.08,-.09,.025)],"bag",top="log")
+    for i in range({"Heap":27,"Drift":15,"Paper":9}[kind]):
+        x=rnd.uniform(-.66,.66) if heap else -.63+1.43*rnd.random()**2
+        z=rnd.uniform(-.33,.33) if heap else rnd.uniform(-.36,.36)*(.83-.53*x)
+        y=.014+.12*max(0,1-(x/.66)**2-(z/.38)**2) if heap else .012
+        tile=rnd.choice(("cream","lamp","rust","plank","fabric","zinc","rug","alloy"))
+        angle=rnd.randrange(180)
+        if i%7==0 and kind!="Paper":
+            # A crushed can lying on its rim.
+            m.pipe((x,.032,z),(x+.14,.038,z+.05),.047,tile,tip=.039,cap="steel",n=6)
+        elif i%4==0:
+            m.block((x,y,z),(.29,.035,.071),tile,rot=rotation(7,angle,6))
+        else:
+            w=rnd.uniform(.052,.134)
+            k=len(m.verts)
+            for u,v,h in ((-1,-.43,.009),(.9,-.51,.012),(.75,.58,.03),(-.74,.36,.004)):
+                m.verts.append(Vector((x,y,z))+rotation(y=angle)@Vector((u*w,h,v*w)))
+            m.face((k,k+3,k+2,k+1),tile)
+    assert max(v[1] for v in m.verts)<=.2
+
+
+def yard_goods(model):
+    """Low stacks along the wall. Keep even the tallest jars under half a metre across."""
+    from district import BAZAAR, VILLAGE, bag, canvas
+    def piece(kind,atlas=BAZAAR,**materials):
+        part=Part("Tuft_Yard"+kind,atlas=atlas)
+        part.survey_cover(**materials)
+        model.parts.append(part)
+        return part
+    for kind in ("Drift","Paper","Heap"):
+        yard_litter(piece(kind),kind)
+
+    m=piece("Stack",fabric="canvas")
+    # Two courses of blocks. A loose tarp hangs over one end.
+    for i in range(2):
+        for j in range(4):
+            for k in (-1,1):
+                m.block(((j-1.5)*.464,.091+.222*i,k*.234),(.451,.215,.451),
+                        "lime" if (j+i+k)%3 else "brick",rot=rotation(y=1.4*sin(j*3+i)))
+    sections=[]
+    for i in range(9):
+        x=-.96+.164*i
+        sections.append([(x+.026*sin(i*3+j),y+.027*cos(i*4+j)-.14*max(0,1-i),
+                          z+.023*sin(i+j)) for j,(y,z) in enumerate(
+                          ((.146,-.519),(.45,-.498),(.475,-.39),(.469,.12),(.48,.47),(.177,.512)))])
+    canvas(m,sections,"fabric")
+    for x in (-.68,.174):
+        m.tube([(x,.06,-.56),(x,.526,-.477),(x,.541,.475),(x,.066,.561)],.018,"bag",4)
+
+    m=piece("Cart",night="rubber")
+    for s in (-1,1):
+        z=s*.452
+        m.lathe((-.291,.26,z-.05),(-.291,.26,z+.05),
+                [(0,.242),(.18,.281),(.84,.281),(1,.242)],"night",12,top="wood")
+        m.pipe((-.291,.26,z-.083),(-.291,.26,z+.083),.065,"steel",n=7)
+        m.bar((-.887,.254,s*.265),(.994,.042,s*.289),.071,.083,"log")
+        for h in (.367,.491):
+            m.block((-.298,h,s*.372),(1.25,.097,.051),"wood",rot=rotation(0,0,-6))
+        m.block((-.297+s*.587,.442,0),(.048,.256,.745),"wood",rot=rotation(0,0,-6))
+    m.block((-.292,.267,0),(1.22,.059,.758),"plank",rot=rotation(0,0,-6))
+    bag(m,(-.339,.39,.024),.81,.246,.51,"bag",12)
+
+    m=piece("Timber")
+    for i in range(12):
+        row=0 if i<5 else 1 if i<9 else 2
+        z=(i-(2,6.5,10)[row])*.201
+        h=.067+row*.155
+        m.pipe((-.87+.11*sin(i),h,z),(.81+.14*cos(i*3),h+.024,z+.025*sin(i)),
+               .104,"wood" if i%3 else "log",tip=.089,cap="bag",n=6)
+    for x in (-.48,.42):
+        m.tube([(x,.04,-.49),(x,.36,-.37),(x,.492,-.22),(x,.492,.22),
+                (x,.36,.37),(x,.04,.49)],.022,"rust",5)
+
+    m=piece("Logs",rust="log")
+    for i in range(9):
+        row=0 if i<4 else 1 if i<7 else 2
+        z=(i-(1.5,5,7.5)[row])*.186
+        h=.061+row*.149
+        m.pipe((-.52+.08*sin(i*5),h,z),(.55+.073*cos(4*i),h+.017,z+.02*sin(i)),
+               .096,"log" if i%3 else "rust",tip=.087,cap="wood",n=6)
+
+    m=piece("Bricks")
+    for i in range(3):
+        for j in range(3):
+            for k in range(1+(i+2*j)%3):
+                m.block(((i-1)*.398+.038*k,.043+k*.131,(j-1)*.212),(.378,.129,.198),
+                        "brick" if (j+k)%3 else "lime",rot=rotation(y=2*sin(i+5*k)))
+
+    m=piece("Sacks")
+    for x in (-.43,.43): m.block((x,.022,0),(.113,.105,.764),"log")
+    for j in range(4): m.block((0,.09,(j-1.5)*.199),(1.21,.049,.171),"plank")
+    for i in range(3):
+        bag(m,((i-1)*.396,.204,.025*sin(i)),.75,.223,.45,"bag",84+9*i)
+    bag(m,(.068,.368,.01),.84,.19,.442,"canvas",7)
+
+    m=piece("Tyres",night="rubber",earth="rubber")
+    for x,y,z in ((-.31,-.027,-.036),(.32,-.017,.09),(-.27,.169,-.014)):
+        m.lathe((x,y,z),(x,y+.202,z),[(0,.261),(.19,.322),(.79,.322),(1,.269),(1,.171),(.08,.171)],
+                "night",12,top="earth")
+
+    m=piece("Drums")
+    for x,z,tile in ((.26,.073,"rust"),(-.261,-.067,"fabric")):
+        m.pipe((x,-.026,z),(x,.675,z),.218,tile,n=10,cap="zinc")
+        for h in (.19,.438,.658): m.pipe((x,h,z),(x,h+.024,z),.229,"steel",n=10)
+        m.pipe((x+.11,.682,z),(x+.11,.712,z),.039,"log",n=6)
+
+    m=piece("Oven",night="brick",rust="brick")
+    # A clay dome on a brick hearth, with a soot-black throat set back from the lip.
+    x=-.142
+    m.lathe((x,-.031,.067),(x,.349,.067),[(0,.527),(.81,.523),(.94,.552),(1,.552)],"brick",14)
+    m.lathe((x,.338,.067),(x,1.041,.067),[(0,.528),(.19,.535),(.54,.469),(.76,.366),
+            (.93,.227),(1,.096)],"rust",16)
+    m.block((x,.331,-.488),(.636,.088,.291),"earth",.054)
+    arch=[(-1,0)]+[(sin(i*pi/10),.65+cos(i*pi/10)) for i in range(-5,6)]+[(1,0)]
+    m.sweep([[(x+u*r,.365+h*r,z) for u,h in reversed(arch)] for r,z in
+             ((.296,-.20),(.276,-.512),(.214,-.544),(.195,-.476))],"earth","night")
+    for j in range(3):
+        for i in range(3-j):
+            a=.394+.112*i+.054*j
+            m.pipe((a,.046+.098*j,-.312+.043*sin(4*i+j)),(a+.02,.057+.098*j,.327),
+                   .057,"log",cap="wood",n=6)
+
+    m=piece("Bin",VILLAGE,night="rubber")
+    m.hull([(.059,.473,.421,.056,0,.018),(.886,.561,.536,.045,0,0)],"fabric")
+    m.block((0,.903,0),(.627,.058,.589),"web",.054)
+    m.block((0,.948,.019),(.551,.055,.427),"fabric",.06)
+    for sign in (-1,1):
+        m.pipe((sign*.194,.089,.196),(sign*.286,.089,.196),.105,"night",n=8)
+        m.block((sign*.184,.932,.283),(.049,.097,.136),"trim")
+    m.pipe((-.247,.969,.319),(.247,.969,.319),.028,"steel",n=6)
+    bag(m,(.431,.152,-.238),.481,.37,.43,"web",39)
+
+    m=piece("Bottles",VILLAGE)
+    for x,z,h,tile in ((-.291,.048,1.031,"rust"),(.097,.077,.786,"cargo"),(.396,-.226,.69,"zinc")):
+        r=.15*h+.033
+        m.lathe((x,-.018,z),(x,h,z),[(0,r),(.07,r),(.09,.93*r),(.76,.93*r),
+                (.818,.81*r),(.871,.34*r)],tile,9,top="trim")
+        m.pipe((x,h*.86,z),(x,h,z),.034,"steel",n=6)
+        m.pipe((x-.069,h*.964,z),(x+.069,h*.964,z),.021,"alloy",n=5)
+
+    m=piece("Pallet",VILLAGE)
+    for i in range(3):
+        turn=rotation(y=4*i-5)
+        at=Vector((-.072*i,.177*i-.024,.038*i))
+        for j in (-1,0,1):
+            m.block(at+turn@Vector((j*.585,.083,0)),(.113,.149,.929),"log",rot=turn)
+        for j in range(5):
+            m.block(at+turn@Vector((0,.153,.183*(j-2))),(1.427,.04,.151),
+                    "plank" if (i+j)%4 else "wood",rot=turn)
+
+    m=piece("Bench",VILLAGE)
+    for s in (-1,1):
+        for v in (-.213,.216):
+            m.bar((s*.608,-.028,v),(s*.608,.443,.78*v),.073,.068,"trim")
+        m.bar((s*.608,.396,.154),(s*.608,.981,.338),.058,.059,"steel")
+        m.block((s*.608,.399,0),(.081,.054,.482),"trim")
+    for j in range(3):
+        m.block((0,.447,(j-1)*.161),(1.713,.053,.144),"wood")
+        m.block((0,.601+.145*j,.173+.046*j),(1.713,.124,.044),"plank",rot=rotation(17))
+
+    m=piece("Bicycle",VILLAGE,night="rubber")
+    # Two open rims, crossed spokes and a diamond frame leaning into the wall.
+    for x in (-.548,.548):
+        rim=[(x+.337*cos(i*pi/8),.329+.337*sin(i*pi/8),0) for i in range(17)]
+        m.tube(rim,.032,"night",5)
+        for i in range(0,8,2): m.bar(rim[i],rim[i+8],.009,.01,"alloy")
+    axle=(-.548,.329,0)
+    crank=(-.081,.285,0)
+    post=(-.215,.812,0)
+    fork=(.373,.805,0)
+    for a,b in ((axle,crank),(axle,post),(crank,post),(post,fork),(crank,fork),
+                ((.548,.329,0),(.319,1.012,0)),(post,(-.249,.929,0))):
+        m.bar(a,b,.043,.039,"rust")
+    m.block((-.245,.94,0),(.246,.054,.146),"night",.046)
+    m.tube([(.217,1.034,-.248),(.332,1.021,-.15),(.332,1.021,.15),(.217,1.034,.248)],.022,"trim",5)
+    m.pipe((-.081,.285,-.046),(-.081,.285,.046),.093,"steel",n=8)
+    m.bar((-.535,.321,0),(-.39,.007,-.139),.023,.022,"trim")
+
+    m=piece("Leaves",VILLAGE)
+    rnd=Random("leaf fall")
+    for i in range(46):
+        x=rnd.random()
+        y=.018+.048*(1-x)*rnd.random()
+        at=Vector((1.53*x*x-.693,y,rnd.uniform(-.41,.41)*(1-.6*x)))
+        turn=rotation(8,rnd.uniform(0,360),rnd.uniform(-11,11))
+        k=len(m.verts)
+        m.verts.extend(at+turn@Vector(p) for p in ((-.114,0,0),(.016,.021,.068),
+                      (.085,.027,.027),(.113,.008,-.01),(.025,.016,-.068)))
+        m.face(tuple(range(k,k+5)),rnd.choice(("bag","rust","log","straw","rug","wood")))
+
+    for part in model.parts:
+        if "Yard" in part.name:
+            large=part.name.endswith(("Stack","Cart","Timber","Bench","Bicycle","Pallet"))
+            radius=1.12 if large else 1.07 if part.name.endswith(("Paper","Heap","Drift","Leaves")) else .78
+            assert max(x*x+z*z for x,y,z in part.verts)<=radius**2,part.name
 
 
 def tuft():
@@ -868,13 +858,76 @@ def tuft():
             h=rnd.uniform(.36,.58)*{"Bulrush":2.35,"Iris":1.79,"Goldenrod":1.61,"Thistle":1.27}.get(variety,1)
             patch.frond((x*.09,-.045,z*.09),(x*.19,h,z*.19),(-z*.23,0,x*.23),
                         variety.lower() if i<3 else "rush")
+    # Small, flexible growth and loose scraps use the same vehicle pressure as grass.
+    bush=Foliage("Tuft_YardBush",(0,0,0),GROVE)
+    m.parts.append(bush)
+    for i in range(15):
+        a=i*2.4
+        x,z=cos(a),sin(a)
+        r=.19+.031*i
+        bush.frond((x*.04,-.05,z*.04),(x*r,.5-.019*i,z*r),(-z*.267,.045,x*.267),
+                   "fern" if i%3==0 else "leaf"+str(i%2))
+    thorns=Foliage("Tuft_YardThorns",(0,0,0),GROVE)
+    m.parts.append(thorns)
+    for i in range(27):
+        x,z=cos(i*2.4),sin(i*2.4)
+        r=.29+.015*i
+        thorns.frond((.19*x,-.126,.19*z),(r*x,.64-.017*i,r*z),(-z*.265,.052,x*.265),
+                     "leaf1" if i%3 else "fern")
+    yard_goods(m)
     return m
 
 
+def deciduous(kind,k):
+    name = kind+("End" if k==4 else str(k))
+    model = Plant(name)
+    def grow(root):
+        levels = [root]
+        for suffix in ("_LOD1","_LOD2") if kind in autumn.TREES else ("_LOD1",):
+            part = Foliage(root.name+suffix,(0,0,0),GROVE)
+            model.parts.append(part)
+            levels.append(part)
+        if kind=="Palm":
+            autumn.palm(levels,k)
+            return
+        if kind=="Fir":
+            autumn.fir(levels,k)
+            return
+        if kind in autumn.TREES:
+            autumn.tree(levels,kind,k,root is not model)
+        else:
+            autumn.scrub(levels,kind=="Hedge",k)
+        # Fit only the outermost shoots to the crown, keeping their stems fixed.
+        height = max(peak for peak,_,_ in root.shoots)
+        shoots = []
+        for _,p,ids in root.shoots:
+            rise = max(root.verts[i].y for i in ids)-p.y
+            if rise>0:
+                shoots.append(((height-p.y)/rise,p,ids))
+        limit = max(1,min(scale for scale,_,_ in shoots))
+        for scale,p,ids in shoots:
+            if scale<=limit:
+                for i in ids:
+                    root.verts[i] = Vector([a+(b-a)*scale for a,b in zip(p,root.verts[i])])
+        middle = levels[1]
+        scale = height/max(v[1] for v in middle.verts)
+        middle.verts = [(x,y*scale,z) for x,y,z in middle.verts]
+        if kind in autumn.TREES:
+            autumn.thin(middle,levels[2])
+        for part in levels:
+            x,y,_ = zip(*part.verts)
+            if min(y)>0 or kind=="Hedge" and (min(x)>=-2 or max(x)<=2):
+                raise ValueError(f"{part.name}: lost ground contact or hedge overlap")
+    grow(model)
+    if name=="Maple0":
+        copper = Foliage(name+"_Copper",(0,0,0),GROVE)
+        model.parts.append(copper)
+        grow(copper)
+    return model
+
+
 def models():
-    for k in range(3):
-        yield pine(k)
-    for k in range(2):
-        yield aspen(k)
+    for kind,k in autumn.SHAPES:
+        yield deciduous(kind,k)
     yield boulders()
     yield tuft()

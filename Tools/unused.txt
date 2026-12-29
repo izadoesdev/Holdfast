@@ -1,0 +1,60 @@
+# Code Tools/Unused.cs finds and lets through: kind, name and, where it has to stay, the reason.
+# Lines without a reason are from before the check (26 December 2026) and go when their owner cleans up. Add none without a reason.
+parameter	DrivingChecks.CheckSpur(Vector2, int) side
+dead	DuelChecks.Matchups()
+dead	FieldChecks.DatabuddyLive()
+dead	FieldChecks.LoadRedSalt()
+dead	FieldChecks.Matchups()
+parameter	LandImporter.Average(Color32[], int, int, int, int) height
+parameter	VehicleChecks.Departures(FieldView.VehicleRig, Role, string) role
+dead	PlayerCheck.DetailFilm.Observe(FieldGame, RenderTexture, string, Person)
+write-only	RivalWatch.Tally.Attacks
+dead	RivalWatch.Wall.Start
+write-only	RivalWatch.Wall.Reported
+enum	Finish.Bag
+enum	Finish.Canvas
+enum	Finish.Crate
+enum	Finish.Red
+enum	Finish.Web
+enum	Finish.Straw
+enum	Finish.Rug
+parameter	Structure.Direct(Battlefield, int) map
+dead	Structure.Front(int)
+parameter	Person.StandDown(Battlefield, int) tick
+parameter	Person.DirectWeapon(Person, int) tick
+dead	Commander.Rally
+parameter	Commander.FollowIn(int) tick
+write-only	Profile.Tows
+write-only	Profile.TakesVehicle
+dead	Profile.PhoneCrew
+write-only	Profile.WreckHalf
+parameter	Person.TurnToRoad(Routes, Vector2, float, float, int) next
+write-only	VehicleSpec.TruckSweep
+write-only	VehicleReference.RatedRpm
+write-only	Blueprint.Icon
+write-only	Blueprint.ByHand
+dead	Blueprint.CanLead(Role)
+write-only	Blueprint.Labour
+write-only	Blueprint.Gun
+write-only	Blueprint.Ring
+write-only	Blueprint.Hub
+write-only	Blueprint.Base
+write-only	Blueprint.BaseReach
+write-only	Blueprint.Radio
+write-only	Blueprint.MendsVehicles
+write-only	Blueprint.TakesSquadsIn
+write-only	Blueprint.Pad
+write-only	BattleReport.Record.Summary
+dead	FieldHud.nextEstimate
+dead	FieldHud.updateEta
+dead	FieldHud.updateSpeed
+parameter	FieldView.Performer.TakePost(FieldView.Bar, FieldView.Bar, FieldView.PostKind, float, bool, Vector3, Vector2) eyepiece
+parameter	FieldView.Performer.Covering(int, float, float) hand
+enum	Grain.Cloth
+write-only	FieldWarmup.kept	holds the shaders in memory
+dead	FieldView.Individual.CrewPackGroup
+dead	VideoSettings.Afternoon	names choice 0 of the light
+using	Assets/Editor/CratersChecks.cs using System;
+using	Assets/Editor/FactionChecks.cs using Siltline.Editor;
+using	Assets/Editor/SalvageChecks.cs using System;
+using	Assets/Editor/ShelterChecks.cs using System;

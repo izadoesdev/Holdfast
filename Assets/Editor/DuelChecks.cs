@@ -15,6 +15,41 @@ namespace Siltline.Editor
             internal Vector2 Origin;
         }
 
+        // The report shows any minute again from what the units left behind. That has to be what the minute was.
+        sealed class Witness
+        {
+            readonly List<(Section team,int tick,Vector2 at,int fit,bool reported)> seen=new();
+
+            internal void Observe(Skirmish game)
+            {
+                foreach (var force in game.Armies)
+                foreach (var team in game.Teams(force.Side))
+                {
+                    if ((game.Ticks+team.Id)%Skirmish.TraceTicks!=0) continue;
+                    if (game.Winner==0 && game.TraceAt(team,game.Ticks,out _))
+                        throw new InvalidOperationException($"{team.Call} gave itself away during the battle");
+                    int fit=team.Isolated ? 0 : Array.FindAll(team.People,p=>p.Mobile).Length;
+                    var reports=game.Desk(-force.Side).Contacts;
+                    seen.Add((team,game.Ticks,team.Position,fit,Array.Exists(team.People,p=>reports.ContainsKey(p.Key))));
+                }
+            }
+
+            internal void Compare(Skirmish game)
+            {
+                if (game.Winner==0) game.DeclareWinner(1);
+                int known=0;
+                foreach (var (team,tick,at,fit,reported) in seen)
+                {
+                    bool stood=game.TraceAt(team,tick,out var trace),told=trace.KnownTo(-team.Side);
+                    if (stood!=(fit>0) || stood && (trace.At!=at || trace.Fit!=fit) || told && !reported)
+                        throw new InvalidOperationException($"The report has {team.Call} at {trace.At} with {trace.Fit} men at tick {tick}, "+
+                            $"known {told}. It was at {at} with {fit}, reported {reported}");
+                    if (told) ++known;
+                }
+                if (known==0) throw new InvalidOperationException("Nobody was ever on the other side's map");
+            }
+        }
+
         sealed class Ledger
         {
             readonly List<Track> tracks=new();
@@ -438,8 +473,6 @@ namespace Siltline.Editor
             int offset=int.Parse(Environment.GetEnvironmentVariable("SILTLINE_JEV_SEED_OFFSET")??"0");
             int seed=checked(17+offset);
             int supplies=int.Parse(Environment.GetEnvironmentVariable("SILTLINE_JEV_SUPPLIES")??"100");
-            if (supplies is not (100 or 200 or 300 or 500 or MatchRules.MaxSupplies))
-                throw new InvalidOperationException("Invalid starting supplies");
             int target=int.Parse(Environment.GetEnvironmentVariable("SILTLINE_JEV_TARGET")??Town.Short.ToString());
             var rules=new MatchRules(mode,supplies:supplies,rival:level,townTarget:target);
             if (rules.TownTarget!=target) throw new InvalidOperationException("Invalid Town Control target");
@@ -543,6 +576,40 @@ namespace Siltline.Editor
             return $"{stats} | {finalBoard}";
         }
 
+        // Swap the starts without changing the map, seed or opening budget.
+        // A lead at the observation cutoff is not a victory.
+        internal static string Matchups()
+        {
+            const int limit=20*60*Production.TicksPerSecond;
+            int games=0,unfinished=0;
+            const int seed=17;
+            var salt=Vale.Load(District.RedSalt);
+            var foundry=Vale.Load(District.Foundry);
+            foreach (var (vale,a,b) in new[]{
+                (salt,Faction.Union,Faction.Frontier), (salt,Faction.FreeTowns,Faction.China),
+                (foundry,Faction.Union,Faction.China), (foundry,Faction.FreeTowns,Faction.Frontier)})
+            foreach (var (west,east) in new[]{(a,b),(b,a)})
+            {
+                var rules=new MatchRules(BattleMode.TownControl,townTarget:Town.Short,alderFaction:west,thornFaction:east);
+                var game=new Skirmish(vale,rules,seed);
+                game.EnableDuel();
+                var activity=new Activity(game);
+                string start=Opening(game,limit);
+                while (game.Winner==0 && game.Ticks<limit)
+                {
+                    long before=Timings.Cpu;
+                    game.Tick();
+                    activity.Observe(game,Timings.Cpu-before);
+                }
+                Debug.Log($"MATCHUP {start} rival={east} seed={seed} {Outcome(game)} {activity.Summary(game)}");
+                if (game.CompanyScore==0 && game.RivalScore==0)
+                    throw new InvalidOperationException($"Neither {west} nor {east} scored on {vale.Id}");
+                if (game.Winner==0) ++unfinished;
+                ++games;
+            }
+            return $"{games} games with reversed starts, {unfinished} still in play at 20 minutes";
+        }
+
         public static string Run()
         {
             const int rivalSeed=0, limit=20*60*Production.TicksPerSecond;
@@ -563,19 +630,36 @@ namespace Siltline.Editor
                 string opening=Opening(game,limit);
                 var west=new Ledger();
                 var east=new Ledger();
+                var witness=new Witness();
+                var overPace=new Dictionary<Person,int>();
                 while (game.Ticks<limit && game.Winner==0)
                 {
                     game.Tick();
+                    witness.Observe(game);
+                    foreach (var p in game.People)
+                    {
+                        float allowed=p.FootStride*1.02f;
+                        if (allowed==0 || (p.Position-p.Previous).sqrMagnitude<=allowed*allowed)
+                        {
+                            overPace.Remove(p);
+                            continue;
+                        }
+                        overPace.TryGetValue(p,out int ticks);
+                        if (ticks>=2) throw new InvalidOperationException(
+                            $"At tick {game.Ticks} soldier {p.Key} exceeded his stride for three ticks ({Vector2.Distance(p.Previous,p.Position):F3} m, allowed {p.FootStride:F3})");
+                        overPace[p]=ticks+1;
+                    }
                     west.Observe(game,1,game.Headquarters,game.Rival);
                     east.Observe(game,-1,game.ResidentDesk,game.Company);
                 }
                 if (west.Orders==0 || east.Orders==0)
                     throw new InvalidOperationException($"Inactive commander in duel {seed}");
-                west.Checkpoints=game.CompanyCheckpoints;
+                west.Checkpoints=game.CompanyAI?.Secured ?? 0;
                 east.Checkpoints=game.Resident.Secured;
                 Debug.Log($"DUEL {seed} game {RunInfo("Duel")} rivalSeed={rivalSeed} {opening} {Outcome(game)}");
                 Debug.Log($"DUEL {seed} west {west.Summary(east)}");
                 Debug.Log($"DUEL {seed} east {east.Summary(west)}");
+                witness.Compare(game);
             }
             return "6 seeded games, both sides, 20 simulated minutes or victory";
         }

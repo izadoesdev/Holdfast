@@ -5,6 +5,11 @@ namespace Siltline
 {
     internal sealed partial class Person
     {
+        // The cable is still on the ground when a stop interrupts the same pull.
+        internal Vector2 HookAnchor, HookOrigin;
+        internal int HookTicks;
+        internal int Hooked(Vector2 anchor) => HookOrigin.Equals(Position) && HookAnchor.Equals(anchor) ? HookTicks : 0;
+
         // Keep Previous for suspension, running gear, tracks and interpolated sight.
         internal void WinchTo(Vector2 point)
         {
@@ -22,178 +27,223 @@ namespace Siltline
             internal readonly int WinchOrder, LoadOrder, Duration;
             internal readonly Vector2 Anchor, Origin, End;
             internal int Start=-1;
-            internal const int TakeUp=Production.TicksPerSecond;
+            internal const int TakeUp=6*Production.TicksPerSecond;
 
             internal Tow(Group winch,Group load,Vector2 anchor,Person driver,float pull)
             {
-                Winch=winch;
-                Load=load;
-                WinchOrder=winch.Issued;
-                LoadOrder=load.Issued;
-                Anchor=anchor;
-                Origin=driver.Position;
+                (Winch,Load)=(winch,load);
+                (WinchOrder,LoadOrder)=(winch.Issued,load.Issued);
+                (Anchor,Origin)=(anchor,driver.Position);
                 var axis=(anchor-Origin).normalized;
                 End=Origin+axis*pull;
-                // Dragging across the tyres is slower than rolling along them.
-                float aligned=Mathf.Abs(Vector2.Dot(axis,driver.Facing));
-                float seconds=Mathf.Lerp(1.2f,.7f,aligned)+(driver.Team.Vehicle.Tracked ? .25f : 0);
-                Duration=Mathf.CeilToInt(pull*seconds*Production.TicksPerSecond);
+                Duration=PullTicks(axis,driver.Facing,driver.Team.Vehicle,pull);
+            }
+
+            // Dragging across the tyres is slower than rolling along them.
+            internal static int PullTicks(Vector2 axis,Vector2 facing,VehicleSpec load,float pull)
+            {
+                float aligned=Mathf.Abs(Vector2.Dot(axis,facing));
+                float seconds=Mathf.Lerp(1.2f,.7f,aligned)+(load.Tracked ? .25f : 0);
+                return Mathf.CeilToInt(pull*seconds*Production.TicksPerSecond);
             }
 
             internal Vector2 At(int tick) => Vector2.Lerp(Origin,End,
                 Mathf.SmoothStep(0,1,(tick-Start-TakeUp)/(float)Duration));
         }
 
-        internal readonly List<Tow> Tows=new();
+        internal const float TowReach=30, MaxPull=10;
+        internal static float TowRoom(Group winch,Group load,float distance) =>
+            Mathf.Min(MaxPull,distance-Routes.WreckSize(winch).magnitude-Routes.WreckSize(load).magnitude-2);
 
-        string TowError(Group g,Section s)
+        internal readonly VehicleRecovery Towing;
+        internal List<Tow> Tows => Towing.Lines;
+        internal sealed class VehicleRecovery
         {
-            if (!Orderable(g) || !s.Leader.Mobile || s.Wiped || s.Isolated) return "Vehicle unavailable";
-            if (s.InboundOrder || s.Work!=null || s.Supply!=null || s.Mission!=null ||
-                s.LaidAt>=0 || Ticks<s.PackUntil || Unloading(g,s) || Evacuating(g))
-                return "Finish the vehicle's assignment first";
-            if (g.Stats.Seats>0 && (HasRiders(s) || AwaitingPassengers(g))) return "Clear passengers before towing";
-            if (!DoorStationary(s)) return "Park both vehicles before towing";
-            return null;
-        }
+            [LanLocal("Owning battle")] readonly Skirmish game;
+            internal VehicleRecovery(Skirmish game) => this.game=game;
 
-        internal string RecoverOrder(Group unit,Vector2 at,bool apply)
-        {
-            if (!Orderable(unit) || unit.Role is not (Role.Hauler or Role.Mole))
-                return "Select a supply truck or excavator";
-            Group load=null;
-            float best=6*6;
-            if (Map.Size.Inside(at))
-                foreach (var g in Desk(unit.Side).Units)
+            internal readonly List<Tow> Lines=new();
+            string TowError(Group g,Section s,bool load=false)
+            {
+                if (!game.Able(g,allowDisabled:load) || !s.Leader.Mobile || s.Wiped || s.Isolated) return "This vehicle can't do that now";
+                if (s.InboundOrder || s.Work!=null || s.Supply!=null || s.Mission!=null ||
+                    s.LaidAt>=0 || game.Ticks<s.PackUntil || Unloading(g,s) || game.Evacuating(g) && !(load && s.Leader.Crew.Disabled))
+                    return Occupied;
+                if (g.Stats.Seats>0 && (game.HasRiders(s) || game.AwaitingPassengers(g))) return load ? "Unload the damaged vehicle first" : "Unload before towing";
+                if (!DoorStationary(s)) return Occupied;
+                return null;
+            }
+
+            internal Group Target(Group unit,Vector2 at,int assigned=-1)
+            {
+                Group load=null;
+                float best=6*6;
+                if (game.Map.Size.Inside(at))
+                    foreach (var g in game.Desk(unit.Side).Units)
+                    {
+                        if (g==unit || !g.Damaged || assigned>=0 && g.Id!=assigned) continue;
+                        float d=DistanceSquared(game.Team(g).Position,at);
+                        if (d>=best) continue;
+                        (best,load)=(d,g);
+                    }
+                return load;
+            }
+
+            internal int Seconds(Group unit,Group target)
+            {
+                var load=game.Team(target).Leader;
+                var axis=game.Team(unit).Position-load.Position;
+                float pull=TowRoom(unit,target,Mathf.Min(TowReach,axis.magnitude));
+                int ticks=Tow.TakeUp-load.Hooked(game.Team(unit).Position)+
+                    Tow.PullTicks(axis.normalized,load.Facing,load.Team.Vehicle,pull>=1 ? pull : MaxPull);
+                return Mathf.CeilToInt(ticks*Skirmish.Step);
+            }
+
+            internal string Order(Group unit,Vector2 at,bool apply,int assigned=-1)
+            {
+                if (!game.Able(unit) || !unit.Stats.Tows)
+                    return "Select a supply truck or excavator";
+                var load=Target(unit,at,assigned);
+                if (load==null) return "Choose a damaged friendly vehicle";
+                foreach (var tow in Lines)
+                    if (tow.Winch==unit || tow.Load==unit || tow.Winch==load || tow.Load==load)
+                        return "Vehicle already on a tow line";
+                var winch=game.Team(unit);
+                var vehicle=game.Team(load);
+                if (winch.AwaitingOrder(unit) || vehicle.AwaitingOrder(load)) return Occupied;
+                if ((TowError(unit,winch) ?? TowError(load,vehicle,load:true)) is string error) return error;
+                if (vehicle.Leader.RepairPoints==0) return "Vehicle already repaired";
+                float distance=Vector2.Distance(winch.Position,vehicle.Position);
+                float room=TowRoom(unit,load,distance);
+                if (distance>TowReach || room<1) return Distant;
+                var end=Vector2.MoveTowards(vehicle.Position,winch.Position,room);
+                if (!TowClear(winch.Leader,vehicle.Leader,end,ownOnly:true)) return "Clear the tow lane";
+                if (!apply) return null;
+
+                game.Transmit(winch,Intent.Tow,winch.Position,"Winch "+load.Call);
+                game.Transmit(vehicle,Intent.Tow,vehicle.Position,"Tow by "+unit.Call);
+                Lines.Add(new Tow(unit,load,winch.Position,vehicle.Leader,room));
+                return null;
+            }
+
+            internal void Step()
+            {
+                for (int i=Lines.Count-1;i>=0;--i)
                 {
-                    if (g==unit || !g.Damaged) continue;
-                    float d=DistanceSquared(Team(g).Position,at);
-                    if (d>=best) continue;
-                    best=d;
-                    load=g;
+                    var tow=Lines[i];
+                    string message=AdvanceTow(tow);
+                    if (message==null) continue;
+                    Lines.RemoveAt(i);
+                    Release(game.Team(tow.Winch),tow.WinchOrder,message);
+                    Release(game.Team(tow.Load),tow.LoadOrder,message);
+                    var desk=game.Desk(tow.Winch.Side);
+                    string report=tow.Load.Call+" / "+message;
+                    desk.LogAt(game.Ticks,DeskUpdate.Info,report,position:game.Team(tow.Load).Position,unit:tow.Load.Id);
+                    desk.Notice?.Invoke(report);
                 }
-            if (load==null) return "Choose a damaged friendly vehicle";
-            foreach (var tow in Tows)
-                if (tow.Winch==unit || tow.Load==unit || tow.Winch==load || tow.Load==load)
-                    return "Vehicle already on a tow line";
-            var winch=Team(unit);
-            var vehicle=Team(load);
-            if (winch.AwaitingOrder(unit) || vehicle.AwaitingOrder(load)) return "Wait for both orders to arrive";
-            if ((TowError(unit,winch) ?? TowError(load,vehicle)) is string error) return error;
-            if (vehicle.Leader.Injuries==0) return "Vehicle already repaired";
-            float distance=Vector2.Distance(winch.Position,vehicle.Position);
-            if (distance>30) return "Park within 30 m of the damaged vehicle";
-            float room=distance-Routes.WreckSize(unit.Role).magnitude-Routes.WreckSize(load.Role).magnitude-2;
-            if (room<1) return "Move the recovery vehicle farther away";
-            if (!apply) return null;
-
-            Transmit(winch,Intent.Hold,winch.Position,"Winch "+load.Call);
-            Transmit(vehicle,Intent.Hold,vehicle.Position,"Hold for "+unit.Call);
-            Tows.Add(new Tow(unit,load,winch.Position,vehicle.Leader,Mathf.Min(room,10)));
-            return null;
-        }
-
-        internal void StepTow()
-        {
-            for (int i=Tows.Count-1;i>=0;--i)
-            {
-                var tow=Tows[i];
-                string message=AdvanceTow(tow);
-                if (message==null) continue;
-                Tows.RemoveAt(i);
-                var desk=Desk(tow.Winch.Side);
-                string report=tow.Load.Call+" / "+message;
-                desk.LogAt(Ticks,report,position:Team(tow.Load).Position);
-                desk.Notice?.Invoke(report);
-            }
-        }
-
-        string AdvanceTow(Tow tow)
-        {
-            var winch=Team(tow.Winch);
-            var load=Team(tow.Load);
-            // A new order releases immediately, even while it is on the radio.
-            if (tow.Winch.Issued!=tow.WinchOrder || tow.Load.Issued!=tow.LoadOrder ||
-                TowError(tow.Winch,winch)!=null || TowError(tow.Load,load)!=null ||
-                !winch.Position.Equals(tow.Anchor) || !load.Position.Equals(tow.Start<0 ? tow.Origin : tow.At(Ticks-1)))
-                return "Tow released";
-            if (winch.AwaitingOrder(tow.Winch) || load.AwaitingOrder(tow.Load)) return null;
-            if (winch.LastOrder!=tow.WinchOrder || load.LastOrder!=tow.LoadOrder || load.Leader.Injuries==0)
-                return "Tow released";
-
-            if (tow.Start<0) tow.Start=Ticks;
-            var next=tow.At(Ticks);
-            if (!TowClear(winch.Leader,load.Leader,next)) return "Tow stopped / clear the lane";
-            if (Ticks<=tow.Start+Tow.TakeUp) return null;
-            load.Leader.WinchTo(next);
-            return Ticks<tow.Start+Tow.TakeUp+tow.Duration ? null : "Tow complete";
-        }
-
-        // Only a dispatched crew tests the lane. A preview must never probe fog.
-        // RoadUser holds the start of the tick, so read the final poses directly.
-        bool TowClear(Person winch,Person load,Vector2 next)
-        {
-            const float margin=.15f;
-            var roads=Map.Routes;
-            var from=load.Position;
-            if (!roads.OpenSegment(from,winch.Position,Travel.Wheel) ||
-                !Map.AboveGround(from.World(Map.Natural(from)+.5f),winch.Position.World(Map.Natural(winch.Position)+.5f))) return false;
-            var line=new Routes.Strip(from,winch.Position,margin);
-            var center=(from+next)*.5f;
-            var axis=load.Facing;
-            var half=Routes.Sweep(load.Team.Role,axis,next-from)+Vector2.one*margin;
-            if (roads.HitsLanding(center,axis,half) || roads.HitsLanding(line.Center,line.Axis,line.Half)) return false;
-            // Broadside pulls have a different leading edge from a normal drive.
-            float radius=half.magnitude;
-            var first=Vector2Int.FloorToInt(center-Vector2.one*radius);
-            var last=Vector2Int.FloorToInt(center+Vector2.one*radius);
-            for (int y=first.y;y<=last.y;y++)
-            for (int x=first.x;x<=last.x;x++)
-            {
-                var cell=new Vector2(x+.5f,y+.5f);
-                if (!roads.Free(cell,Travel.Wheel) && Routes.Gap(half,axis,Vector2.one*.5f,Vector2.right,center-cell)<=0)
-                    return false;
             }
 
-            bool Blocks(Vector2 at,Vector2 facing,Vector2 size) =>
-                line.Touches(at,facing,size) || Routes.Gap(half,axis,size,facing,center-at)<=0;
-            foreach (var other in Tows)
+            void Release(Section team,int order,string message)
             {
-                if (other.Start<0 || Team(other.Winch)==winch.Team) continue;
-                var cable=new Routes.Strip(Team(other.Load).Position,other.Anchor,margin);
-                if (Blocks(cable.Center,cable.Axis,cable.Half)) return false;
+                if (team.LastOrder!=order) return;
+                team.Accepted=default;
+                team.Respond(message);
+                team.NextReport=game.Ticks+1;
             }
-            float reach=line.Half.x+10, reachSquared=reach*reach;
-            foreach (var p in people)
+
+            string AdvanceTow(Tow tow)
             {
-                if (p==winch || p==load || DistanceSquared(p.Position,line.Center)>reachSquared ||
-                    p.Team.Safe || p.Team.Isolated || p.Recovered || p.Aboard || p.Inside) continue;
-                if (p.Team.Stats.Human)
+                var winch=game.Team(tow.Winch);
+                var load=game.Team(tow.Load);
+                // A new order releases them as soon as either crew hears it.
+                if (winch.LastReceived>tow.WinchOrder || load.LastReceived>tow.LoadOrder ||
+                    TowError(tow.Winch,winch)!=null || TowError(tow.Load,load,load:true)!=null ||
+                    !winch.Position.Equals(tow.Anchor) || !load.Position.Equals(tow.Start<0 ? tow.Origin : tow.At(game.Ticks-1)))
+                    return "Tow released";
+                if (winch.LastReceived<tow.WinchOrder || load.LastReceived<tow.LoadOrder) return null;
+                if (winch.LastOrder!=tow.WinchOrder || load.LastOrder!=tow.LoadOrder || load.Leader.RepairPoints==0)
+                    return "Tow released";
+
+                var driver=load.Leader;
+                if (tow.Start<0)
                 {
-                    if (p.Health==Condition.Dead || p.Duty==Duty.Evacuated) continue;
-                    float length=p.Stance==Stance.Prone || !p.Mobile ? ProneRear : BodyGap*.5f;
-                    if (Blocks(p.Position,p.Facing,new Vector2(length,BodyGap*.5f))) return false;
+                    tow.Start=game.Ticks-driver.Hooked(tow.Anchor);
+                    driver.HookAnchor=tow.Anchor;
+                    driver.HookOrigin=tow.Origin;
                 }
-                else if (p.HullPresent(Ticks) && Blocks(p.Position,p.Facing,Routes.WreckSize(p.Team.Role))) return false;
+                driver.HookTicks=Mathf.Min(Tow.TakeUp,game.Ticks-tow.Start);
+                var next=tow.At(game.Ticks);
+                if (!TowClear(winch.Leader,load.Leader,next)) return "Tow stopped / clear the lane";
+                if (game.Ticks<=tow.Start+Tow.TakeUp) return null;
+                load.Leader.WinchTo(next);
+                return game.Ticks<tow.Start+Tow.TakeUp+tow.Duration ? null : "Tow complete";
             }
-            foreach (var f in sides)
-            {
-                if (f.Inbound.Reserved(center,axis,half) || f.Inbound.Reserved(line.Center,line.Axis,line.Half)) return false;
-                foreach (var site in f.Sites)
-                    if (!site.Lost && site.Run is { } run && (!run.Wrecked || roads.Free(run.Position,Travel.Wheel)) &&
-                        Blocks(run.Position,run.Facing,Routes.WreckSize(Role.Hauler))) return false;
-            }
-            return true;
-        }
 
-        internal void HashTow(ref LanHash h)
-        {
-            h.Add(Tows.Count);
-            foreach (var tow in Tows)
+            const float Margin=.15f;
+
+            // The wheel grid already includes half a truck. Test the cable and the hull against the actual solids.
+            internal static bool Lane(Battlefield map,Vector2 anchor,Vector2 from,Vector2 axis,Vector2 size,Vector2 end)
             {
-                h.Add(tow.Winch.Side); h.Add(tow.Winch.Id); h.Add(tow.Load.Id);
-                h.Add(tow.WinchOrder); h.Add(tow.LoadOrder); h.Add(tow.Start); h.Add(tow.Duration);
-                h.Exact(tow.Anchor); h.Exact(tow.Origin); h.Exact(tow.End);
+                var roads=map.Routes;
+                var line=new Routes.Strip(from,anchor,Margin);
+                if (!roads.Fits(from,anchor,Margin) || roads.HitsLanding(line.Center,line.Axis,line.Half) ||
+                    !map.AboveGround(from.World(map.Natural(from)+.5f),anchor.World(map.Natural(anchor)+.5f))) return false;
+                var leg=end-from;
+                int steps=Mathf.Max(1,Mathf.CeilToInt(leg.magnitude));
+                var half=Routes.Sweep(size,axis,leg/steps)+Vector2.one*Margin;
+                for (int i=0;i<steps;i++)
+                {
+                    var center=from+leg*((i+.5f)/steps);
+                    if (roads.Hits(center,axis,half) || roads.HitsLanding(center,axis,half)) return false;
+                }
+                return true;
+            }
+
+            // Only the dispatched crews see unreported traffic. Read final poses, not last tick's road grid.
+            bool TowClear(Person winch,Person load,Vector2 next,bool ownOnly=false)
+            {
+                var from=load.Position;
+                var axis=load.Facing;
+                var size=Routes.WreckSize(load.Team);
+                if (!Lane(game.Map,winch.Position,from,axis,size,next)) return false;
+                var line=new Routes.Strip(from,winch.Position,Margin);
+                var center=(from+next)*.5f;
+                var half=Routes.Sweep(size,axis,next-from)+Vector2.one*Margin;
+                bool Blocks(Vector2 at,Vector2 facing,Vector2 size) =>
+                    line.Touches(at,facing,size) || Routes.Gap(half,axis,size,facing,center-at)<=0;
+                foreach (var other in Lines)
+                {
+                    if (game.Team(other.Winch)==winch.Team || (ownOnly ? other.Winch.Side!=winch.Team.Side : other.Start<0)) continue;
+                    var cable=new Routes.Strip(game.Team(other.Load).Position,other.Anchor,Margin);
+                    if (Blocks(cable.Center,cable.Axis,cable.Half)) return false;
+                }
+                float reach=line.Half.x+10, reachSquared=reach*reach;
+                foreach (var p in game.people)
+                {
+                    if (p==winch || p==load || ownOnly && p.Team.Side!=winch.Team.Side || DistanceSquared(p.Position,line.Center)>reachSquared ||
+                        p.Team.Safe || p.Team.Isolated || p.Recovered || p.Aboard || p.Inside) continue;
+                    if (p.Team.Stats.Human)
+                    {
+                        if (p.Health==Condition.Dead || p.Duty==Duty.Evacuated) continue;
+                        float length=p.Stance==Stance.Prone || !p.Mobile ? ProneRear : BodyGap*.5f;
+                        if (Blocks(p.Position,p.Facing,new Vector2(length,BodyGap*.5f))) return false;
+                    }
+                    else if (p.HullPresent && Blocks(p.Position,p.Facing,Routes.WreckSize(p.Team))) return false;
+                }
+                foreach (var f in game.sides)
+                    if ((!ownOnly || f.Side==winch.Team.Side) && (f.Inbound.Reserved(center,axis,half) || f.Inbound.Reserved(line.Center,line.Axis,line.Half))) return false;
+                return true;
+            }
+
+            internal void State(ref LanHash h)
+            {
+                h.Add(Lines.Count);
+                foreach (var tow in Lines)
+                {
+                    h.Add(tow.Winch.Side); h.Add(tow.Winch.Id); h.Add(tow.Load.Id);
+                    h.Add(tow.WinchOrder); h.Add(tow.LoadOrder); h.Add(tow.Start); h.Add(tow.Duration);
+                    h.Exact(tow.Anchor); h.Exact(tow.Origin); h.Exact(tow.End);
+                }
             }
         }
     }

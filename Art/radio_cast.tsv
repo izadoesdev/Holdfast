@@ -1,0 +1,49 @@
+army	man	post	voice	clip	who
+US	SquadA	Squad	US	us3_2	Texas, early thirties, low and unhurried until it starts
+US	SquadB	Squad	US	us1_1	Tennessee, late twenties, open and quick
+US	SquadC	Squad	US	ut5_2	Georgia, thirties, big round voice, slow to anger
+US	Command	Command	US	us1_2	Company commander, fifties, very low, never in a hurry
+US	GunnerA	Gunner	US	ugB_1	Ohio, thirties, heavy and slow
+US	GunnerB	Gunner	US	us2_3	Ohio, thirties, dry, a bit of gravel, worn out
+US	Medic	Medic	US	umA_1	Virginia, mid twenties, light and steady
+US	Tank	Tank	US	uvC_2	Detroit, late thirties, deep and clear
+US	Vehicle	Vehicle	US	ut5_1	Georgia, thirties, deep and flat
+US	TruckA	Truck	US	umB_3	Los Angeles, thirties, warm and tired
+US	TruckB	Truck	US	umA_3	Virginia, twenties, low and friendly
+RU	SquadA	Squad	RU	ru3_3	Thirties, hoarse, patient
+RU	SquadB	Squad	RU	rsB_3	Nizhny Novgorod, mid twenties, quick, a little rude
+RU	SquadC	Squad	RU	ru1_2	Forties, heavy, worn out
+RU	Command	Command	RU	rhq_3	Major, fifties, even and final
+RU	GunnerA	Gunner	RU	rvB_3	Volgograd, twenties, very low, easygoing
+RU	GunnerB	Gunner	RU	rmd_3	Forties, dry, exact
+RU	Medic	Medic	RU	rmd_1	Thirties, soft, slow
+RU	Tank	Tank	RU	rvA_1	Chelyabinsk, thirties, rough and full
+RU	Vehicle	Vehicle	RU	rvC_1	Forties, deep, lazy, gravelly
+RU	TruckA	Truck	RU	rvA_2	Chelyabinsk, thirties, loud from the engine
+RU	TruckB	Truck	RU	rg1_2	Krasnodar, barely twenty, high and jumpy
+CN	SquadA	Squad	CN	cn1_3	Shandong, late twenties, firm and quick
+CN	SquadB	Squad	CN	cn2_2	Hebei, thirties, low, a little hoarse
+CN	SquadC	Squad	CN	cn3_2	Henan, mid twenties, even and careful
+CN	SquadD	Squad	CN	csdF_2	Sichuan, late thirties, gravelly, worn
+CN	SquadE	Squad	CN	csdG_2	Harbin, thirty, big and ringing
+CN	Command	Command	CN	cmB_2	Battalion commander, forties, very low, dry and exact
+CN	GunnerA	Gunner	CN	cgA_3	Shenyang, early twenties, loud and quick
+CN	GunnerB	Gunner	CN	cvB_1	Henan, twenty three, light and eager
+CN	Medic	Medic	CN	cmA_2	Mid twenties, soft and clear
+CN	Tank	Tank	CN	cvA_2	Harbin, thirties, deep and rough
+CN	Vehicle	Vehicle	CN	cvC_3	Forties, smoky, level
+CN	TruckA	Truck	CN	cgA_2	Shenyang, early twenties, bright
+CN	TruckB	Truck	CN	cmB_1	Thirties, dry and quick
+FT	SquadA	Squad	GE	ge_1	Georgian villager, forties, deep and slow
+FT	SquadB	Squad	RS	rs_2	Serbian militiaman, forties, rough
+FT	SquadC	Squad	TR	tr_1	Turkish villager, thirties, quick
+FT	SquadD	Squad	GE	gsdB_2	Georgian, fifty, hoarse and heavy
+FT	SquadE	Squad	RS	ssdD_1	Serb, fifties, dry, nasal, exact
+FT	Command	Command	RS	fhq_1	Serbian schoolmaster, fifties, once an officer, deep and calm
+FT	GunnerA	Gunner	DE	de1_1	German sergeant from the Ruhr, late thirties, rough and deep
+FT	GunnerB	Gunner	TR	fgB_2	Turk from Adana, mid twenties, loud and ringing
+FT	Medic	Medic	GE	fmA_3	Georgian, thirty, soft and patient
+FT	Tank	Tank	RS	fvC_1	Serbian mechanic, forties, nasal and grumbling
+FT	Vehicle	Vehicle	GE	fvB_1	Georgian tractor driver, thirties, loud and good-humoured
+FT	TruckA	Truck	TR	fvA_1	Turkish truck driver, forties, a smoker
+FT	TruckB	Truck	RS	fmB_3	Serbian paramedic, late twenties, quick and warm

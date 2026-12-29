@@ -62,14 +62,15 @@ STAMP = re.compile(r"^\S+Z\|0x[0-9a-f]+\|")
 # code lacks a scenario's flag is refused rather than run, since today's player
 # ignores an unknown -check-* flag and would report the plain smoke test passed.
 SCENARIOS = {name: ["-batchmode", "-siltline-smoke", f"-check-{name}"] for name in (
-    "updates", "lan", "adapt", "base", "buildings", "camera", "casualties", "closeup", "contacts", "convoy", "daylight", "depot", "docks", "enemy",
-    "fortification", "fire", "destruction", "flank", "fleet", "free", "houses", "load", "load-redsalt", "mixed", "drone", "mortar", "motion", "overview", "placement", "poses",
-    "service", "session", "redsalt", "foundry", "soak", "squad", "trench", "terrain", "units", "zoom", "menus", "flow", "towns", "rival", "wreck", "distant", "radio", "dispatch")}
+    "updates", "lan", "adapt", "armour", "base", "battle", "battle-redsalt", "battle-fallujah", "masons", "buildings", "camera", "casualties", "closeup", "contacts", "convoy", "daylight", "depot", "docks", "enemy",
+    "fortification", "fire", "destruction", "flank", "fleet", "free", "houses", "inside", "load", "load-redsalt", "frame-cost", "mixed", "drone", "landing", "mortar", "overview", "placement", "poses", "raid",
+    "service", "session", "redsalt", "foundry", "soak", "shaders", "squad", "suppress", "cross", "entry", "storm", "cards", "plates", "trench", "terrain", "units", "views", "orders", "zoom", "menus", "training", "flow", "towns", "wreck", "distant", "radio", "dispatch", "broken")}
+SCENARIOS["plates"].append("-capture-detail")
 SCENARIOS["smoke"] = ["-batchmode", "-siltline-smoke"]
 # Windowed: they need a real swap chain, so they open a window.
 WINDOWED = {"bench": ["-siltline-bench"], "hitch": ["-siltline-hitch"]}
 # Fresh process state is part of startup, persistence, input and timing checks.
-ISOLATED = {"updates", "lan", "daylight", "flow", "free", "towns", "menus", "redsalt", "foundry", "session", "load", "load-redsalt", "soak", "overview", "distant", "radio", "mortar", *WINDOWED}
+ISOLATED = {"updates", "lan", "armour", "battle", "battle-redsalt", "battle-fallujah", "masons", "daylight", "views", "orders", "flow", "free", "towns", "menus", "training", "redsalt", "foundry", "session", "load", "load-redsalt", "frame-cost", "soak", "shaders", "suppress", "cross", "entry", "storm", "cards", "plates", "overview", "distant", "radio", "mortar", *WINDOWED}
 BATCH_FLAG = "-siltline-scenarios"
 SILENT_PLAYER = "Test audio output muted"
 SCENARIO_TIMEOUT = 900
@@ -585,7 +586,7 @@ def require_closed_stage():
 
 
 FIELD_FAILURE = re.compile(r"^[ \t]*(?:(?!Licens(?:e|ing) )\w+ FAILED:|"
-                           r"(?:[\w.]+Exception: )?(?:Field check failed:|No field check named )).*", re.M)
+                           r"(?:[\w.]+Exception: )?(?:Field check failed:|No field check named |Siltline build refused)).*", re.M)
 LICENSE_FAILURE = re.compile(r"No valid Unity Editor license|License is not active|"
                              r"[Ll]icense (activation|validation) failed")
 DIAGNOSES = (
@@ -625,7 +626,7 @@ def _run_logged(command, log, timeout, show, done=None, grace=60, progress=None,
     """
     log.parent.mkdir(parents=True, exist_ok=True)
     log.unlink(missing_ok=True)
-    process = subprocess.Popen(NICE+command, stdin=subprocess.PIPE if watch else subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+    process = subprocess.Popen(NICE+command+WORKERS, stdin=subprocess.PIPE if watch else subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL, start_new_session=True, env=env)
     deadline, offset, partial, text = time.monotonic()+timeout, 0, "", []
     helpers = {}  # helpers: pid -> command, so a reused pid is never signalled
@@ -727,6 +728,9 @@ def stop(process, helpers):
 
 # The lead's integration runs pass a marker Unity ignores and the guard ranks first.
 PRIORITY = ["-siltline-priority"] if os.environ.get("SILTLINE_PRIORITY") == "1" else []
+# With the lid closed a Mac under full load overheats and goes to sleep. SILTLINE_WORKERS=6 keeps
+# every editor and player below that.
+WORKERS = ["-job-worker-count", os.environ["SILTLINE_WORKERS"]] if os.environ.get("SILTLINE_WORKERS") else []
 
 
 def revision():
@@ -1040,12 +1044,18 @@ def save_key(record, key):
         pending.replace(record)
 
 
-def build_args(platform, app, release, fixed, dev):
+def release_check_app():
+    return CHECK_APP.with_name("ReleaseChecks.app")
+
+
+def build_args(platform, app, release, fixed, dev, checks=False):
     args = ["-buildTarget", TARGETS[platform][0], "-buildOutput", str(app)]
     if release and platform == "mac":
         args.append("-il2cpp")
-    if fixed and platform == "mac":
+    if platform == "mac" and (fixed or release and checks):
         args.append("-universal")
+    if platform == "mac" and (checks or not release or dev):
+        args.append("-player-checks")
     if dev:
         args.append("-development")
     return args
@@ -1083,16 +1093,12 @@ def publish_player(folder, pending, tmp, hashes, record, *, bundle_key=None):
 
 
 def build_player(options, platform, dest, log):
-    args = build_args(platform, dest, options.release, options.platform, options.dev)
+    args = build_args(platform, dest, options.release, options.platform, options.dev, options.player_checks)
+    args += ["-guide", sys.executable, str(ROOT/"Tools"/"test_guide.py")]
     if options.check:
         args += ["-check", ",".join(options.check)]
     text, timing = unity("Siltline.Editor.FieldChecks.Build", args, log, options.timeout,
                          re.compile(r"Siltline build|Build Finished|"+CHECK_LINES.pattern))
-    # Unity can sign a successful player even when a terrain pass failed
-    # to compile. Never promote or cache that output as a verified build.
-    shader_error = re.search(r"Shader error in '[^']+':[^\n]*", text)
-    if shader_error:
-        raise Failure(f"{shader_error[0][:300]}; see {(LOGS/(log+'.log')).relative_to(ROOT)}")
     if options.check:
         verify_checks(options.check, text, log)
         timing += f"; field checks passed ({', '.join(options.check)})"
@@ -1121,6 +1127,28 @@ def finish_web(dest):
     shutil.copy2(ROOT/"Tools"/"Web-README.md", dest/"README.md")
 
 
+def shaders_not_prepared():
+    """Field shaders the recorded warm-up list misses. Each one compiles during play and stalls that frame."""
+    recorded = "Assets/StreamingAssets/Field.graphicsstate"
+    try:
+        states = json.loads((ROOT/recorded).read_text())["m_VariantInfoMap"]
+        since = subprocess.check_output(["git", "log", "-1", "--format=%H", "--", recorded], cwd=ROOT, text=True).strip()
+        # Compare with the files as they are, so uncommitted shader work counts too.
+        changed = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", since, "--", "Assets/Resources/Field"],
+                                          cwd=ROOT, text=True).splitlines() if since else []
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError):
+        return "could not read which shaders the warm-up list holds"
+    listed = {state["second"]["shaderName"] for state in states}
+    missing = []
+    for path in sorted((ROOT/"Assets/Resources/Field").glob("*.shader")):
+        name = re.search(r'^\s*Shader\s+"([^"]+)"', path.read_text(), re.M)
+        if name and name[1] not in listed:
+            missing.append(path.stem)
+    edited = sorted({Path(path).stem for path in changed if path.endswith((".shader", ".hlsl"))}-set(missing))
+    parts = [f"{label} {', '.join(names)}" for label, names in (("never recorded:", missing), ("changed since:", edited)) if names]
+    return f"warm-up list is out of date, the first battle may stutter; {'; '.join(parts)}. Record it with the hitch scenario" if parts else ""
+
+
 def cmd_build(options):
     platform = options.platform or "mac"
     relative = TARGETS[platform][1]
@@ -1132,13 +1160,31 @@ def cmd_build(options):
         raise Failure("--scenarios requires a Mac build and comma-separated headless scenarios")
     if options.dev and options.reuse:
         raise Failure("development builds keep profiler and symbol outputs; omit --reuse")
-    app = PLATFORMS/relative if options.platform else (
-        Path(options.out).resolve() if options.out else (RELEASE_APP if options.release else CHECK_APP))
+    checks = options.player_checks or bool(options.scenarios)
+    if checks and platform != "mac":
+        raise Failure("--player-checks requires a Mac build")
+    # Keep the signed package and Play's local release free of scenario entry points.
+    options.player_checks = checks and not options.platform
+    if options.platform:
+        app = PLATFORMS/relative
+    elif options.out:
+        app = Path(options.out).resolve()
+    elif options.release:
+        app = release_check_app() if checks else RELEASE_APP
+    else:
+        app = CHECK_APP
     if platform == "mac" and app.suffix != ".app":
         raise Failure("Mac player output must end in .app")
+    if platform == "mac" and (stale := shaders_not_prepared()):
+        say(f"warning: {stale}")
     # Keep another build from replacing this app between scenario launches.
     with StageLock("build"):
         summary = build_output(options, platform, app)
+        if options.platform and checks:
+            say(summary)
+            app = release_check_app()
+            options.platform, options.player_checks, options.check = None, True, None
+            summary = build_output(options, platform, app)
         if options.scenarios:
             say(summary)
             return cmd_scenario(argparse.Namespace(app=app, names=options.scenarios, isolated=False,
@@ -1185,7 +1231,7 @@ def clone_mac_player(source, app, record, settings, hashes, options, snapshot, n
     """Reuse a signed build in a fresh folder without inheriting its check results."""
     try:
         previous = (source.parent.parent if options.platform else source.parent)/record.name
-        source_args = build_args("mac", source, options.release, options.platform, False)
+        source_args = build_args("mac", source, options.release, options.platform, False, options.player_checks)
         before = input_key(snapshot, source_args)
         output = output_key(release_files("mac", source, hashes), hashes)
         if not matches(previous, fingerprint([before, output])):
@@ -1264,7 +1310,7 @@ def build_output(options, platform, app):
     # The regular check player and custom apps own only their bundle. Screenshots,
     # other builds and saved data in the containing directory are independent.
     record = PLATFORMS/f".{platform}.build" if options.platform else app.with_name(f".{app.name}.build")
-    settings = build_args(platform, app, options.release, options.platform, options.dev)
+    settings = build_args(platform, app, options.release, options.platform, options.dev, options.player_checks)
     log = "build-"+platform if options.platform else "build"
     hashes = ReleaseDigests() if reuse else None
     last = STAGE/("last-universal-player" if options.platform else "last-mono-player")
@@ -1659,7 +1705,7 @@ def executable(app):
 def scenario_support(app, names):
     """Check all requested flags against one snapshot of the player's scripts."""
     data = app/"Contents"/"Resources"/"Data"
-    files = [data/"Managed"/"Assembly-CSharp.dll", data/"il2cpp_data"/"Metadata"/"global-metadata.dat"]
+    files = [*(data/"Managed"/f"{name}.dll" for name in assembly_sources()), data/"il2cpp_data"/"Metadata"/"global-metadata.dat"]
     found = [f.read_bytes() for f in files if f.exists()]
 
     def knows(flag):
@@ -1882,13 +1928,31 @@ def compiler():
     return [str(sdk/"dotnet"), csc[-1]]
 
 
+GAME, TOOLS = "Assembly-CSharp", "Assembly-CSharp-Editor"
+
+
 def assembly_sources():
+    """Sources by assembly, in the order they compile: each sees those before it.
+
+    The .asmdef files are the only list, as in Unity: the nearest one above a
+    script owns it, and the rest goes to the two assemblies Unity names.
+    """
     assets = ROOT/"Assets"
-    game, tools = [], []
+    defined = {path.parent: json.loads(path.read_text(encoding="utf-8-sig")) for path in assets.rglob("*.asmdef")}
+    waiting = {part["name"]: part.get("references", []) for part in defined.values()}
+    sources = {}
+    while waiting:
+        ready = sorted(name for name, needs in waiting.items() if not waiting.keys() & set(needs))
+        if not ready:
+            raise Failure("these assemblies reference each other: "+", ".join(sorted(waiting)))
+        for name in ready:
+            del waiting[name]
+            sources[name] = []
+    sources |= {GAME: [], TOOLS: []}
     for path in sorted(assets.rglob("*.cs")):
-        group = tools if "Editor" in path.relative_to(assets).parts[:-1] else game
-        group.append(path)
-    return game, tools
+        owner = next((defined[folder]["name"] for folder in path.parents if folder in defined), None)
+        sources[owner or (TOOLS if "Editor" in path.relative_to(assets).parts[:-1] else GAME)].append(path)
+    return sources
 
 
 FILE_OPTION = re.compile(r"^[-/](r|reference|analyzer|a|additionalfile|analyzerconfig|ruleset):(.+)$", re.I)
@@ -1939,9 +2003,10 @@ def unity_settings():
 
         # Follow Bee's choice of reference assembly or full DLL. Both must
         # come from the current compile, never from a previous editor run.
-        game_ref = re.compile(r'^[-/](?:r|reference):"?(?:.*/)?Assembly-CSharp\.(ref\.)?dll"?$', re.I)
-        references = [m[1] for s in tools if (m := game_ref.match(s))]
-        tools = [s for s in tools if not game_ref.match(s)]
+        ours = "|".join(map(re.escape, assembly_sources()))
+        own_ref = re.compile(rf'^[-/](?:r|reference):"?(?:.*/)?({ours})\.(ref\.)?dll"?$', re.I)
+        references = [m[2] for s in tools if (m := own_ref.match(s)) and m[1] == GAME]
+        game, tools = ([s for s in part if not own_ref.match(s)] for part in (game, tools))
         missing = next((p for p in dict.fromkeys(dependencies(game+tools)) if not p.is_file()), None)
         if missing is None:
             return game, tools, emits_reference and len(references) == 1 and bool(references[0])
@@ -1967,7 +2032,9 @@ def watch_compiler(folder):
     config = json.loads((roslyn/"csc.runtimeconfig.json").read_bytes())
     config["runtimeOptions"].setdefault("configProperties", {})["System.GC.Server"] = False
     (folder/"WatchCompiler.runtimeconfig.json").write_text(json.dumps(config))
-    for name, flags, paths in zip(("game", "editor"), unity_settings()[:2], assembly_sources()):
+    # One piece holds the rules and the game here: it only has to load as a new copy after every save.
+    *runtime, tools = assembly_sources().values()
+    for name, flags, paths in zip(("game", "editor"), unity_settings()[:2], (sum(runtime, []), tools)):
         (folder/(name+".rsp")).write_text("\n".join(["-define:SILTLINE_WATCH"]+flags+[f'"{path}"' for path in paths]))
     return ["-watchCompiler", str(folder), dotnet, str(roslyn)]
 
@@ -2161,14 +2228,15 @@ def compile_scripts(folder):
     catches player-only code (PlayerCheck) and editor API used outside an
     #if UNITY_EDITOR, which the editor's own compile cannot.
     """
-    # Assembly names stay Unity's, so InternalsVisibleTo still applies.
-    player, game = folder/"player"/"Assembly-CSharp.dll", folder/"editor"/"Assembly-CSharp.dll"
     settings, tools, use_reference = unity_settings()
-    sources, tool_sources = assembly_sources()
+    parts = assembly_sources()
+    # Unity gives an assembly the switches in a csc.rsp beside its .asmdef.
+    own = {json.loads(path.read_text(encoding="utf-8-sig"))["name"]: (path.parent/"csc.rsp").read_text().split()
+           for path in (ROOT/"Assets").rglob("*.asmdef") if (path.parent/"csc.rsp").is_file()}
     editor_only = re.compile(r'^-define:UNITY_EDITOR|^[-/](?:r|reference):.*(UnityEditor|\.Editor)[^/]*\.dll"?$', re.I)
     clock, failed, csc = time.monotonic(), [], compiler()
     pending, reused = [], []
-    cacheable = all(FILE_OPTION.match(s) or VALUE_OPTION.match(s) for s in settings+tools)
+    cacheable = all(FILE_OPTION.match(s) or VALUE_OPTION.match(s) for s in sum(own.values(), settings+tools))
     hashes = ReleaseDigests(folder/"digests.json") if cacheable else None
 
     def fingerprint(path):
@@ -2182,12 +2250,13 @@ def compile_scripts(folder):
         for path in [*map(Path, csc), *sorted(Path(csc[-1]).parent.glob("Microsoft.CodeAnalysis*.dll"))]:
             compiler_key.update(fingerprint(path))
 
-    # A reference assembly includes the internals visible to the editor tools,
+    # A reference assembly includes the internals visible to the next ones,
     # but doesn't change when just a method body changes.
-    reference = game.with_suffix(".ref.dll") if use_reference else game
+    def reference(output):
+        return output.with_suffix(".ref.dll") if use_reference else output
 
     def outputs(output):
-        return (game, reference) if use_reference and output == game else (output,)
+        return (output, reference(output)) if use_reference and output.stem != TOOLS else (output,)
 
     def signatures(output):
         return b"".join(fingerprint(path) for path in outputs(output))
@@ -2196,8 +2265,8 @@ def compile_scripts(folder):
         output.parent.mkdir(parents=True, exist_ok=True)
         rsp = output.with_suffix(".rsp")
         flags = [f'-out:"{output}"']
-        if use_reference and output == game:
-            flags.append(f'-refout:"{reference}"')
+        if len(outputs(output)) > 1:
+            flags.append(f'-refout:"{reference(output)}"')
         content = "\n".join(settings+flags+[f'"{p}"' for p in sources])
         key = compiler_key.copy()
         key.update(upstream+content.encode())
@@ -2237,14 +2306,26 @@ def compile_scripts(folder):
             pending.append((output.with_suffix(".sha256"), digest+signatures(output)))
         return digest
 
-    player_run = start("player", player, [l for l in settings if not editor_only.search(l)], sources)
-    try:
-        editor_key = finish(*start("editor", game, settings, sources))
-        if editor_key:
-            finish(*start("editor-tools", game.with_name("Assembly-CSharp-Editor.dll"),
-                          tools+[f'-r:"{reference}"'], tool_sources, b"" if use_reference else editor_key))
-    finally:
-        finish(*player_run)
+    player_settings = [l for l in settings if not editor_only.search(l)]
+    # Two chains side by side. A broken assembly ends its own chain.
+    chains = {"player": player_settings+["-define:SILTLINE_CHECKS"], "editor": settings}
+    built = {target: [] for target in chains}
+    for name, sources in parts.items():
+        runs = []
+        try:
+            for target, flags in chains.items():
+                before = built[target]
+                if before is None or name == TOOLS and target == "player":
+                    continue
+                title = {GAME: target, TOOLS: "editor-tools"}.get(name, f"{target} {name}")
+                # Assembly names stay Unity's, so InternalsVisibleTo still applies.
+                runs.append((target, start(title, folder/target/f"{name}.dll",
+                                           (tools if name == TOOLS else flags)+own.get(name, [])+[f'-r:"{reference(path)}"' for path, _ in before],
+                                           sources, b"" if use_reference else b"".join(key for _, key in before))))
+        finally:
+            for target, run in runs:
+                key = finish(*run)
+                built[target] = [*built[target], (run[1], key)] if key else None
     if cacheable:
         hashes.verify()
         hashes.save()
@@ -2271,6 +2352,8 @@ def main(argv=None):
     build = sub.add_parser("build", help="build the Mono check player (default) or the IL2CPP release player")
     build.add_argument("--release", action="store_true", help=f"IL2CPP into {RELEASE_APP.relative_to(ROOT)}")
     build.add_argument("--dev", action="store_true", help="development player (profiler markers, hitch traces)")
+    build.add_argument("--player-checks", action="store_true",
+                       help="include Mac scenarios (automatic for Mono, development and --scenarios, separate from packages)")
     build.add_argument("--out", help="output .app path")
     build.add_argument("--platform", choices=TARGETS, help="release to Builds/Platforms (Mac universal, Windows x64 Mono or Web)")
     package = sub.add_parser("package", help="archive and test a platform release")
@@ -2303,6 +2386,8 @@ def main(argv=None):
         at = argv.index("--")
         argv, extra = argv[:at], argv[at+1:]
     options = parser.parse_args(argv)
+    if extra and options.command in ("stage", "guard", "import-meta"):
+        parser.error(f"{options.command} takes no player arguments")
     options.extra = extra
     if options.command == "guard":
         guard()
