@@ -7,13 +7,8 @@ ModelImporter:
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule
-      name: Field colors
-    second: {fileID: 2100000, guid: 58dd62fc0b7c64773a1e5fffb68beeff, type: 2}
-  - first:
-      type: UnityEngine:Material
-      assembly: UnityEngine.CoreModule
-      name: Uniform
-    second: {fileID: 2100000, guid: 6543cf34c78e947cba39ab20a41f3129, type: 2}
+      name: FinishInfantry
+    second: {fileID: 2100000, guid: 944d065373ad4dd8a77073fd6313049f, type: 2}
   materials:
     materialImportMode: 2
     materialName: 0
@@ -769,7 +764,7 @@ ModelImporter:
     - serializedVersion: 16
       name: Lower
       takeName: Scene
-      internalID: -6883636676577632130
+      internalID: -8488861784631128433
       firstFrame: 1019
       lastFrame: 1055
       wrapMode: 8
@@ -798,7 +793,7 @@ ModelImporter:
     - serializedVersion: 16
       name: Rise
       takeName: Scene
-      internalID: 5051779699880250971
+      internalID: 3294556441134526072
       firstFrame: 1058
       lastFrame: 1097
       wrapMode: 8
@@ -878,7 +873,7 @@ ModelImporter:
     normalSmoothingSource: 0
     calculateBlendshapeNormalsDeltaFromImportedNormals: 0
   referencedClips: []
-  importAnimation: 1
+  importAnimation: 0
   humanDescription:
     serializedVersion: 3
     human: []

@@ -7,13 +7,8 @@ ModelImporter:
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule
-      name: Field colors
-    second: {fileID: 2100000, guid: 58dd62fc0b7c64773a1e5fffb68beeff, type: 2}
-  - first:
-      type: UnityEngine:Material
-      assembly: UnityEngine.CoreModule
-      name: Uniform
-    second: {fileID: 2100000, guid: 6543cf34c78e947cba39ab20a41f3129, type: 2}
+      name: FinishInfantry_Rival
+    second: {fileID: 2100000, guid: 66ecaf9919704f3fb28ca2124173eb17, type: 2}
   materials:
     materialImportMode: 2
     materialName: 0
