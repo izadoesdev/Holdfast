@@ -31,7 +31,11 @@ Shader "Siltline/Wind"
             #pragma fragment Frag
             // The shadow of a cloud covers more of the picture than the cloud. Drawn by itself, it doesn't pay for the smoke.
             // First every cloud adds how deep the sunbeam goes through it, then the picture is dimmed by all of them at once.
-            #pragma multi_compile_local_fragment _ _CLOUD_DEPTH _CLOUD_SHADE
+            // The corners know it too: nothing lights a shadow, and Apple's compiler falls over the fires that nobody reads there.
+            #pragma multi_compile_local _ _CLOUD_DEPTH _CLOUD_SHADE
+            #if defined(_CLOUD_DEPTH) || defined(_CLOUD_SHADE)
+            #define SHADOW_ONLY
+            #endif
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
@@ -267,7 +271,9 @@ Shader "Siltline/Wind"
                     float worn=floor(tint.a/128),heat=2*floor(.5*tint.a-64*worn);
                     float2 across=float2(rise.y,-rise.x)*(uv.z<0 ? -1 : 1);
                     o.sun=float4(dot(sun.xy,across),dot(sun.xy,rise),sun.z,1-worn/15);
+                    #if !defined(SHADOW_ONLY)
                     Lit(o,position,across,rise,kind==2 ? 0 : (Foot-uv.xy)*tint.b);
+                    #endif
                     o.tint=half4(Unpack(tint.r),(tint.a-128*worn-heat)*BorderVisibility(position.xz));
                     o.flash=half4(Unpack(tint.g),Wandered(position,uv.xy,tint.b,across,rise,kind==1));
                     o.planeWS=position;
@@ -286,7 +292,11 @@ Shader "Siltline/Wind"
                 o.uv=uv;
                 o.tint=tint;
                 o.planeWS=position;
+                #if defined(SHADOW_ONLY)
+                o.flash=half4(0,0,0,1);
+                #else
                 o.flash=uv.z<0 ? half4(0,0,0,1) : FlashLight(position,half3(0,0,0));
+                #endif
                 o.tint.a*=BorderVisibility(position.xz);
                 return o;
             }
