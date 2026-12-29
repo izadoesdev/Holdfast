@@ -603,14 +603,14 @@ namespace Siltline
 
         static readonly (string topic,int picture,string title,string first,string second,string third)[] news =
         {
-            ("Highlights",Blueprint.Of(Works.Outpost).Picture,"The streets of Red Salt",
-                Town.CaptureRule,
-                "Infantry now fire in bursts and have to reload.",
-                "You can make trenches longer and join bunkers to them."),
-            ("Supply",Picture(Role.Hauler),"Supply your front line",
-                "Buy a truck at a forward base to keep it supplied.",
-                $"Runners use trenches and carry up to {Skirmish.RunnerLoad} ammo.",
-                $"Soldiers refill within {Skirmish.InfantryReach} m of a stocked supply site."),
+            ("Highlights",Blueprint.Of(Works.Outpost).Picture,"Three new maps and a fourth army",
+                "Fight in Foundry, Rimewater and Fallujah as well as Red Salt.",
+                "China joins the U.S., Russia and the Rebels.",
+                "The playground lets you set up any battle for free."),
+            ("Helicopters",Picture(Role.Apache),"Fly in and fly out",
+                "Build a helipad, then buy an attack or a transport helicopter.",
+                "Right-click a squad to pick it up anywhere in the field.",
+                "Squads can rope down onto a roof and clear the house from the top."),
             ("Rebels",Picture(Profile.FieldBus),"Play as the Rebels",
                 "You can choose them in solo and LAN battles.",
                 "Support has a command bus and air support for them.",

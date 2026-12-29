@@ -2,7 +2,7 @@
 
 [First battle](#your-first-battle) · [Controls](#controls) · [LAN setup](#lan-co-op-and-versus) · [Troubleshooting](#troubleshooting)
 
-This manual covers the current development build. The [1.4.0 downloads](README.md#play) predate [Foundry](#finding-your-way-across-foundry), the four-faction roster and [field orders](#field-orders).
+This manual covers Holdfast 1.5.0. [Download it](README.md#play) for Mac or Windows. The browser version stays at 1.4.0.
 
 | I want to… | Start here |
 | --- | --- |
@@ -47,13 +47,13 @@ picture to see which vehicles were destroyed.
 
 ### Desktop updates
 
-**Mac 1.4.0** — Open [Holdfast-Mac.dmg](https://github.com/izadoesdev/Holdfast/releases/download/v1.4.0/Holdfast-Mac.dmg), drag **Holdfast** to Applications and open it there. Mac versions through 1.3.1 need a manual upgrade. Quit the old game and replace it with this copy. Use **Updates** for future versions.
+**Mac 1.5.0** — Open [Holdfast-Mac.dmg](https://github.com/izadoesdev/Holdfast/releases/download/v1.5.0/Holdfast-Mac.dmg), drag **Holdfast** to Applications and open it there. From 1.4.0, use **Updates** in the game. Mac versions through 1.3.1 need a manual upgrade. Quit the old game and replace it with this copy.
 
-**Windows x64** — Run [Holdfast-Windows.exe](https://github.com/izadoesdev/Holdfast/releases/download/v1.4.0/Holdfast-Windows.exe), choose an empty folder and open **Holdfast.exe**. For a portable copy, extract the [complete ZIP](https://github.com/izadoesdev/Holdfast/releases/download/v1.4.0/Siltline-windows.zip) and open **Siltline.exe**. Keep the game files together. Install 1.4.0 manually if you have 1.2.0 or earlier.
+**Windows x64** — Run [Holdfast-Windows.exe](https://github.com/izadoesdev/Holdfast/releases/download/v1.5.0/Holdfast-Windows.exe), choose an empty folder and open **Holdfast.exe**. For a portable copy, extract the [complete ZIP](https://github.com/izadoesdev/Holdfast/releases/download/v1.5.0/Siltline-windows.zip) and open **Siltline.exe**. Keep the game files together. Install 1.5.0 manually if you have 1.2.0 or earlier.
 
-**LAN** — Everyone needs the same build. The development build uses a newer LAN protocol than 1.4.0.
+**LAN** — Everyone needs the same version. 1.5.0 cannot join a 1.4.0 game.
 
-**Web** — Extract the [browser build](https://github.com/izadoesdev/Holdfast/releases/download/v1.4.0/Siltline-web.zip) and follow the [web instructions](Tools/Web-README.md). The browser build supports solo play. Download a new ZIP for each release.
+**Web** — The browser version stays at 1.4.0. Extract the [browser build](https://github.com/izadoesdev/Holdfast/releases/download/v1.4.0/Siltline-web.zip) and follow the [web instructions](Tools/Web-README.md). It supports solo play.
 
 **Updates** — When a new version is available, **Update** stands at the top right of the title screen. Open it and choose **Download**, then **Install and restart** when ready.
 You can leave the menu while the download continues, or pause and resume it
@@ -148,7 +148,7 @@ and capture. **Esc** cancels the current tool.
 
 ## Objectives and modes
 
-Choose **Red Salt** or **Foundry** in **New battle**. The host chooses the
+Choose **Red Salt**, **Foundry**, **Fallujah** or **Rimewater** in **New battle**. The host chooses the
 district for a LAN match. A restart keeps the district.
 
 Start with anything from 100 to 10,000 supplies and play for up to four hours. Holdout defaults to

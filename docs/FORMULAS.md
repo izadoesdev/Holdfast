@@ -305,7 +305,7 @@ the same starts after the commander changes how it chooses an opponent.
 Map data © OpenStreetMap contributors, Microsoft. [OpenStreetMap](https://www.openstreetmap.org/copyright)
 supplies road centrelines, worship sites, bridge courses, banks and islands.
 [Microsoft Global ML Building Footprints](https://github.com/microsoft/GlobalMLBuildingFootprints)
-supplies the outlines. Both sources use ODbL 1.0. Check share-alike distribution of the derived map data before public release.
+supplies the outlines. Both sources use ODbL 1.0. The derived map data is public in this repository under the same license, as the texture credits say.
 
 [The bake](../Art/fallujah.py) takes longitude and latitude relative to 43.766° E, 33.3535° N,
 using 111320 cos(33.3535°) and 110900 metres per degree respectively. Subtract the southwest corner

@@ -52,6 +52,8 @@ https://polyhaven.com/a/green_metal_rust
 Fallujah map data © OpenStreetMap contributors, Microsoft. Open Database License (ODbL) 1.0.
 Streets, places of worship, river and bridges — https://www.openstreetmap.org/copyright
 Building footprints — https://github.com/microsoft/GlobalMLBuildingFootprints
+The map data derived from both is offered under the same license, with the script that makes it —
+https://github.com/izadoesdev/Holdfast (Assets/Resources/Field/Fallujah*, Art/fallujah.py)
 
 Fallujah terrain — https://doi.org/10.5270/ESA-c5d3d65
 produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.
