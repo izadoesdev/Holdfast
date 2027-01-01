@@ -43,8 +43,9 @@ namespace Siltline
                     var throat=mouth+outward*.18f+Vector3.up*.28f;
                     float size=(.9f+.2f*seed)*WindowFire;
                     e.BlazeLight(throat,size,heat*pulse);
-                    if (!e.smokeView.Contains(mouth+Vector3.up*4,10)) continue;
+                    // A fire beside the picture is still heard.
                     if (!heard) { e.Burning.Add((mouth,megawatts*share)); heard=true; }
+                    if (!e.smokeView.Contains(mouth+Vector3.up*4,10)) continue;
                     // The flames stand in the opening, where the hot half of it begins, and the wind takes only what is over that.
                     // The smoke of a smaller picture is thinner by itself (Play), and so are its flames.
                     var sill=StructureFire.Sill(b,post)+outward*.05f;
@@ -398,6 +399,7 @@ namespace Siltline
                 float pulse=flames*(.9f+.1f*Mathf.Sin(phase)+.07f*Mathf.Sin(phase*2.4f));
                 BlazeLight(middle+hit+Vector3.up*.6f,main,pulse);
                 BlazeLight(middle-1.1f*hit+Vector3.up*.6f,other,pulse);
+                Burning.Add((middle+hit,flames*(Power(main,0)+Power(other,0))));
             }
             if (!smokeView.Contains(middle+Vector3.up*8,18)) return;
             var smoke=Mixed(Masonry(ruin).dust,FuelSmoke,.6f+.4f*grown);
@@ -406,7 +408,6 @@ namespace Siltline
                 share*Mathf.SmoothStep(0,1,age)*(.55f+.15f*grown),flames,torn:1.4f*above,behind:Buried);
             if (flames<=0) return;
             Blaze(middle-1.1f*hit,other,age+4*seed,seed<=.5f,smoke,Landscape.Breeze,gust,.5f*flames,flames);
-            Burning.Add((middle+hit,flames*(Power(main,0)+Power(other,0))));
         }
     }
 }

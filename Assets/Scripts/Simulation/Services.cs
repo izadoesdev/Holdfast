@@ -15,25 +15,75 @@ namespace Siltline
             nextService=now+ServiceReview;
             foreach (var n in allNotes) n.Supplier=null;
             if (responders.Count>0) Services();
+            ShowWaits();
             if (!SupportOnly) ReachCrew();
             if (SupportOnly)
+            {
                 foreach (var request in requests)
                     if (request.Kind==Service.Freight) FetchRounds(desk.Units[request.Team]);
+                StockPosts();
+            }
         }
 
-        // No driver can reach it. An empty vehicle, or a squad that waits for rounds before a house, can collect them and return on the same order.
+        // A post with no runner whose shelf runs low gets one load. A squad that is low and has nobody coming goes first.
+        void StockPosts()
+        {
+            foreach (var request in requests)
+                if (request.Kind==Service.Freight && request.Priority>55 && Notes(request.Team).Supplier==null) return;
+            for (int i=1;i<own.Sites.Count;i++)
+                if (own.Sites[i] is { Plan:{ Ring:true }, Lost:false, Courier:null } post && post.Capture<=0 &&
+                    post.Reported>=0 && post.Reported<post.Goal/2)
+                    Orders.Add(Direction.Stock(i));
+        }
+
+        // Who is kept from whom, for the cards, the log and the map. A wait is logged once, and again only after it has ended.
+        void ShowWaits()
+        {
+            foreach (var g in desk.Units) g.AidHeld=null;
+            foreach (var (wounded,gun) in kept)
+            {
+                Group medic=null;
+                float near=float.PositiveInfinity;
+                foreach (var g in responders)
+                {
+                    float away=(g.Position-wounded.Position).sqrMagnitude;
+                    if (g.Role is Role.Medic or Role.Ambulance && g!=wounded && g.AidHeld==null && !assigned.Contains(g.Id) && away<near)
+                        (medic,near)=(g,away);
+                }
+                // With nobody to send it is not the enemy that keeps them waiting.
+                if (medic==null) continue;
+                wounded.AidHeld=medic.AidHeld=(wounded,gun);
+                TellWait(wounded,wounded.AidWait);
+            }
+            foreach (var g in desk.Units)
+                if (g.KeptBy!=null && g.Details.Pause is OrderPause.Outgunned or OrderPause.Breaking) TellWait(g,g.PauseReason);
+        }
+
+        void TellWait(Group g,string why)
+        {
+            if (now-g.WaitTold>=CommandPost.FightQuiet)
+                desk.LogAt(now,DeskUpdate.HoldingBack,g.Call+" / "+why,false,g.Position,unit:g.Id);
+            g.WaitTold=now;
+        }
+
+        // No driver can reach it. An empty vehicle, or a dry squad, can collect them and return on the same order. A squad that
+        // fights, was given a post to man, is taking a base or is the only one on a town block stays.
         void FetchRounds(Group unit)
         {
             bool waits=unit.AwaitsRounds;
-            if (!(unit.Stats.DirectArmor || waits) || !unit.EmptyAmmo || !unit.AllowsDispatch || (waits ? unit.Reports[unit.LeaderSlot].EnRoute : unit.ActiveOrder) ||
+            if (!(unit.Stats.DirectArmor || unit.Stats.Human) || !unit.EmptyAmmo || !unit.AllowsDispatch || (waits ? unit.Reports[unit.LeaderSlot].EnRoute : unit.ActiveOrder) ||
                 unit.HasPassengers || unit.OnMission || unit.Details.Pause!=OrderPause.None && !waits || unit.UnderFire) return;
+            if (unit.Stats.Human && !waits && (unit.Posted || unit.Party>=0 || unit.Details.Escort!=0 || unit.Details.Watch!=null ||
+                OnRun(unit.Id) || Engaged(unit) || Overrunning(unit) || UnrelievedPost(unit,desk,now).HasValue)) return;
             if (Notes(unit).Supplier is Group driver && (driver.Details.Pause!=OrderPause.RoadClosed || driver.EnRoute)) return;
-            if (desk.Units.Exists(t=>t!=unit && t.SuppliesNearby && t.ReportedReserve>=unit.Stats.RoundCost &&
-                Within(unit.Position,t,own.TruckReach))) return;
+            if (TruckBeside(unit)) return;
             if (RecoveryPoint(unit,true,false) is Vector2 depot && (waits ? map.Structures[unit.Target].LastCover(map,unit.Position,depot,Laws.SearchTime*Person.Pace(unit.Stats.Speed,Person.RunShare(unit.Tired),1,0))==depot :
                 Unseen(unit.Position,depot)))
                 Orders.Add(new Direction(unit.Id,depot,"Collect rounds") { Evade=true,Purpose=MovePurpose.Service });
         }
+
+        bool TruckBeside(Group unit) => desk.Units.Exists(t=>t!=unit && t.SuppliesNearby && t.ReportedReserve>=unit.Stats.RoundCost &&
+            Within(unit.Position,t,own.TruckReach));
 
         enum Service { Freight, Reload, Aid, Recovery, Standby, Repair, Tow }
         struct Request
@@ -60,11 +110,18 @@ namespace Siltline
             // Since when it stands there and nothing gets better, or -1, and how things stood then.
             public int TransferAt=-1, Rounds;
             public float Gap;
+            // Since when a driver who waits has had no way on or round, or -1.
+            public int ShutAt=-1;
             public bool Matches(Request request) => For.Kind==request.Kind &&
                 (request.Team>=0 && request.Team==For.Team || !request.Mends && request.Kind!=Service.Freight && (For.At-request.At).sqrMagnitude<10*10);
         }
         readonly List<Trip> trips=new();
-        Trip TripOf(Group g) => trips.Find(trip=>trip.Who==g);
+        Trip TripOf(Group g)
+        {
+            foreach (var trip in trips)
+                if (trip.Who==g) return trip;
+            return null;
+        }
         Run RunOf(Group g) => TripOf(g) as Run;
         internal void ServiceOrder(Group g)
         {
@@ -76,12 +133,20 @@ namespace Siltline
             trips.Add(trip);
         }
         // Fetching or delivering stores, or the wounded.
-        internal bool OnRun(int id) => trips.Exists(trip=>trip is Run && trip.Who.Id==id);
+        internal bool OnRun(int id)
+        {
+            foreach (var trip in trips)
+                if (trip is Run && trip.Who.Id==id) return true;
+            return false;
+        }
         internal bool FreeToHelp(Group driver) => TripOf(driver) is null or Run { For:{ Kind:Service.Standby } };
         // Its last trip to this place came to nothing. Another may set out at once.
         bool GaveUp(Group g,Vector2 at,float reach=16) => Notes(g).Failed is var trip && trip.until>now && (trip.at-at).sqrMagnitude<reach*reach;
         bool GaveUpOn(Group g,int team) => Notes(g).Failed is var trip && trip.until>now && trip.team==team;
+        void GiveUp(Group g,in Request request) => Notes(g).Failed=(request.At,request.Kind==Service.Freight ? request.Team : -1,now+1000);
         readonly List<Request> requests=new();
+        // Casualties left where the enemy's gun has them, found with the requests.
+        [LanLocal("Shown only")] readonly List<(Group wounded,Sighting? gun)> kept=new();
         static readonly System.Comparison<Request> byPriority=static (a,b) =>
             (-a.Priority,a.Team,a.At.x,a.At.y).CompareTo((-b.Priority,b.Team,b.At.x,b.At.y));
         readonly List<Group> responders=new();
@@ -122,8 +187,13 @@ namespace Siltline
                 at=p.Position;
             }
             // A casualty lying in ground reported armour covers waits.
-            if (priority>0 && !picture.ArmourCovers(at) && (towns.Count==0 || !Notes(g).Recovering.HasValue || immobile))
+            if (priority>0 && (towns.Count==0 || !Notes(g).Recovering.HasValue || immobile))
             {
+                if (picture.CoveringArmour(at) is { } cover)
+                {
+                    kept.Add((g,cover.Report));
+                    return;
+                }
                 if (priority>50) ++fieldPatients;
                 requests.Add(new Request { Kind=priority>50 ? Service.Aid : Service.Recovery, At=at, Team=g.Id, Priority=priority, Patients=patients, Immobile=immobile });
             }
@@ -194,7 +264,7 @@ namespace Siltline
                 var job=request;
                 float best=float.PositiveInfinity;
                 // Whoever is sent waits until the place is out of their sight, on foot or on wheels. The squad's own men are nearer.
-                bool exposed=request.Kind==Service.Aid && !picture.OutOfSight(request.At);
+                bool exposed=request.Kind==Service.Aid && !picture.OutOfSight(request.At), coming=false;
                 foreach (var g in responders)
                 {
                     if (!request.Mends && LiftOf(g)!=null) continue;
@@ -205,6 +275,7 @@ namespace Siltline
                         if (!same) continue;
                         if (request.Kind==Service.Freight) Notes(request.Team).Supplier=g;
                         chosen=null;
+                        coming=true;
                         break;
                     }
                     bool fits=request.Kind switch
@@ -230,7 +301,11 @@ namespace Siltline
                     job=candidate;
                     chosen=g;
                 }
-                if (chosen==null) continue;
+                if (chosen==null)
+                {
+                    if (exposed && !coming) kept.Add((desk.Units[request.Team],picture.CoveringArmour(request.At)?.Report));
+                    continue;
+                }
                 assigned.Add(chosen.Id);
                 if (!float.IsPositiveInfinity(best)) Serve(chosen,job);
             }
@@ -283,7 +358,7 @@ namespace Siltline
                         desk.LogAt(now,DeskUpdate.HoldingBack,$"{g.Call} / Can't reach {recipient.Call} to hand over supplies",
                             position:g.Position,observedAt:g.ReportedAt,unit:g.Id);
                 }
-                Notes(g).Failed=(run.For.At,run.For.Kind==Service.Freight ? run.For.Team : -1,now+1000);
+                GiveUp(g,run.For);
                 if (SupportOnly)
                 {
                     run.For=new Request { Kind=Service.Standby, At=run.Origin, Team=-1 };
@@ -591,10 +666,14 @@ namespace Siltline
         {
             float distance=Vector2.Distance(at,hull.Position);
             float pull=Skirmish.TowRoom(helper,hull,distance);
-            if (distance>Skirmish.TowReach || pull<1) return false;
-            var end=Vector2.MoveTowards(hull.Position,at,pull);
-            return !picture.UnderGuns(end) && Skirmish.VehicleRecovery.Lane(map,at,hull.Position,hull.Reports[0].Facing,
-                Routes.WreckSize(hull),end);
+            if (distance>Skirmish.TowReach) return false;
+            for (;pull>=1;--pull)
+            {
+                var end=Vector2.MoveTowards(hull.Position,at,pull);
+                if (Skirmish.VehicleRecovery.Lane(map,at,hull.Position,hull.Reports[0].Facing,Routes.WreckSize(hull),end))
+                    return !picture.UnderGuns(end);
+            }
+            return false;
         }
 
         // From the near face, as the work itself counts it: behind a truck a digger stops 8 m from its middle but 3 m from its tail.
@@ -608,9 +687,14 @@ namespace Siltline
         Group Mender(Group g) => desk.Units.Find(who=>RunOf(who) is { For:{ Mends:true } } run && run.For.Team==g.Id);
 
         // A stopped vehicle nearby comes before the next ride. Once it runs again, two can carry people.
-        bool MendsFirst(Group truck) => truck.Reports[0].Reserve>=30 && requests.Exists(request=>request.Mends &&
-            Mender(desk.Units[request.Team])==null && (truck.Position-request.At).sqrMagnitude<250*250 &&
-            !GaveUp(truck,request.At) && Road(truck,request.At).HasValue);
+        bool MendsFirst(Group truck)
+        {
+            if (truck.Reports[0].Reserve<30) return false;
+            foreach (var request in requests)
+                if (request.Mends && Mender(desk.Units[request.Team])==null && (truck.Position-request.At).sqrMagnitude<250*250 &&
+                    !GaveUp(truck,request.At) && Road(truck,request.At).HasValue) return true;
+            return false;
+        }
 
         // Keep back one repair point per stopped vehicle and the cost of the replacements already requested.
         int Promised()

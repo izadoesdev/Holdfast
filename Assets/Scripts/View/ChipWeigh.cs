@@ -13,7 +13,8 @@ namespace Siltline
     // What the graphics chip spends on each part of the picture, told to the play log. Unity gives only the time of the
     // whole picture, so while the loading page still covers the screen the battle is drawn a few times without one part after
     // another. Once for every version and size of the window, and from five places, one at each loading. The camp of the title
-    // is weighed behind its own page.
+    // is weighed behind its own page. All of this, the turns (ChipTurns) and the weighing in battle (ChipFight) run only when
+    // asked for: they draw pictures twice, show one again and add loading, which a player has not asked for.
     static class ChipWeigh
     {
         internal enum Part { Shadows, Contact, City, Ground, Layers, Plants, Army, Lens, Blur, Edges, Glow, Pyramid, All, Pixels }
@@ -32,11 +33,12 @@ namespace Siltline
         const float Budget=.5f;
         const float Settled=.05f; // a picture faster than this no longer loads anything
 
-        // For checks, where nothing is saved: weigh, from this part on, and past the last one only what a fight adds (ChipFight).
-        // A computer without a chip then goes by the time from picture to picture.
+        // Weigh. With a number after it, as checks give it, where nothing is saved: from that part on, and past the last one only
+        // what a fight adds (ChipFight). A computer without a chip then goes by the time from picture to picture.
         const string Flag="-siltline-weigh";
 
-        internal static readonly bool Asked=SavedOptions.Flag(Flag);
+        // Asked each time: the game's own field initializers come here first, where Unity answers nothing yet.
+        internal static bool Asked => SavedOptions.Flag(Flag);
         static int Version => int.TryParse(Application.buildGUID is { Length:>5 } id ? id.Substring(0,6) : "",
             NumberStyles.HexNumber,CultureInfo.InvariantCulture,out int number) ? (number&0x7FFFFF)<<8 : 0;
 
@@ -44,10 +46,10 @@ namespace Siltline
         // long that takes. It also tells the triangles.
         internal static IEnumerable<object> Run(FieldView view,FieldCamera rig,VideoSettings video,FieldGame play,bool here=false,Camp camp=null)
         {
-            if (!here && (SavedOptions.Check && !Asked || !Application.isFocused && !Application.isBatchMode) || !FrameTimingManager.IsFeatureEnabled()) yield break;
+            if (!here && (!Asked || !Application.isFocused && !Application.isBatchMode) || !FrameTimingManager.IsFeatureEnabled()) yield break;
             string key=$"Weighed{(camp!=null ? "Title" : "")}{Screen.width}x{Screen.height}";
             int saved=SavedOptions.Read(key,0), done=saved>>8==Version>>8 ? saved&255 : 0;
-            if (Asked) int.TryParse(SavedOptions.Value(Flag),out done);
+            if (int.TryParse(SavedOptions.Value(Flag),out int asked)) done=asked;
             if (here) done=0;
             int enough=Names.Length*(camp!=null ? 1 : views.Length);
             if (done>=enough) yield break;
@@ -111,8 +113,7 @@ namespace Siltline
                     Draw(pictures<laid.Count*Alike ? laid[pictures/Alike] : Whole);
                     yield return null;
                 }
-                // A chip that tells nothing will not do so the next time.
-                if (!here) SavedOptions.Write(key,Version|(timed || Asked ? place*Names.Length+next : enough));
+                if (!here) SavedOptions.Write(key,Version|(place*Names.Length+next));
                 Debug.Log(Report(laid,chip,here ? corners : null,layers,seen,streets && !here && camp==null,camp!=null,video.Drawn,timed,pictures,opening,Time.realtimeSinceStartup-began));
             }
             finally
@@ -147,7 +148,7 @@ namespace Siltline
                 }
                 // A film's clock runs at its own pace, so this asks the computer's.
                 float at=Time.realtimeSinceStartup;
-                if ((Asked || here) && !timed) Note(picture-1,1000*(at-drawn));
+                if (!timed) Note(picture-1,1000*(at-drawn));
                 drawn=at;
                 int whose=(picture-1)/Alike;
                 if (picture<=0 || (picture-1)%Alike<First || whose>=laid.Count) return;
@@ -320,6 +321,7 @@ namespace Siltline
         const float Opening=15, Each=2, Again=120;
         const int Rounds=6;
         const int Settle=8; // the chip's time comes four pictures late, and the first ones make new picture memory
+        static bool off => !ChipWeigh.Asked || SavedOptions.Check || SavedOptions.Value("-siltline-order")!=null;
         static readonly VideoSettings.Order[] all={ VideoSettings.Order.Primed, VideoSettings.Order.Free };
         readonly List<float> times=new(512);
         readonly List<float>[] turns=System.Array.ConvertAll(all,static _ => new List<float>());
@@ -330,7 +332,7 @@ namespace Siltline
         // has anything to build.
         internal static IEnumerable<object> Warm(FieldView view,FieldCamera rig,VideoSettings video,FieldGame play)
         {
-            if (SavedOptions.Check || SavedOptions.Value("-siltline-order")!=null) yield break;
+            if (off) yield break;
             bool lit=rig.Lens.enabled;
             try
             {
@@ -368,7 +370,7 @@ namespace Siltline
 
         internal void Step(VideoSettings video,float gpu,float seconds,bool playing,float span)
         {
-            if (turn==Rounds*all.Length || SavedOptions.Check || SavedOptions.Value("-siltline-order")!=null) return;
+            if (turn==Rounds*all.Length || off) return;
             if (!playing || video.Drawn!=scale)
             {
                 // Another sharpness has another price. The turn begins again.
@@ -454,7 +456,7 @@ namespace Siltline
 
         internal void Step(FieldView view,FieldCamera rig,VideoSettings video,float gpu,float seconds,bool playing,bool paused)
         {
-            if (SavedOptions.Check && !ChipWeigh.Asked) return;
+            if (!ChipWeigh.Asked) return;
             played+=seconds;
             var stands=rig.Lens.transform.localToWorldMatrix;
             rested=stands==stood ? rested+seconds : 0;

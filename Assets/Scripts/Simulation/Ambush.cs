@@ -91,7 +91,7 @@ namespace Siltline
                 var enemy=game.Of(game.Opposing(game.Viewer));
                 int start=Mathf.Max(0,halt-(int)(Lead/Stride));
                 while (start>0 && game.people.Exists(p=>DistanceSquared(p.Position,road[start])<4*Stride*Stride)) --start;
-                Tank=game.Add(enemy.Side,Role.Tank,game.NextCall(enemy,Role.Tank),road[start]);
+                Tank=game.Add(enemy.Side,Role.Tank,Skirmish.NextCall(enemy,Role.Tank),road[start]);
                 Tank.Leader.PreviousFacing=Tank.Leader.Facing=(road[start+1]-road[start]).normalized;
                 Tank.DirectFire(game.Ticks,hold:true);
                 Come();

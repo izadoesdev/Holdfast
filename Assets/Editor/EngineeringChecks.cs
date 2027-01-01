@@ -23,6 +23,7 @@ namespace Siltline.Editor
             BoardingAtTrench(vale);
             RepairRelief(vale);
             RepairReturn(vale);
+            RepairWaits(vale);
             InterruptedWork(vale);
             Walls(vale);
             Bags(vale);
@@ -1858,6 +1859,25 @@ namespace Siltline.Editor
                 "fitters stayed beside the track after the tank drove off");
         }
 
+        static void RepairWaits(Vale vale)
+        {
+            var game=Open(vale);
+            var at=game.Company.Yard+new Vector2(130,70);
+            var (tank,driver)=game.Stage(1,Role.Tank,at);
+            tank.Leader.Facing=Vector2.right;
+            var (crew,unit)=game.Stage(1,Role.Engineer,at+Vector2.up*7);
+            tank.Leader.Wound(false,game.Ticks);
+            game.AdvanceTicks(100);
+            Require(game.Engineering.Repair(unit,at,true)==null &&
+                game.Wait(()=>tank.Leader.Aid>0,5+Laws.RepairSetup/Production.TicksPerSecond),"no repair progress");
+            tank.Leader.Wound(false,game.Ticks);
+            game.AdvanceTicks(10);
+            Require(game.Engineering.Working(unit) && crew.PausedFor==OrderPause.VehicleBusy && !game.Engineering.Repairing(tank),
+                $"a hit on the hull dropped the repair or held the tank under fire: {unit.Feedback}");
+            Require(game.Wait(()=>!game.Engineering.Working(unit),60) && tank.Leader.RepairPoints==0,
+                $"the fitters did not go back to the hull: {unit.Feedback}");
+        }
+
         static void RepairRelief(Vale vale)
         {
             var game=Open(vale);
@@ -1869,8 +1889,11 @@ namespace Siltline.Editor
             hull.Wound(false,game.Ticks);
             game.AdvanceTicks(100);
             float balance=game.Company.Supplies;
+            var (_,second)=game.Stage(1,Role.Engineer,hull.Position+Vector2.down*7);
             var error=game.Engineering.Repair(unit,hull.Position,true);
             Require(error==null,$"repair from {Vector2.Distance(crew.Position,hull.Position):F2} m refused, {error}");
+            var waits=game.Engineering.Repair(second,hull.Position,true);
+            Require(waits=="Another crew is at work here",$"a second crew was told: {waits}");
             Person hit=null;
             bool relieved=false;
             for (int i=0;i<400 && game.Engineering.Working(unit);i++)
@@ -2316,7 +2339,7 @@ namespace Siltline.Editor
             }
         }
 
-        // A squad can lay bags and wire without an excavator. Earth and heavy steel still need the right crew.
+        // A squad can lay bags, wire and earth without an excavator. Heavy steel and the other buildings still need the right crew.
         static void HandLaid(Vale vale)
         {
             var game=Open(vale);
@@ -2325,10 +2348,15 @@ namespace Siltline.Editor
             game.AdvanceTicks(200);
             var (line,squad)=game.Stage(1,Role.Line,game.Map.Size.Center);
             var start=game.Map.Size.Center+new Vector2(8,4);
-            // Without an excavator the order for a barrier stands and says what it waits for.
-            Require(game.BuildsByHand(Works.Sandbags,squad) && !game.BuildsByHand(Works.Barrier,squad) && !game.BuildsByHand(Works.TankTraps,squad),"wrong work for a rifle squad");
-            Require(game.Commission(Works.Barrier,start+Vector2.up*12,start+new Vector2(6,12),squad)==null &&
-                game.ExcavatorStatus(game.Company.Works[^1])=="Recruit excavator","a barrier without an excavator was refused or doesn't say what it waits for");
+            // Without an excavator the order for a depot stands and says what it waits for.
+            Require(game.BuildsByHand(Works.Sandbags,squad) && game.BuildsByHand(Works.Barrier,squad) && game.BuildsByHand(Works.Outpost,squad) &&
+                game.BuildsByHand(Works.Bunker,squad) && !game.BuildsByHand(Works.Depot,squad) && !game.BuildsByHand(Works.TankTraps,squad),"wrong work for a rifle squad");
+            var plot=start;
+            for (int i=1;i<400 && game.CheckWork(Works.Depot,plot,plot)!=null;i++)
+                plot=start+new Vector2(Mathf.Cos(i*.7f),Mathf.Sin(i*.7f))*(20+i*.2f);
+            string refused=game.Commission(Works.Depot,plot,plot,squad);
+            Require(refused==null && game.ExcavatorStatus(game.Company.Works[^1])=="Recruit digger",
+                "a depot without an excavator was refused or doesn't say what it waits for: "+(refused ?? game.ExcavatorStatus(game.Company.Works[^1])));
             game.Cancel(game.Company.Works[^1]);
             float supplies=game.Company.Supplies;
             int estimate=game.BuildSeconds(Works.Sandbags,10,squad,start);
@@ -2361,6 +2389,16 @@ namespace Siltline.Editor
             float took=(ticks-began)*Skirmish.Step;
             Require(work.Progress>=1 && game.Map.Defences.Count==1,$"hand-laid wall stopped at {work.Progress:P0}");
             Require(Mathf.Abs(took-estimate)<=1,$"hand-laid wall took {took:F1} s, quoted {estimate} s");
+
+            var far=start+Vector2.up*8;
+            Require(game.Commission(Works.Wire,far,far+Vector2.right*24,squad)==null,"rifle squad refused to lay wire");
+            var wire=game.Company.Works[^1];
+            Require(game.AdvanceUntil(20*180,()=>wire.Progress>=.3f) && wire.Progress<1,"wire was never half laid");
+            float laid=wire.Metres;
+            game.Cancel(wire);
+            var stands=game.Map.Defences[^1];
+            Require(stands.type==Works.Wire && Mathf.Abs(Vector2.Distance(stands.a,stands.b)-laid)<.01f,
+                $"cancelled wire left {Vector2.Distance(stands.a,stands.b):F1} m of the {laid:F1} m laid");
         }
 
         // Once begun, digging takes what the law gives, and the player saw it before. No machine digs faster than it crawls.

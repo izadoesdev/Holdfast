@@ -84,10 +84,15 @@ namespace Siltline
         public readonly Weapon? Weapon;
         public readonly byte CrewWounds;
         internal readonly string LossWeapon;
+        // The plate the round that finished a hull came through, and where it left from. Null without a round.
+        internal readonly string Face;
+        internal readonly Vector2 From;
 
         internal BattleEvent(int tick,BattleOutcome kind,BattleActor victim,Vector2 at,in HitSource source,
-            int building=-1,int seat=-1,byte crewWounds=0)
+            int building=-1,int seat=-1,byte crewWounds=0,Vector2 facing=default)
         {
+            From=source.Muzzle.Ground();
+            Face=kind==BattleOutcome.VehicleDestroyed && source.Muzzle!=default ? LossReport.FaceOf(facing,From-at) : null;
             Tick=tick; Kind=kind; Victim=victim; At=at; Building=building; Seat=seat; CrewWounds=crewWounds;
             Actor=source.By!=null ? new BattleActor(source.By) :
                 new BattleActor(source.Air,source.Air?.Aircraft.Name);
@@ -132,18 +137,36 @@ namespace Siltline
             BattleCause.Fuel or BattleCause.Fire => "Fire", BattleCause.Crash => "Crash", _ => null
         };
 
+        internal static string FaceOf(Vector2 facing,Vector2 incoming)
+        {
+            var (front,flank)=Shot.ArmorFace(facing,default,incoming.World(0),default,default);
+            return front ? "front" : !flank ? "rear" : Vector2.Dot(Vector2.Perpendicular(facing),incoming)>0 ? "left flank" : "right flank";
+        }
+
+        // Without ground it is what our own round did to theirs.
         internal LossReport(int tick,Vector2 at,Vector2? from,string weapon,string face,string ground)
         {
             Tick=tick; At=at; From=from; Weapon=weapon; Face=face;
-            Text=from is { } shooter ? $"{weapon}, {face}, {Mathf.RoundToInt((shooter-at).magnitude)} m, {ground}" : face==null ? $"{weapon}, {ground}" : $"{weapon}, {face}, {ground}";
+            string how=from is { } shooter ? $"{weapon}, {face}, {Mathf.RoundToInt((shooter-at).magnitude)} m" : face==null ? weapon : $"{weapon}, {face}";
+            Text=ground==null ? how : $"{how}, {ground}";
         }
     }
 
     internal sealed class BattleLog : System.Collections.ObjectModel.ReadOnlyCollection<BattleEvent>
     {
         // Only the local roll call reads these. A new service key can belong to a rescued crew member.
-        internal readonly Dictionary<int,(string name,int rank,int joined)> Identities=new();
+        internal readonly Dictionary<int,(string name,int rank,int joined,int face)> Identities=new();
+        // The number his face and build are drawn from: a veteran keeps the one of his first battle.
+        internal int Face(int key) => Identities.TryGetValue(key,out var man) && man.face>=0 ? man.face : key;
         internal Dictionary<int,int> Rejoined;
+        // Veterans posted to a seat in a vehicle, by its hull's key.
+        internal readonly Dictionary<(int key,int seat),string> Seats=new();
+        // A replay has no roster of its own: its people keep the names and faces they fought under.
+        internal void NameAfter(BattleLog fought)
+        {
+            foreach (var (key,man) in fought.Identities) Identities[key]=man;
+            foreach (var (seat,name) in fought.Seats) Seats[seat]=name;
+        }
         internal BattleLog() : base(new List<BattleEvent>()) {}
         internal void Append(BattleEvent entry) => Items.Add(entry);
     }
@@ -151,6 +174,10 @@ namespace Siltline
     internal sealed partial class Section
     {
         internal BattleLog History;
+
+        // Who has that seat: the veteran the roster posted there, or else the next name of the army that mans it.
+        internal string CrewName(int seat) => History!=null && History.Seats.TryGetValue((Leader.Key,seat),out var veteran) ? veteran :
+            Surname(Company?.Faction ?? Equipment,ScanStart+seat);
     }
 
     internal sealed partial class Person
@@ -161,12 +188,13 @@ namespace Siltline
         internal void Record(int tick,BattleOutcome kind,in HitSource source,int seat=-1)
         {
             Team.History?.Append(new BattleEvent(tick,kind,new BattleActor(this),Position,source,
-                Inside ? Building.Id : -1,seat,Crew.Wounds));
+                Inside ? Building.Id : -1,seat,Crew.Wounds,Facing));
         }
 
+        // Whoever does it: a mate's dressing counts as much as a medic's.
         void SavedBy(Person helper,int tick,BattleCause cause)
         {
-            if (saved || Health!=Condition.Unable || helper?.Team.Stats.Medical!=true) return;
+            if (saved || Health!=Condition.Unable || helper==null || helper==this) return;
             saved=true;
             Record(tick,BattleOutcome.Saved,new HitSource(helper,cause));
         }
@@ -234,6 +262,12 @@ namespace Siltline
             readonly Dictionary<FireMission,Salvo> salvos=new();
             readonly List<(FireMission mission,Vector2 at)> landing=new();
             readonly List<FireMission> finished=new();
+            // Enemy soldiers each of our units has been seen to bring down, told when none has fallen to it for a while.
+            // One man alone is no news: told one by one, a firefight would be a line every few seconds.
+            const int Lull=10*Production.TicksPerSecond, Several=2;
+            readonly Dictionary<int,(int count,int last,Vector2 at)> tallies=new();
+            readonly HashSet<int> fallen=new();
+            readonly List<int> settled=new();
 
             sealed class Salvo
             {
@@ -253,6 +287,31 @@ namespace Siltline
                     if (game.battleEvents[i] is var e && e.Victim.Side==side && e.Kind is BattleOutcome.Killed or BattleOutcome.VehicleDestroyed) Lost(e);
                 Vehicles(first);
                 Shells(first);
+                Soldiers(first);
+            }
+
+            // Rifles, machine guns and grenades. Only a man one of us has in sight counts, and each only once.
+            void Soldiers(int first)
+            {
+                for (int i=first;i<game.battleEvents.Count;i++)
+                {
+                    var e=game.battleEvents[i];
+                    if (e.Actor.Side!=side || e.Actor.Unit<0 || e.Cause is not (BattleCause.Gunfire or BattleCause.Grenade) ||
+                        !game.Hostile(e.Victim.Side,side) || Known(e.Victim.Key) is not { Health:Condition.Unable or Condition.Dead } hurt ||
+                        !hurt.Team.Stats.Human || !picture.Contacts.Contains(hurt) || !fallen.Add(hurt.Key)) continue;
+                    tallies.TryGetValue(e.Actor.Unit,out var tally);
+                    tallies[e.Actor.Unit]=(tally.count+1,game.Ticks,hurt.Position);
+                }
+                foreach (var (unit,tally) in tallies)
+                    if (game.Ticks-tally.last>=Lull) settled.Add(unit);
+                foreach (var unit in settled)
+                {
+                    tallies.Remove(unit,out var tally);
+                    if (tally.count<Several) continue;
+                    var desk=game.Desk(side);
+                    desk.Witness(game.Ticks,DeskUpdate.EnemyDown,$"{desk.Units[unit].Call} / {tally.count} down",tally.at,unit);
+                }
+                settled.Clear();
             }
 
             Person Known(int key) => key>=0 && game.PersonIndex(key) is >=0 and var i ? game.people[i] : null;
@@ -317,14 +376,8 @@ namespace Siltline
                 if (by!=0 && !game.Hostile(by,side)) name="Own "+name;
                 bool fired=cause is BattleCause.Gunfire or BattleCause.Grenade or BattleCause.Mortar or BattleCause.Artillery;
                 string face=from is not { } flash ? fired ? "shooter not seen" : null :
-                    victim.Team.Vehicle!=null ? Face(victim.Facing,flash-at) : "from the "+Group.Compass[Group.Octant(flash-at)];
+                    victim.Team.Vehicle!=null ? LossReport.FaceOf(victim.Facing,flash-at) : "from the "+Group.Compass[Group.Octant(flash-at)];
                 game.Desk(side).Explain(victim.Team.Id,new LossReport(game.Ticks,at,from,name,face,Ground(victim)));
-            }
-
-            static string Face(Vector2 facing,Vector2 incoming)
-            {
-                var (front,flank)=Shot.ArmorFace(facing,default,incoming.World(0),default,default);
-                return front ? "front" : !flank ? "rear" : Vector2.Dot(Vector2.Perpendicular(facing),incoming)>0 ? "left flank" : "right flank";
             }
 
             string Ground(Person p)
@@ -358,11 +411,25 @@ namespace Siltline
                 int by=-1;
                 foreach (var shot in picture.Shots)
                     if (shot.Side==side && shot.LandingTick==game.Ticks && shot.StruckVehicle==key && shot.StruckSide!=side) by=shot.Shooter;
+                LossReport? how=null;
                 for (int i=first;i<game.battleEvents.Count;i++)
-                    if (game.battleEvents[i] is var e && e.Victim.Key==key && e.Actor.Side==side && e.Actor.Unit>=0) by=e.Actor.Unit;
+                    if (game.battleEvents[i] is var e && e.Victim.Key==key && e.Actor.Side==side && e.Actor.Unit>=0)
+                    {
+                        by=e.Actor.Unit;
+                        // Our own crew knows where it fired from, and whoever saw it die saw which way it stood.
+                        if (kind==DeskUpdate.EnemyDestroyed && e.Face!=null)
+                        {
+                            // His call sign already names a vehicle, so the line names its gun.
+                            string weapon=e.Actor.Role is { } role && !Profile.Roster[(int)role].Human ? LossReport.Source(null,e.Cause,e.Weapon) : e.LossWeapon;
+                            how=new LossReport(game.Ticks,at,e.From,weapon,e.Face,null);
+                        }
+                    }
                 var desk=game.Desk(side);
-                string model=new BattleActor(Known(key)).Model;
-                desk.Witness(game.Ticks,kind,by<0 ? $"{model} {what}" : $"{desk.Units[by].Call} / {model} {what}",at,by);
+                var hull=Known(key);
+                string model=new BattleActor(hull).Model;
+                bool big=kind!=DeskUpdate.EnemyDisabled && (hull.Team.Armored || hull.Team.Stats.Helicopter);
+                string line=by<0 ? $"{model} {what}" : $"{desk.Units[by].Call} / {model} {what}";
+                desk.Witness(game.Ticks,kind,how is { } fatal ? $"{line} / {fatal.Text}" : line,at,by,how,big ? model : null);
             }
 
             static int Outcome(DeskUpdate kind) => kind switch { DeskUpdate.EnemyDisabled => 1, DeskUpdate.EnemyAbandoned => 2, _ => 3 };

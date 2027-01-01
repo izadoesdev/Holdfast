@@ -59,8 +59,88 @@ namespace Siltline.Editor
             Require(fit.Spacing==0 && fit.Line.SequenceEqual(road),"A deferred merge lost or changed the tank's road");
         }
 
+        // Tracks go through goods, and so the road is still open to them after something changed anywhere.
+        static void TrackedThroughGoods()
+        {
+            var game=new Skirmish(CheckTerrain.OpenRoad());
+            var nav=game.Map.Routes;
+            var start=new Vector2(155.5f,40.5f);
+            var goal=start+Vector2.right*20;
+            nav.Stand(new Routes.Strip(start+Vector2.right*12,Vector2.right,new Vector2(.5f,20),goods:true));
+            Require(nav.OpenSegment(start,goal,Travel.Wheel,tracked:true) && !nav.OpenSegment(start,goal,Travel.Wheel),
+                "The goods fixture stops the wrong vehicles");
+            var tank=game.StageCheck(1,Role.Tank,start).Leader;
+            game.Tick();
+            Require(tank.Accept(game.Map,goal,tank.LastOrder) && tank.Walking,"A tank refused a road through goods");
+            game.Tick();
+            var asked=typeof(Person).GetField("footRequest",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic);
+            var before=asked.GetValue(tank);
+            int revision=nav.RevisionOf(Travel.Wheel);
+            nav.Stand(new Routes.Strip(start+Vector2.up*40,Vector2.right,Vector2.one));
+            Require(nav.RevisionOf(Travel.Wheel)!=revision,"Nothing changed on the drivers' ground");
+            for (int i=0;i<10;i++) game.Tick();
+            Require(tank.Walking && before.Equals(asked.GetValue(tank)),"A tank planned its road again for goods it drives through");
+        }
+
+        static void GunWhileComingRound()
+        {
+            var game=new Skirmish(CheckTerrain.Flat());
+            var start=game.Map.Size.Center;
+            var goal=start+Vector2.right*150;
+            var gun=game.StageCheck(-1,Role.Line,start+new Vector2(90,22));
+            foreach (var p in gun.People) Silence(p);
+            var truck=game.StageCheck(1,Role.Hauler,start).Leader;
+            truck.Facing=Vector2.left;
+            void Report()=>game.Desk(1).Contacts[gun.Leader.Key]=new Sighting(gun.Leader,game.Ticks,"Scout");
+            var wary=typeof(Person).GetField("wary",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic);
+            game.Tick();
+            Report();
+            Require(truck.Accept(game.Map,goal,truck.LastOrder) && truck.Walking && !(bool)wary.GetValue(truck),
+                "The truck did not set off on the short road");
+            bool round=false,turning=false;
+            for (int i=0;i<20 && !round;i++)
+            {
+                game.Tick();
+                turning|=truck.Turning;
+                round=(bool)wary.GetValue(truck);
+            }
+            Require(turning && round,$"A truck coming round to set off kept the road past a known gun: turning {turning}, road round {round}");
+        }
+
+        static void RoundAKnownWreck()
+        {
+            var game=new Skirmish(CheckTerrain.Flat());
+            var nav=game.Map.Routes;
+            var mid=game.Map.Size.Center;
+            // A wall with two ways through it, one straight ahead and one off to the side.
+            foreach (var (from,to) in new[]{ (-60f,-5f),(5f,35f),(45f,90f) })
+                nav.Stand(new Routes.Strip(mid+Vector2.up*(from+to)*.5f,Vector2.up,new Vector2((to-from)*.5f,1)));
+            var wreck=game.StageCheck(-1,Role.Hauler,mid).Leader;
+            wreck.Facing=Vector2.up;
+            foreach (var man in wreck.Team.People) man.Die(game.Map,game.Ticks);
+            var drivers=new[]{ (Role.Hauler,45f),(Role.Hauler,60f),(Role.Tank,75f) }
+                .Select(d=>game.StageCheck(1,d.Item1,mid+Vector2.left*d.Item2).Leader).ToArray();
+            // Their drivers take their seats.
+            game.Tick();
+            var steps=typeof(Person).GetField("steps",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic);
+            float Aside(Person driver,bool known)
+            {
+                var picture=game.Picture(1);
+                picture.Wrecks.Clear();
+                if (known) picture.Remember(wreck,game.Ticks);
+                Require(driver.Accept(game.Map,mid+Vector2.right*50,driver.LastOrder),$"No road for the {driver.Team.Role}");
+                return ((List<Vector2>)steps.GetValue(driver)).Max(p=>p.y-mid.y);
+            }
+            float unheard=Aside(drivers[0],false), told=Aside(drivers[1],true), tank=Aside(drivers[2],true);
+            Require(unheard<10 && told>30 && tank<10,
+                $"Roads past a wreck in the near gap went {unheard:F0} m aside unheard of, {told:F0} m known of, {tank:F0} m on tracks");
+        }
+
         public static void Run()
         {
+            TrackedThroughGoods();
+            GunWhileComingRound();
+            RoundAKnownWreck();
             // Cargo trucks share the dirt estimate but keep their own governed speed on the road.
             var cargo=Profile.Roster[(int)Role.Hauler];
             float dirt=VehicleLibrary.For(cargo,Faction.Union).GroundSpeed(false,0);

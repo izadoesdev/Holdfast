@@ -174,6 +174,21 @@ namespace Siltline
             return (fallback==default ? Map.Outward(side,at) : fallback).normalized;
         }
 
+        [LanLocal("The ground as a player knows it, for the move preview")] Battlefield.SurveyMask placing;
+        // Whether somebody at that place has a reported soldier in the open: in reach and in sight, with nothing on his side of
+        // the man that screens him. Only the ground this side knows counts, and nobody in a house is judged from outside.
+        internal bool GetsRound(in Sighting foe,Vector2 from,float reach,int side)
+        {
+            if (!foe.Stats.Human || foe.Airborne || foe.ByEar || foe.Post>=0 || Map.StructureAt(foe.Position)!=null ||
+                (from-foe.Position).sqrMagnitude>reach*reach ||
+                Person.Shielded(Map,foe.Position,null,foe.Action!=Sighting.Activity.Moving,from,side)) return false;
+            (placing??=new(Map)).Refresh(sides,side);
+            // Smoke stays as it was weighed here. Leaves shorten the view as they do for whoever stands there.
+            float sight=Map.SightLimit(Ticks,Laws.Eye.Reach(Map.SightShare(Ticks)))*Laws.OnKnee;
+            return Map.ClearSight(from,Laws.StandingEye,foe.Position,BodyHeight(Map,foe.Position,true,Stance.Crouch),survey:placing) &&
+                Battlefield.ThroughLeaves(placing.Leaves,false,(from-foe.Position).sqrMagnitude,ref sight);
+        }
+
         List<MovePlace> SupportPlaces(List<Group> units,Vector2 at,Vector2 heading=default)
         {
             var result=new List<MovePlace>();
@@ -218,6 +233,7 @@ namespace Siltline
                 only.Forecast(this,heading);
                 return heading;
             }
+            click=WithinReach(click);
 
             var mean=Vector2.zero;
             foreach (var p in formation) mean+=p.Unit.Position;
@@ -336,9 +352,11 @@ namespace Siltline
         // Reserve whole squads in selection order, even before the host has seen a single order.
         // While the front is still being drawn there is time for so many new roads in one picture. The others go by the
         // straight line until their turn comes. True once every ride was judged by its road.
-        internal bool PlanRides(List<MovePlace> places,int roads=int.MaxValue)
+        // Where nobody picked has a seat that helps, a carrier standing idle can be asked. Those asked are listed in lent.
+        internal bool PlanRides(List<MovePlace> places,int roads=int.MaxValue,List<MovePlace> lent=null)
         {
             bool all=true;
+            int borrowed=0;
             foreach (var stop in places)
             {
                 var v=stop.Unit;
@@ -349,29 +367,67 @@ namespace Siltline
             foreach (var post in places)
             {
                 var g=post.Unit;
-                if (!g.Stats.Human || post.Refusal!=null || g.Riding!=null || g.Boarding!=null) continue;
+                // A squad busy with a wounded man rides when it is told to, not as a way of moving it.
+                if (!g.Stats.Human || post.Refusal!=null || g.Riding!=null || g.Boarding!=null || !Commander.FitToRide(g)) continue;
                 if (!Map.Size.Inside(post.Point) || !Map.PassableGoal(MoveGoal(post.Point),Travel.Foot)) continue;
-                float march=Laws.MarchTime(g.Stats.Speed,Vector2.Distance(g.Position,post.Point),g.Tired), best=march;
-                foreach (var stop in places)
+                float Walk(float metres) => Laws.MarchTime(g.Stats.Speed,metres,g.Tired);
+                float march=Walk(Vector2.Distance(g.Position,post.Point)), best=march;
+                bool offered=false;
+                // Whether this carrier gets them there sooner than the walk, and than any asked before.
+                bool Beats(Group v,int riders,Vector2 own,bool asked)
                 {
-                    var v=stop.Unit;
-                    if (stop.FreeSeats<g.Present || BoardError(g,v,stop.FreeSeats)!=null) continue;
+                    offered=true;
                     // A ramp opening can overlap the approach. Keep walking inside that margin.
                     float limit=Mathf.Min(best,march-v.Stats.OpenTicks(v.Equipment)*Step);
-                    float Time(Vector2 door,bool byRoad) => v.RideTime(Map.Routes,Of(v.Side),stop.Riders+g.Present,v.Position,door,byRoad)+
-                        Laws.MarchTime(g.Stats.Speed,Vector2.Distance(g.Position,v.Position)+Vector2.Distance(door,post.Point),g.Tired);
+                    float Time(Vector2 door,bool byRoad,float legs) => v.RideTime(Map.Routes,Of(v.Side),riders+g.Present,v.Position,door,byRoad)+
+                        Walk(legs);
+                    float Straight(Vector2 door) => Vector2.Distance(g.Position,v.Position)+Vector2.Distance(door,post.Point);
                     // Ask for a place to stop and for the road only where a ride could win at all.
-                    if (Time(post.Point,false)>=limit) continue;
-                    var door=DoorStop(v,stop.Point,post.Point);
-                    float time=Time(door,false);
-                    if (time>=limit) continue;
+                    if (Time(post.Point,false,Straight(post.Point))>=limit) return false;
+                    var door=DoorStop(v,own,post.Point);
+                    float legs=Straight(door), time=Time(door,false,legs);
+                    // A driver nobody picked is not sent where reports put him in somebody's sights.
+                    if (time>=limit || asked && !QuietWay(v,door)) return false;
+                    all&=Map.Routes.TryWalk(g.Position,v.Position,ref roads,out float there) &
+                        Map.Routes.TryWalk(door,post.Point,ref roads,out float after);
+                    legs=there+after;
                     bool known=Map.Routes.KnowsRoad(v.Position,door,v.Vehicle);
-                    if (known || roads>0) time=Time(door,true);
-                    else all=false;
+                    if (known || roads>0) time=Time(door,true,legs);
+                    else { all=false; time=Time(door,false,legs); }
                     if (!known) --roads;
-                    if (time>=limit) continue;
+                    if (time>=limit) return false;
                     best=time;
-                    post.Ride=stop;
+                    return true;
+                }
+                bool Seated(MovePlace stop) => stop.FreeSeats>=g.Present && BoardError(g,stop.Unit,stop.FreeSeats)==null;
+                void Choose()
+                {
+                    foreach (var stop in places)
+                        if (Seated(stop) && Beats(stop.Unit,stop.Riders,stop.Point,false)) post.Ride=stop;
+                    if (post.Ride!=null || lent==null) return;
+                    for (int i=0;i<borrowed;i++)
+                        if (Seated(lent[i]) && Beats(lent[i].Unit,lent[i].Riders,lent[i].Point,true)) post.Ride=lent[i];
+                    if (post.Ride!=null) return;
+                    Group idle=null;
+                    foreach (var v in Desk(g.Side).Units)
+                        if (Idle(v) && !Listed(places,v,places.Count) && !Listed(lent,v,borrowed) && BoardError(g,v)==null &&
+                            Beats(v,0,post.Point,true)) idle=v;
+                    if (idle==null) return;
+                    if (borrowed==lent.Count) lent.Add(new MovePlace());
+                    var asked=post.Ride=lent[borrowed++];
+                    (asked.Unit,asked.Point,asked.Riders,asked.FreeSeats)=(idle,DoorStop(idle,post.Point,post.Point),0,idle.Seats-SeatsTaken(idle));
+                }
+                Choose();
+                // The straight line goes through water and walls. The road is looked for only when the line turns every ride
+                // down: it is a long search, and it can only make the walk longer.
+                if (post.Ride==null && offered)
+                {
+                    all&=Map.Routes.TryWalk(g.Position,post.Point,ref roads,out float metres);
+                    if (Walk(metres)>march)
+                    {
+                        march=best=Walk(metres);
+                        Choose();
+                    }
                 }
                 if (post.Ride!=null)
                 {
@@ -379,7 +435,56 @@ namespace Siltline
                     post.Ride.Riders+=g.Present;
                 }
             }
+            if (lent==null) return all;
+            lent.RemoveRange(borrowed,lent.Count-borrowed);
+            // One place to let out everybody it carries, so that it has nowhere further to drive afterwards.
+            foreach (var stop in lent)
+            {
+                Vector2 middle=default;
+                int squads=0;
+                foreach (var post in places)
+                    if (post.Ride==stop) { middle+=post.Point; squads++; }
+                stop.Point=DoorStop(stop.Unit,stop.Point,middle/squads);
+            }
             return all;
+
+            static bool Listed(List<MovePlace> list,Group v,int count)
+            {
+                for (int i=0;i<count;i++)
+                    if (list[i].Unit==v) return true;
+                return false;
+            }
+        }
+
+        // Standing with nothing to do and nobody aboard or coming, so it can be asked for a ride without being picked.
+        bool Idle(Group v)
+        {
+            if (v.Seats==0 || v.Stats.Helicopter || v.Stats.Travel!=Travel.Wheel || v.Role==Role.Ambulance || Evacuating(v) || !v.Ready ||
+                v.Party>=0 || v.Damaged || v.Pending || v.Reserved || v.Posted || v.OnMission || v.Busy || v.EnRoute || v.Contact ||
+                v.UnderFire || v.FireFrom!=0 || v.PinnedDown || v.HasPassengers) return false;
+            var team=Team(v);
+            // Nor one handing over ammunition, on its way out of the yard, or with somebody at its wheel or gun.
+            if (team.SuppressArea.HasValue || team.ForcedTarget.HasValue || Ticks<team.TransferUntil || team.InboundOrder ||
+                team.Leader.AtGunControls) return false;
+            // A gun that stands in a town, or that a squad is marching beside, has a job.
+            if (v.Stats.DirectArmor && Rules.Towns)
+                foreach (var town in Towns)
+                    if (town.Contains(v.Position)) return false;
+            foreach (var squad in Desk(v.Side).Units)
+                if (squad!=v && squad.EnRoute && squad.Details.Escort==v.Id+1) return false;
+            return true;
+        }
+
+        // The lines traced for a ride the player is asking about are kept apart from the army's own, like a picture's.
+        [LanLocal("Reads one side's reports for a ride somebody is asking about")] KnownFire askedFire;
+        [LanLocal("Whose reports those are")] int askedSide;
+
+        bool QuietWay(Group v,Vector2 door)
+        {
+            if (askedFire==null || askedSide!=v.Side) (askedFire,askedSide)=(new(Map,Of(v.Side),Desk(v.Side),sides),v.Side);
+            var seen=v.Reports[0];
+            var fire=askedFire.For(v.Stats,v.Equipment,seen.Injuries,seen.Crew.CabHits,default,v.Position,door,unit:v.Id);
+            return fire==null || !fire.Exposed(door) && fire.Quiet(v.Position,door);
         }
 
         // Whoever gets there first takes the place further on. Parked in front of it he would shut the others out.
@@ -701,6 +806,30 @@ namespace Siltline
             if (best==float.NegativeInfinity) place.Refusal="No clear approach";
         }
 
+        // The pointer rests in one place for many pictures, and the search out there is long.
+        [LanLocal("Kept for the order preview; the order itself carries the places")]
+        (Vector2 from,Vector2 click,int ground,Vector2 near) beyond;
+
+        // Clicked far beyond water or wire that none of them can pass, the whole formation goes as near as the ground allows.
+        // The search for places goes some 25 m round the click, so only ground half as near leaves room for every one of them.
+        Vector2 WithinReach(Vector2 click)
+        {
+            var nav=Map.Routes;
+            Group first=null;
+            foreach (var place in formation)
+            {
+                var u=place.Unit;
+                if (u.Stats.Helicopter) return click;
+                if (nav.NearestReachable(u.Position,click,u.Stats.Travel,out _,12)) return click;
+                first??=u;
+            }
+            if (first==null) return click;
+            int ground=nav.RevisionOf(first.Stats.Travel);
+            if (beyond.from!=first.Position || beyond.click!=click || beyond.ground!=ground)
+                beyond=(first.Position,click,ground,nav.NearestReachable(first.Position,click,first.Stats.Travel,out var near,nav.WholeMap) ? near : click);
+            return beyond.near;
+        }
+
         // Another of ours stands there, is on his way there or has been given the place with this click.
         bool PlaceTaken(Group unit,Vector2 at,Vector2 front,bool others=true) =>
             Taken(Team(unit),new Routes.Strip(at,front,unit.Stats.Human ? Vector2.zero : Routes.WreckSize(unit)),formation,others);
@@ -941,7 +1070,8 @@ namespace Siltline
             for (int i=-2;i<=2;i++)
             {
                 var far=at+front*26+across*(7*i);
-                if (!map.Size.Inside(far) || !map.ClearSight(at,eye,far,1.4f,survey:survey,smoke:false)) continue;
+                if (!map.Size.Inside(far) || !map.ClearSight(at,eye,far,1.4f,survey:survey,smoke:false,
+                    reach:Laws.Eye.Clear*Laws.OnKnee)) continue;
                 ++lanes;
                 if (map.OnRoad(far)) ++roads;
             }
@@ -1067,7 +1197,7 @@ namespace Siltline
             Battlefield.SurveyMask survey,Vector2 arrival=default)
         {
             if (unit.Stats.Human)
-                return house==null ? PlacesAt(unit,point,places,cover,arrival,survey:survey) : PlacesIn(unit,house,places,cover);
+                return house==null ? PlacesAt(unit,point,places,cover,arrival,survey:survey) : PlacesIn(unit,house,places,cover,arrival);
             places.Clear();
             cover.Clear();
             point=MoveGoal(point);
@@ -1096,7 +1226,7 @@ namespace Siltline
             if (!Map.PassableGoal(at,Travel.Foot)) return false;
             var team=Team(g);
             var posts=NearbyPosts(g,at,out var host,company);
-            if (host!=null) return PlacesIn(g,host,places,threats);
+            if (host!=null) return PlacesIn(g,host,places,threats,arrival);
             if (posts==null) at=Alongside(team,at);
             else if (arrival==default) arrival=PostFront(g,posts[0]);
             arrival=arrival.normalized;
@@ -1139,7 +1269,7 @@ namespace Siltline
         }
 
         // The same for Garrison(g,house): everyone's window, or the ground by the door for those it has no room for.
-        internal bool PlacesIn(Group g,Structure house,List<Place> places,List<Sighting> threats)
+        internal bool PlacesIn(Group g,Structure house,List<Place> places,List<Sighting> threats,Vector2 toward=default)
         {
             places.Clear();
             threats.Clear();
@@ -1158,7 +1288,7 @@ namespace Siltline
             choosing.Sort((a,b)=>Turn(a).CompareTo(Turn(b)));
             Span<Person> men=choosing.ToArray();
             Span<int> posts=stackalloc int[men.Length];
-            house.PlanPosts(men,Map,posts);
+            house.PlanPosts(men,Map,posts,toward.normalized);
             for (int i=0;i<men.Length;i++)
                 places.Add(posts[i]<0 ? new Place(men[i].Slot,house.Door,PlaceKind.Open,-1,0) : new Place(men[i].Slot,
                     house.Post(posts[i]),house.IsRoof(posts[i]) ? PlaceKind.Roof : PlaceKind.Window,posts[i],(byte)walls));

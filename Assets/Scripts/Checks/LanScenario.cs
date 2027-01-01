@@ -138,12 +138,14 @@ namespace Siltline
                 var match=game;
                 // One vote starts the check without stopping the clock. The host and
                 // second guest withhold the remaining votes until they see recovery.
+                // Against each other the checkpoint is a proposed pause. Friends would pause at once, so theirs is a speed.
                 if (seat==1)
                 {
                     yield return Until(()=>lan.Confirmed>=100,"running at 4x");
-                    field.Act(Action.Pause);
+                    if (versus) field.Act(Action.Pause);
+                    else field.Act(Action.Speed,2);
                 }
-                yield return Until(()=>lan.VotingOnPause,"checkpoint proposal");
+                yield return Until(()=>lan.VoteId!=0 && lan.VotingOnPause==versus,"checkpoint proposal");
                 if (host)
                 {
                     yield return Until(()=>lan.GuestBehind,"guest lag");
@@ -176,9 +178,15 @@ namespace Siltline
                 }
                 if (host || seat==2)
                 {
-                    Verify(!lan.Paused && lan.VotingOnPause && lan.VoteNeeded==3,
+                    Verify(!lan.Paused && lan.VoteId!=0 && lan.VoteNeeded==3,
                         $"recovery tick {match.Ticks}, pending {lan.PendingTicks}, paused {lan.Paused}, vote {lan.VoteId}, needed {lan.VoteNeeded}");
-                    field.Act(Action.VoteYes,lan.VoteId);
+                    // Two of four against end the speed vote.
+                    field.Act(versus ? Action.VoteYes : Action.VoteNo,lan.VoteId);
+                }
+                if (!versus && host)
+                {
+                    yield return Until(()=>lan.VoteId==0,"speed voted down");
+                    field.Act(Action.Pause);
                 }
                 if (!lan.Paused) yield return Until(()=>lan.Paused,"recovery checkpoint");
                 int at=match.Ticks;
@@ -476,6 +484,10 @@ namespace Siltline
                 yield return Until(()=>AllSeated() && !field.CampWaits,"guest waiting",180);
                 Verify(lan.StartBlocker!=null && !lan.Seats[1].Ready && !hud.HasPanelControl(Action.LanStart,0),"premature start");
                 shot("Waiting");
+                field.Act(Action.Back);
+                Verify(field.Menu==Panel.Leave && lan.Lobby,"the host closed a lobby with a guest in it without asking");
+                field.Act(Action.Back);
+                Verify(field.Menu==Panel.Lan && lan.Lobby,"cancel did not return to the lobby");
                 yield return ActFor(Action.Stock,500);
                 shot("Changed");
                 yield return Until(()=>!lan.Seats[1].Connected,"guest leaving");
@@ -817,17 +829,10 @@ namespace Siltline
 
             IEnumerator AgreedPause(Skirmish game)
             {
+                // Friends on one side stop the clock alone.
                 if (!host) field.Act(Action.Pause);
-                else
-                {
-                    yield return Until(()=>lan.VoteId!=0 || field.Paused,"guest pause request");
-                    Verify(!field.Paused && lan.VoteYes==1 && lan.VoteNeeded==2,"guest stopped the clock alone");
-                    Canvas.ForceUpdateCanvases();
-                    int vote=lan.VoteId;
-                    Verify(hud.HasPanelControl(Action.VoteNo,vote),"missing No button");
-                    yield return Click(hud.ControlCenter(Action.VoteYes,vote));
-                }
-                yield return Until(()=>field.Paused && lan.VoteId==0,"agreed pause");
+                yield return Until(()=>field.Paused,"a friend's pause");
+                Verify(lan.VoteId==0,"a friend's pause asked for a vote");
                 int pausedAt=game.Ticks;
                 for (int i=0;i<6;i++) yield return null;
                 Verify(game.Ticks==pausedAt,"battle advanced during shared pause");
@@ -840,7 +845,10 @@ namespace Siltline
                 int pausedAt=game.Ticks;
                 yield return Until(()=>lan.VoteId!=0 || !field.Paused,"guest resume request");
                 Verify(field.Paused && game.Ticks==pausedAt,"guest resumed alone");
-                field.Act(Action.VoteYes,lan.VoteId);
+                Canvas.ForceUpdateCanvases();
+                int vote=lan.VoteId;
+                Verify(hud.HasPanelControl(Action.VoteNo,vote),"missing No button");
+                yield return Click(hud.ControlCenter(Action.VoteYes,vote));
                 var camera=SteadyField();
                 yield return ActFor(Action.Menu);
                 Canvas.ForceUpdateCanvases();
@@ -859,20 +867,20 @@ namespace Siltline
             {
                 // While paused, a refusal and a retry must resolve without advancing a tick.
                 field.Act(Action.Rally);
-                var previous=field.Marker;
                 field.PlaceRally(new Vector2(-1,-1));
-                Verify(field.Mode==Tool.Rally && field.TargetPending && field.Marker==previous,"premature rally confirmation");
+                var clicked=game.Map.Size.Clamp(new Vector2(-1,-1));
+                Verify(field.Mode==Tool.Rally && field.TargetPending && field.Marker==clicked,"no mark at the click");
                 var refused=field.TargetRequest;
                 var independent=field.Order(new(Request.ClearRally));
                 Verify(independent.Pending && independent.Reply!=refused,"two gestures shared a host reply");
                 yield return Until(()=>!field.TargetPending && !independent.Pending,"refused rally and accepted clear");
                 Verify(refused.Accepted==0 && independent.Reply.Accepted==1,"host replies went to the wrong gesture");
-                Verify(field.Mode==Tool.Rally && !game.HasRally && field.Marker==previous,"refusal lost the aiming tool");
+                Verify(field.Mode==Tool.Rally && !game.HasRally,"refusal lost the aiming tool");
                 var point=game.OwnGroups[1].Position;
                 field.PlaceRally(point);
                 var sent=field.TargetRequest;
                 field.PlaceRally(game.Towns[0].Center);
-                Verify(field.TargetPending && sent==field.TargetRequest && field.Marker==previous,"duplicate rally submission");
+                Verify(field.TargetPending && sent==field.TargetRequest && field.Marker==game.Map.Size.Clamp(point),"duplicate rally submission");
                 yield return Until(()=>!field.TargetPending,"accepted rally");
                 Verify(field.Mode==Tool.Select && game.HasRally && field.Marker==game.Rally,"missing rally confirmation");
                 field.Act(Action.Pause);
@@ -896,7 +904,7 @@ namespace Siltline
                 yield return Until(()=>game.Inbound.Deliveries>0,"opening delivery");
                 if (!host) Require(field.Order(BattleOrder.Recruit(Profile.Roster[(int)Role.Line],game.Own.Depot)).Error);
                 yield return Until(()=>game.Company.Serials[(int)Role.Line]>initial,"shared volunteer squad",90);
-                yield return Until(()=>field.Menu==Panel.Report,"final report",Math.Max(180,siege*60));
+                yield return Until(()=>field.Menu==Panel.Report && !field.Holding,"final report",Math.Max(180,siege*60));
                 Verify(game.Winner!=0 && lan.Active,"lost LAN before the report");
                 Debug.Log($"LAN {role} full battle {game.Ticks} ticks, winner {game.Winner}, hash {game.LanFingerprint():X8}");
                 if (look=="near")

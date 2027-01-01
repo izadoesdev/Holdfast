@@ -35,6 +35,8 @@ namespace Siltline
                 InputSystem.QueueStateEvent(mouse,state.WithButton(LowLevel.MouseButton.Right));
                 yield return null;
                 SendKeys();
+                // A house is taken when the button comes up: let go where it was pressed, as a click does.
+                yield return PointFor(at);
                 yield return PointFor(new Vector2(1090,50));
             }
             float before=game.Supplies;
@@ -439,7 +441,10 @@ namespace Siltline
                 yield return Pause();
                 yield return ClickWall();
                 Expect("Behind the last squad comes the house",true,mates[1]);
-                yield return Escape();
+                yield return Click(Action.HoldFire);
+                Require(field.House==null ? null : "An order on the strip only shut the house panel");
+                // Only a squad that got the order shows this button, and it puts the squad back.
+                yield return Click(Action.FireAtWill);
 
                 yield return Nobody();
                 yield return PointFor(Wall(house),frames:20);

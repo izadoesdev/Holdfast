@@ -93,6 +93,19 @@ namespace Siltline.Editor
                     game.Company.Personnel==staff+Blueprint.Of(Works.Depot).ConversionStaff,"lost the building or staff of a converted depot");
             }
             Require(Same(),"different converted depot removal");
+            var spot=host.Map.Size.Center+Vector2.up*48;
+            foreach (var type in new[]{ Works.Clinic,Works.Relay,Works.Bunkhouse })
+            {
+                spot+=Vector2.right*24;
+                foreach (var game in new[]{host,peer}) game.Complete(new Assignment { Type=type,Side=1,Start=spot,End=spot });
+                var service=host.Company.Sites[^1];
+                int staff=host.Company.Personnel;
+                var order=new BattleOrder(Request.TakeDown){Site=service};
+                var copy=Transfer(host,peer,order);
+                Require(order.Apply(host).Ok && copy.Apply(peer).Ok && Same() && service.Gone &&
+                    host.Company.Personnel==staff+Blueprint.Of(type).Staff && host.Map.Routes.Free(spot,Travel.Foot),
+                    "could not take down "+type);
+            }
         }
 
         static void RaidOrders()
@@ -685,9 +698,28 @@ namespace Siltline.Editor
                 a.Mines.Ticket(clearing,FieldOp.Clear,point)==0,"spent alarm retained the crew or blocked a fresh survey");
         }
 
+        // Refused orders are neither saved nor sent, so none may leave a trace: a helicopter keeps the stops waiting in line.
+        static void RefusedFlight()
+        {
+            var game=new Skirmish(CheckTerrain.Flat(),new MatchRules(BattleMode.Conquest,versus:true),17);
+            var at=game.Map.Size.Center;
+            var craft=game.Stage(1,Role.BlackHawk,at).group;
+            Require(game.FlyOrder(craft,FlightAct.Move,at+Vector2.right*90,default,null,null,false)==null &&
+                game.FlyOrder(craft,FlightAct.Move,at+Vector2.up*90,default,null,null,true)==null &&
+                game.FlyOrder(craft,FlightAct.Return,at,default,null,null,true)==null && game.Stops(craft).Count==2,
+                "no stops waiting behind the flight");
+            foreach (var act in new[]{ FlightAct.Attack,FlightAct.Ropes })
+            {
+                var order=new BattleOrder(Request.Fly,craft,(int)act) { Point=at+Vector2.up*40,Heading=at,Ticket=act==FlightAct.Attack ? 9999 : 0 };
+                ulong before=game.StateHash();
+                Require(!order.Apply(game).Ok && game.StateHash()==before && game.Stops(craft).Count==2,"a refused "+act+" left a trace");
+            }
+        }
+
         static void Transport()
         {
             TownDrag();
+            RefusedFlight();
             WaitForRiders();
             RedirectRiders();
             DropOff();
@@ -885,6 +917,8 @@ namespace Siltline.Editor
                         "passengers left cover before the truck stopped");
                 return first.Riding==truck;
             },"moving pickup after release from supply");
+            Until(()=>(driver.Position-(road+Vector2.right*30)).sqrMagnitude<4*4 && !truck.ActiveOrder,
+                "the truck forgot its drive when it stopped for them");
             Until(()=>!truck.Holding && !teams[truck.Id].Holding,"driver released after last pickup");
             Require(truck.HasPassengers && truck.Activity.Contains("aboard"),"loaded truck reported idle");
             Order(new(Request.Unload,truck));
@@ -927,12 +961,11 @@ namespace Siltline.Editor
                 medics.Leader.Assist(game.Map,patient,tick:game.Ticks);
                 Require(patient.Helper==medics.Leader,"medic did not start treatment during pickup");
             }
-            Until(()=>aid.Boarding==null && teams[aid.Id].LastReceived==aid.Issued,"pickup interrupted by treatment");
-            Require(teams[aid.Id].People[1].Helper==teams[aid.Id].Leader && a.SeatsReserved(carrier)==0,
-                "a late boarding order released a patient or kept the seats");
-            Until(()=>!aid.Pending,"answer to the pickup");
-            Require(aid.AllowsDispatch,"a pickup called off for a casualty left the medics held in place");
-            Until(()=>!carrier.Holding && !carrier.HasPassengers,"driver released after cancelled pickup");
+            Until(()=>teams[aid.Id].LastReceived==aid.Issued,"pickup heard during treatment");
+            Require(teams[aid.Id].People[1].Helper==teams[aid.Id].Leader && aid.Boarding==carrier,
+                "a late boarding order released a patient or gave up the seats");
+            Until(()=>aid.Riding==carrier,"boarding once the man was seen to");
+            Until(()=>!carrier.Holding,"driver released after the pickup");
         }
 
         static string TownDrag()
@@ -1019,6 +1052,18 @@ namespace Siltline.Editor
                 Require(game.Wait(()=>truck.Position!=park,30) && truck.Destination==stop && team.Carrier==null,
                     "a cancelled pickup held the truck");
             }
+
+            // Called to while it drives to let one squad out, it stops for the other and then goes on to do it.
+            var drive=flat.Duel(seed:17);
+            var (lorry,wagon)=drive.Stage(1,Role.Hauler,park);
+            var (riders,first)=drive.Stage(1,Role.Line,park-Vector2.right*16);
+            var (walkers,second)=drive.Stage(1,Role.Line,park+Vector2.right*36+Vector2.up*16);
+            Require(drive.Board(first,wagon)==null && drive.Wait(()=>riders.Riding==lorry,60) &&
+                drive.DropOff(wagon,new(){first},stop+Vector2.right*40,stop+Vector2.right*60,null,false)==null &&
+                drive.Wait(()=>lorry.Leader.Velocity.sqrMagnitude>1,30) && drive.Board(second,wagon)==null &&
+                drive.Wait(()=>walkers.Riding==lorry,90) && riders.Riding==lorry &&
+                drive.Wait(()=>riders.Carrier==null && (lorry.Position-(stop+Vector2.right*40)).sqrMagnitude<4*4,90) &&
+                walkers.Riding==lorry,"the truck forgot its drop when it stopped for more");
 
             var pair=flat.Duel(seed:17);
             var (_,bus)=pair.Stage(1,Role.Hauler,park);
@@ -1766,7 +1811,7 @@ namespace Siltline.Editor
             Send(task);
             Require(pilots.DronePoint==launch && pilots.DroneTask==Patrol.Hover,"patrol teleported or lost hover");
             var bad=task;
-            bad.Point=station+Vector2.right*(VehicleLibrary.DroneLink+5);
+            bad.Point=new Vector2(-1,station.y);
             Send(bad,false);
             Advance(1);
             Require(Vector2.Distance(launch,pilots.DronePoint)<=VehicleLibrary.DroneNormalSpeed*Skirmish.Step+.001f,
@@ -2649,7 +2694,7 @@ namespace Siltline.Editor
             Ignore<OrderDetails>("Place Watch"); // Wording for the reply and the map.
             Ignore<Group>("Stats"); // Fixed profile.
             Ignore<Group>("privateReports SpareReports"); // Ownership and buffer reuse.
-            Ignore<Group>("ReceivedAt Course CourseRevision CourseReview CourseCost Feedback GarrisonName CaptionAt ArrivalReported IncomingAt prefix subject activity"); // Link display, map lines and captions.
+            Ignore<Group>("ReceivedAt Course CourseRevision CourseReview CourseCost CourseFire Feedback GarrisonName CaptionAt ArrivalReported IncomingAt prefix subject activity"); // Link display, map lines and captions.
             Ignore<Group>("Service fallen"); // After-action records.
             Ignore<Force>("Enlisted mineCells"); // Call numbering and spatial index of MarkedFields.
             Ignore<Force>("Known"); // Sight lines and tables worked out from the desk's own reports.
@@ -2679,7 +2724,7 @@ namespace Siltline.Editor
             Ignore<Commander>("HeldGround Hulls DropClear"); // Bound from the match before each review.
             Ignore<Commander>("decision hostile approachesOnMap sampled indexedBuildings"); // Cached map queries.
             Ignore<Commander>("barrages"); // Recomputable shots on the fixed survey.
-            Ignore<Commander>("Orders captions Attacks"); // Already issued orders and debrief.
+            Ignore<Commander>("Orders Ambushes captions Attacks"); // Already issued orders and debrief.
             Ignore<Commander>("claimed roster placing fortifying"); // Cleared before planning or construction.
             Ignore<Commander>("fieldPatients fieldShortages requests responders assigned available answering armour posted hunters escorted escortDelays duelDelays escortRoad homeward"); // Rebuilt at each relevant review.
             Ignore<Commander>("activeGuns firingLines raidTargets retreatClouds mortarWarnings watchPosts skyPosts"); // Candidate lists for one decision.
@@ -2721,7 +2766,7 @@ namespace Siltline.Editor
             Left(17,"AssaultPlan MatchRules Routes+Pieces");
             Left(19,"DeliverySchedule");
             Left(24,"KnownFire");
-            Left(26,"Town");
+            Left(25,"Town");
             Left(30,"Routes+Frontier");
             Left(31,"RollCall");
             Left(38,"Shot");
@@ -2859,11 +2904,11 @@ namespace Siltline.Editor
                 new List<VehicleClaim> { new() { Squad=group,Hull=hull.Leader } },
                 new List<Skirmish.PhoneLine> { new(new(home),new(house)) }, new Skirmish.PhoneEnd(pad),
                 new HashSet<int> { 0,game.Sections(1)[0].Leader.Key }, new Dictionary<int,int> { [0]=40 },
-                new Dictionary<int,Vector2> { [0]=at }, new Dictionary<int,(Vector2,float)> { [0]=(at,40) },
+                new Dictionary<int,Vector2> { [0]=at }, new Dictionary<int,(Vector2,float)> { [0]=(at,40) }, new Dictionary<Vector2,(int,bool)> { [at]=(40,true) },
                 new Dictionary<int,Sighting> { [0]=report },
                 new Dictionary<Works,(Vector2,int)> { [Works.Trench]=(at,40) },
                 new Commander.Errand { tick=1 }, (at,40), (1,2f,3,4,5),
-                new List<Sighting> { report }, new List<(int,int)> { (1,40) },
+                new List<Sighting> { report }, new List<(int,int)> { (1,40) }, new List<(int,int,int)> { (1,2,40) },
                 (home,at), (at,at), (3,4), (3,4,5), (true,at), (at.World(2),at.World(1),40), (0,0,0,false,true),
                 (0,0,3,home,""), (scout.LastOrder,2,at), (other,2),
                 new Queue<(int,int,Vector2[])>(new[] { (1,2,new[] { at }) }),
@@ -3374,16 +3419,33 @@ namespace Siltline.Editor
             samples[live]=grenades;
             Probe(game);
 
-            var opening=StateField(typeof(MatchRules),nameof(MatchRules.PreviousOpening));
-            object changedRules=game.Rules;
-            opening.SetValue(changedRules,vale.towns.Length/2);
-            var rules=game.Rules;
-            uint originalHash=game.LanFingerprint();
-            Set(game,nameof(Skirmish.Rules),changedRules);
-            Require(game.LanFingerprint()!=originalHash,"opening history missing from LAN state");
-            Set(game,nameof(Skirmish.Rules),rules);
-            Require(game.LanFingerprint()==originalHash,"opening history did not restore");
-            covered.Add(opening);
+            void CheckRule(string name,object value)
+            {
+                var field=StateField(typeof(MatchRules),name);
+                var rules=game.Rules;
+                object changed=rules;
+                field.SetValue(changed,value);
+                uint originalHash=game.LanFingerprint();
+                Set(game,nameof(Skirmish.Rules),changed);
+                Require(game.LanFingerprint()!=originalHash,name+" missing from LAN state");
+                Set(game,nameof(Skirmish.Rules),rules);
+                Require(game.LanFingerprint()==originalHash,name+" did not restore");
+                covered.Add(field);
+            }
+            CheckRule(nameof(MatchRules.PreviousOpening),vale.towns.Length/2);
+            CheckRule(nameof(MatchRules.Guided),!game.Rules.Guided);
+            CheckRule(nameof(MatchRules.Sky),Sky.Clear);
+            foreach (string name in new[] { nameof(Town.FriendlyGround),nameof(Town.EnemyGround) })
+            {
+                var field=StateField(typeof(Town),name);
+                var town=game.Towns[0];
+                var before=field.GetValue(town);
+                uint originalHash=game.LanFingerprint();
+                field.SetValue(town,(int)before^1);
+                Require(game.LanFingerprint()!=originalHash,name+" missing from LAN state");
+                field.SetValue(town,before);
+                covered.Add(field);
+            }
 
             var gun=desk.Units[tube.Id];
             var original=gun.People[0];
@@ -3403,6 +3465,7 @@ namespace Siltline.Editor
             CheckReport(nameof(PersonReport.OutOfReach),!original.OutOfReach);
             CheckReport(nameof(PersonReport.Covers),!original.Covers);
             CheckReport(nameof(PersonReport.Dashes),!original.Dashes);
+            CheckReport(nameof(PersonReport.Aside),original.Aside==OwnStep.None ? OwnStep.Trench : OwnStep.None);
 
             foreach (string name in new[]{"waiting","moving"})
             {
@@ -3412,6 +3475,15 @@ namespace Siltline.Editor
                 var before=game.LanFingerprint();
                 routes.Enqueue(man,1,game.Map,underWay:name=="moving");
                 Require(game.LanFingerprint()!=before,name+" route not fingerprinted");
+                var looking=Field(routes,name=="moving" ? "review" : "foot").GetValue(routes);
+                var paused=Field(looking,"Paused"); var guided=Field(looking,"Guided");
+                var (wasPaused,wasGuided)=((bool)paused.GetValue(looking),(bool)guided.GetValue(looking));
+                paused.SetValue(looking,true);
+                var steered=game.LanFingerprint();
+                guided.SetValue(looking,!wasGuided);
+                Require(game.LanFingerprint()!=steered,"missed whether a paused search is steered");
+                paused.SetValue(looking,wasPaused); guided.SetValue(looking,wasGuided);
+                covered.Add(guided);
                 for (int i=1;i<queue.Count;i++) queue.Enqueue(queue.Dequeue());
                 var ordinary=game.LanFingerprint();
                 if (name=="moving")
@@ -3680,6 +3752,9 @@ namespace Siltline.Editor
             for (int i=0;i<900;i++)
             {
                 a.UpdateCourse(squad);
+                // Only one peer asks for the way to the ground under the pointer.
+                a.Entering(squad,null,start+Vector2.right*(i/100*6));
+                a.UpdateCourses(selected);
                 a.VisibleEnemies(.25f,visible);
                 a.FriendlyMotion(squad,0,.75f);
                 if (i%7==0)

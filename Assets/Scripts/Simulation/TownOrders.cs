@@ -410,6 +410,28 @@ namespace Siltline
             // A launcher still has to get within range of the reported gun.
             (LauncherReady(g) ? index==reportedTown : picture.Swept(towns[index].BlockCenter(block)));
 
+        // The sides of a town that squads on their way in were bled from, and when. Not operations of its own: the
+        // after-battle page reads those.
+        readonly List<(int town,int side,int at)> bled=new();
+
+        void NoteBloodied(Group g)
+        {
+            if (!g.EnRoute || Incoming(g) is not { town:>=0 and int town }) return;
+            int side=Sector(towns[town].Center,g.Position);
+            bled.RemoveAll(b=>b.town==town && b.side==side);
+            bled.Add((town,side,now));
+        }
+
+        // What that costs a way in from there: as much as a failed attack on that side, and fading the same.
+        float Bled(int town,Vector2 at)
+        {
+            int side=Sector(towns[town].Center,at);
+            float cost=0;
+            foreach (var b in bled)
+                if (b.town==town && Mathf.Abs(b.side-side)<=1) cost+=1.3f*Mathf.Clamp01(1-(now-b.at)/12000f);
+            return cost;
+        }
+
         // One wide leg, then a screened position inside scoring range. Use the
         // same terrain and fire estimates as a flank without changing the attack plan.
         Vector2? TownFlank(Group g,int index,int block,Vector2 from,Vector2? failed=null)
@@ -450,7 +472,7 @@ namespace Siltline
                 var mid=vehicle==null ? Vector2.Lerp(from,at,.5f) :
                     Vector2.MoveTowards(at,from,Mathf.Max(0,map.SightLimit(now,vehicle.Reach)-g.ATWeapon.Range));
                 float score=-(picture.Danger(at)+picture.Danger(mid))*25-Mathf.Abs(angle)*.12f;
-                if (wide) score-=Vector2.Distance(at,center)*.2f;
+                if (wide) score-=Vector2.Distance(at,center)*.2f+25*Bled(index,at);
                 if (score+60<=best) continue;
                 float cover=vehicle!=null ? FlankCover(threat,at,armour:vehicle) : FlankCover(threat,at,house,window);
                 if (score+10*(cover+3)<=best) continue;
@@ -486,6 +508,17 @@ namespace Siltline
             string reason=town.Owner==own.Alliance ? "Reinforce town" : town.Owner!=0 ? "Retake town" : "Secure town";
             var from=Departure(g);
             bool defended=Defended(g,index,block);
+            // Squads go into a defended town together. It finishes its way to the edge, and waits there.
+            if (!station.HasValue && defended && town.Owner!=own.Alliance && AwaitsPartner(g,index,from))
+            {
+                if (g.EnRoute && !town.Contains(g.Destination) && !picture.ArmourCovers(g.Destination)) return true;
+                if (!g.EnRoute)
+                {
+                    if (g.Garrison<0 && g.Task!=WaitForOthers)
+                        QueueTask(g,new Direction(g.Id,g.Position,WaitForOthers,front:(town.Center-g.Position).normalized),town:index,block:block,waiting:true);
+                    return true;
+                }
+            }
             // From close by, go straight into a house of the quarter. A squad that stops at the corner
             // first is still in the street when the other side turns up, or in view of its windows.
             if (!station.HasValue && g.Stats.CanCapture && (!defended || index!=reportedTown || !LauncherReady(g)) &&
@@ -519,6 +552,33 @@ namespace Siltline
             if (!g.EnRoute && goal==from) return false;
             if (!AtOrHeadingTo(g,goal)) QueueTask(g,new Direction(g.Id,goal,reason),town:index,block:block,waiting:waiting);
             return true;
+        }
+
+        const string WaitForOthers="Wait for the others";
+
+        // Whether another squad bound for this town is still on its way up, far enough behind to be worth waiting for. Only
+        // at the town's edge and out of their guns, only while it gets on, and never with a fight going on for one of ours.
+        bool AwaitsPartner(Group g,int index,Vector2 from)
+        {
+            var town=towns[index];
+            if (!g.Stats.CanCapture || LauncherReady(g) || Engaged(g) || town.Contains(from) ||
+                (from-town.Center).sqrMagnitude>Laws.Square(Town.SearchRadius+40) || picture.UnderGuns(from)) return false;
+            // Closer behind than this they arrive as one.
+            float mine=Walk(g,from,town.Center)+5;
+            bool coming=false;
+            foreach (var other in desk.Units)
+            {
+                if (other==g || !other.Ready) continue;
+                bool bound=IncomingTown(other)==index;
+                // A fight in the town, on the way to it or beside the one waiting, whoever of ours is in it.
+                if (!bound && !town.Contains(other.Position) &&
+                    (other.Position-g.Position).sqrMagnitude>=Person.RifleRange*Person.RifleRange) continue;
+                if (Engaged(other)) return false;
+                coming|=bound && other.Stats.CanCapture && !town.Contains(other.Position) && other.Riding==null && !LauncherReady(other) &&
+                    (other.Pending || Advancing(other,index) || Notes(other).Last is { waiting:true }) &&
+                    Walk(other,other.Position,town.Center)>mine;
+            }
+            return coming;
         }
 
         bool OpenStation(Vector2 point,Vector2? failed) =>
@@ -674,6 +734,17 @@ namespace Siltline
             return best<0 ? null : rooms[best];
         }
 
+        // A fresh guard with nobody about holds its fire for whoever comes, once for each post it takes. Launcher
+        // teams choose their own moment.
+        void LieInWait(Group g)
+        {
+            var notes=Notes(g);
+            if (g.Garrison<0 && g.TrenchPosts==null || g.Pending || notes.Lain==g.Issued+1 || !g.Stats.CanCapture ||
+                Profile.TankHunter(g.Role) || g.ArmedLauncher || Engaged(g)) return;
+            notes.Lain=g.Issued+1;
+            Ambushes.Add(g.Id);
+        }
+
         void HoldTown(Group g,int index,int block)
         {
             bool stalled=StalledEntry(g);
@@ -681,6 +752,7 @@ namespace Siltline
             if (g.Entry.Active || g.PinnedDown || OnDuty(g) || !CanTask(g,300,false) ||
                 g.Order==Intent.Move && !ReportedTask(g,out _)) return;
             var town=towns[index];
+            if (!views[index].Seen.approach.HasValue) LieInWait(g);
             // Finish our own trip to the block in cover instead of waiting in the street for
             // the last marcher's roll call. Leave other destinations and active fights alone.
             bool arriving=g.EnRoute && !stalled && !blocked.HasValue;
@@ -909,8 +981,14 @@ namespace Siltline
         {
             leaving.Clear();
             foreach (var p in townPlan.Army)
-                if (p.Squad!=null && p.Holds && p.Town>=0 && p.Town!=p.Start && OrderDue(p.Squad) && available.Remove(p.Squad))
-                    leaving.Add(p.Squad);
+            {
+                if (p.Squad==null || !p.Holds || p.Town<0) continue;
+                bool turns=p.Squad.EnRoute && p.Start>=0 && p.Town!=p.Start;
+                if (Hesitates(p.Squad,turns) || p.Town==p.Start || !OrderDue(p.Squad) ||
+                    !available.Remove(p.Squad)) continue;
+                leaving.Add(p.Squad);
+                if (turns) NoteTurn(p.Squad);
+            }
         }
 
         void GuardTown(int i)
@@ -1273,11 +1351,13 @@ namespace Siltline
             if (!g.EnRoute && (town.Contains(g.Position) || assigned==index && !closing && (!hostile || standOff)) &&
                 Covers(g.Position) && ClearArmourStation(g.Position,index)) return;
             var failed=FailedMove(g);
-            bool PostAt(Vector2 at,int radius,bool outside=false)
+            // Where walls stand closer than his corners swing, he couldn't turn his front to them.
+            float swing=Routes.WreckSize(g).magnitude;
+            bool PostAt(Vector2 at,int radius,bool outside=false,bool roomy=false)
             {
                 if (!map.Routes.NearestReachable(g.Position,at,Travel.Wheel,out at,radius) ||
                     outside && town.Contains(at) || failed.HasValue && SameGoal(at,failed.Value) ||
-                    !ClearArmourStation(at,index) || !Covers(at)) return false;
+                    roomy && !map.Routes.Open(at,swing) || !ClearArmourStation(at,index) || !Covers(at)) return false;
                 if (!AtOrHeadingTo(g,at)) QueueTask(g,Park(g,at,"Support town"),town:index);
                 return true;
             }
@@ -1295,12 +1375,13 @@ namespace Siltline
                 return;
             }
             // If the edge is blind, keep looking for a shot at the window or across the flag.
+            // Places with that room come first, halfway in to the crossing too.
             if (house!=null)
-                for (int i=0;i<3;i++)
-                    if (PostAt(house.Port(window)+Turn(house.Facing(window),i==0 ? 0 : i==1 ? 45 : -45)*32,6)) return;
+                for (int i=0;i<6;i++)
+                    if (PostAt(house.Port(window)+Turn(house.Facing(window),i%3==0 ? 0 : i%3==1 ? 45 : -45)*32,6,roomy:i<3)) return;
             var offset=(home-town.Center).normalized*13;
-            for (int i=0;i<8;i++)
-                if (PostAt(town.Center+Turn(offset,i*45),12)) return;
+            for (int i=0;i<24;i++)
+                if (PostAt(town.Center+Turn(offset,i*45)*(i is >=8 and <16 ? .5f : 1),12,roomy:i<16)) return;
         }
 
         const string ClosingUp="Close up";

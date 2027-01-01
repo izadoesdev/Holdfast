@@ -193,17 +193,14 @@ namespace Siltline
                 if (team.Vehicle?.Gun!=null && team.Id<hull.Team.Id && team.Leader is { Mobile:true, TravelPending:false } other &&
                     DistanceSquared(other.Position,hull.Position)<company*company) ++rank;
             uint draw=PersonalKit.MixKey(unchecked((uint)(hull.Key*7919+Ticks)));
-            float Chance(int byteOf) => (draw>>8*byteOf&255)/255f;
             // The first two look at the enemy, the others past him and behind.
             bool alert=enemy!=default;
             int side=(rank&1)==0 ? -1 : 1;
             float off=rank==0 || alert && rank==1 ? 0 : (rank&3)==3 ? 150 : side*(alert ? 40 : 65);
-            // Mostly the gun rests. Now and then the crew looks a little to one side.
-            if (Chance(0)<.35f) off+=(Chance(1)<.5f ? -1 : 1)*Mathf.Lerp(12,30,Chance(2));
             var toward=Person.Rotate(alert ? enemy : hull.Facing,off);
             // It isn't worth moving the turret for less than the sight shows anyway.
             if (hull.Gaze!=Gaze.Ahead && BattleMath.Angle(hull.WatchBearing,toward)<8) toward=hull.WatchBearing;
-            hull.Watch(Gaze.Sector,toward,Ticks+Mathf.RoundToInt(Mathf.Lerp(alert ? 5 : 12,alert ? 10 : 30,Chance(3))*Production.TicksPerSecond));
+            hull.Watch(Gaze.Sector,toward,Ticks+Mathf.RoundToInt(Mathf.Lerp(alert ? 5 : 12,alert ? 10 : 30,(draw>>24)/255f)*Production.TicksPerSecond));
         }
     }
 }

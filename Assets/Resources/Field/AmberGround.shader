@@ -646,10 +646,11 @@ Shader "Siltline/Amber ground"
             }
 
             void StreetSurface(float2 xy, float4 street, float4 bearing, float2 kerbward, float pixel, half chip, half wash,
-                               half4 driven, half4 scree, half4 chips, half3 dust, inout half4 soil, inout half3 colour, inout float height, out half hollow)
+                               half4 driven, half4 scree, half4 chips, half3 dust, inout half4 soil, inout half3 colour, inout float height, out half hollow, out half tarmac)
             {
                 float edge=street.x, side=abs(street.y), along=abs(street.z);
                 hollow=0;
+                tarmac=0;
                 float2 offset=xy-.5*_Vale.xy;
                 float2 court=offset/120;
                 half market=0;
@@ -712,15 +713,17 @@ Shader "Siltline/Amber ground"
                     tar*=1-.2h*gutter;
                     tar=lerp(tar,Weathered(Cement,1)*(1+.64h*chip)*(1-.55h*gap),kerb);
                     tar*=1-drain;
+                    half lies=0;
                     UNITY_BRANCH if (_DryCity>0 || _Snow>0)
                     {
                         // Snow lies like sand: thick along the kerb, pressed thin between the wheels, gone where they run. It sticks
                         // together, so its bank is less ragged.
-                        half lies=StreetDust(xy,edge,swept,chip,fault,wash+.5h,_Snow>0 ? .45h : .8h);
+                        lies=StreetDust(xy,edge,swept,chip,fault,wash+.5h,_Snow>0 ? .45h : .8h);
                         tar=lerp(tar,(_Snow>0 ? PackedSnow : StreetSand)*(1+.55h*chip)*(1+.3h*wash),lies*(1-.45h*kerb));
                         fault*=1-lies;
                     }
                     half mask=smoothstep(-.32-pixel,-.22+pixel,edge+.09*chip);
+                    tarmac=mask*(1-lies); // what sand or snow covers doesn't shine
                     colour=lerp(colour,tar,mask);
                     soil.rg=lerp(soil.rg,.3h*driven.rg+chips.rg,mask);
                     height=lerp(height,.011*chip+.032*fault-.018*gutter-.008*wheel-.013*gap*kerb-.02*drain,mask);
@@ -746,7 +749,7 @@ Shader "Siltline/Amber ground"
             // An abandoned standard-gauge line. Its sleepers rot into the ballast and weeds
             // close over it. Where a road crosses, only the rail heads and their slots show.
             void Track(float2 xy, float4 survey, float road, float pixel, half4 stones, half clods, half keep,
-                       inout half4 soil, inout half3 colour, inout float height)
+                       inout half4 soil, inout half3 colour, inout float height, inout half2 paved)
             {
                 // Metres inside the bed, metres across it, and a dial that turns once in sixteen metres.
                 float4 rail=survey*float4(8,4,2,2)-float4(3+8.0/255,2,1,1);
@@ -760,6 +763,7 @@ Shader "Siltline/Amber ground"
                 colour=lerp(colour,half3(.19,.168,.146)*Tone(1.4h*stones.b),bed);
                 soil=lerp(soil,half4(1.3h*stones.rg,0,stones.a),bed);
                 height+=.06*bed;
+                paved*=1-bed; // Loose ballast doesn't shine as the paving under it did.
                 // Between two tracks the coordinates swing across. Only the bed itself is true.
                 half bound=smoothstep(.3,.6,rail.x);
                 float along=atan2(rail.w,rail.z)*2.54648;
@@ -833,6 +837,7 @@ Shader "Siltline/Amber ground"
                 UNITY_BRANCH if (_Snow==0 && _WaterLevel!=0 && i.world.y<_WaterLevel+2.6)
                     shore=(1-smoothstep(1.2,2.1,i.world.y-_WaterLevel+.7*(Slow(xy/4.1)-.5)+.25*(Slow(xy/.7+9)-.5)))*(1-hole)*(1-dug)*(1-_Urban*ground.a);
                 float relief=0;
+                half2 paved=0; // shares of the pixel where tarmac and concrete lie open
                 float4 street=0;
                 if (distant<1) street=Street(xy);
                 float4 bearing=float4(Gradient(xy,street.y),Gradient(xy,street.z));
@@ -1048,10 +1053,12 @@ Shader "Siltline/Amber ground"
                             }
                         }
                     }
-                    half hollow;
-                    StreetSurface(xy,street,bearing,kerbward,pixel,chip,clods-.5h,worn,scree,chips,ground.rgb,soil,albedo,relief,hollow);
-                    spread=lerp(spread,.1h,_Urban*smoothstep(-.32-pixel,-.22+pixel,street.x));
-                    if (_Urban>0 && _DryCity==0) Track(xy,survey,street.x,pixel,scree,clods,1-smoothstep(18,30,past),soil,albedo,relief);
+                    half hollow, tarmac;
+                    StreetSurface(xy,street,bearing,kerbward,pixel,chip,clods-.5h,worn,scree,chips,ground.rgb,soil,albedo,relief,hollow,tarmac);
+                    half road=_Urban*smoothstep(-.32-pixel,-.22+pixel,street.x);
+                    spread=lerp(spread,.1h,road);
+                    paved=half2(tarmac,concrete*(1-road));
+                    if (_Urban>0 && _DryCity==0) Track(xy,survey,street.x,pixel,scree,clods,1-smoothstep(18,30,past),soil,albedo,relief,paved);
                     // The grain breaks up only the close edge. The distant blend
                     // must reach the same brush mask when the scans drop out.
                     half opened=0;
@@ -1075,6 +1082,7 @@ Shader "Siltline/Amber ground"
                     half lean=lerp(1,1.9,smoothstep(.02,.2,footprint));
                     n=normalize(grade+half3(soil.r,0,soil.g)*lean);
                     relief*=1-opened; // Digging removes paving and ruts with the turf.
+                    paved*=1-opened;
                     // Tyres and rain darken the foot of a kerb.
                     UNITY_BRANCH if (kerb.x>0)
                     {
@@ -1141,7 +1149,8 @@ Shader "Siltline/Amber ground"
                 sun.shadowAttenuation = lerp(sun.shadowAttenuation,1,gone);
                 half canopyWeight=(1-(1-gone)*_ShadowsLeft)*(1-wild);
                 sun.color *= SampleMainLightCookie(i.world);
-                half diffuse = Sunlit(n,sun.direction,spread) * sun.shadowAttenuation * (1-kerb.z*(1-kerb.x));
+                half lit = sun.shadowAttenuation * (1-kerb.z*(1-kerb.x));
+                half diffuse = Sunlit(n,sun.direction,spread) * lit;
                 // Past real-time shadow range, look for crowns up-sun, 1.8 to 7.1 m above the ground. The lower the sun, the
                 // further apart two heights land, so more of them join in before a crown's shadow falls into pieces.
                 // Nothing casts a longer one than the glow of dusk, 8 degrees high (VideoSettings.Orbit).
@@ -1163,12 +1172,29 @@ Shader "Siltline/Amber ground"
                         half joins=k%8==0 ? 1 : k%4==0 ? between.x : k%2==0 ? between.y : between.z;
                         shade+=lerp(.38h,.59h,high)*joins*CrownShade(crown,xy+k*stepXZ);
                     }
-                    diffuse*=1-min(.77h,.28h*canopy+canopyWeight*shade);
+                    half leaves=1-min(.77h,.28h*canopy+canopyWeight*shade);
+                    diffuse*=leaves;
+                    lit*=leaves;
                 }
-                half3 light=LandLight(n,sun.color,diffuse,max(.23h*canopy,Enclosed(i.clip)));
+                half hidden=max(.23h*canopy,Enclosed(i.clip));
+                half3 light=LandLight(n,sun.color,diffuse,hidden);
                 light+=.06h*smoothstep(.6h,.84h,shelled)*sun.color; // The sunlit side of a hole lights the other.
                 half4 lamp = LampLight(i.world,n,spread);
                 half3 color = albedo * (light*lamp.a+lamp.rgb);
+                // Open tarmac and concrete mirror the sky, and toward a low sun they shine (docs/FORMULAS.md, Road shine).
+                // Far off the survey that says where they lie is gone, and the map's picture stays as it is.
+                float3 turnX=ddx(n), turnY=ddy(n);
+                half bared=(paved.x+paved.y)*(1-distant);
+                UNITY_BRANCH if (bared>0)
+                {
+                    half3 eye=GetWorldSpaceNormalizeViewDir(i.world);
+                    half rough=lerp(.73h,.92h,paved.y/(paved.x+paved.y));
+                    half3 mirrored=Mirrors(half3(.04h,.04h,.04h),rough,saturate(dot(n,eye)));
+                    half3 shine=mirrored*SampleSH(reflect(-eye,n))*(1-hidden)
+                        +sun.color*lit*Glare(n,eye,sun.direction,rough*rough,min(.18h,.5h*(dot(turnX,turnX)+dot(turnY,turnY))));
+                    // The measured albedos count what the surface mirrors, so it scatters that much less.
+                    color+=(shine-min(albedo,mirrored)*light)*bared*lamp.a;
+                }
                 UNITY_BRANCH if (wet>0)
                 {
                     half3 eye=GetWorldSpaceNormalizeViewDir(i.world);

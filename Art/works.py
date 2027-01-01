@@ -127,17 +127,15 @@ class SiteModel(FieldModel):
 
 # Both versions of a work occupy the same ground, including the gravel under a ruin.
 SITES = {
-    "Command": (12,10,"wood"), "Barracks": (12,9,"wood"), "MotorPool": (14,10,"steel"),
+    "Command": (12,10,"wood"),
     "Clinic": (9,7,"wood"), "Depot": (10,8,"steel"), "Relay": (6,5,"steel"),
-    "Watchtower": (3,3,"wood"), "Bunkhouse": (9,6,"wood"),
+    "Bunkhouse": (9,6,"wood"),
     "Bunker": (5,4,"bag"), "MGNest": (3.5,3.5,"bag"),
 }
 
 
 def site(name):
     w,d,material = SITES[name.removeprefix("Free")]
-    if name=="FreeWatchtower":
-        material="steel"
     m = earthworks.Earthwork(name) if material=="bag" else SiteModel(name)
     return stage_site(m,w,d,material)
 
@@ -193,7 +191,7 @@ def skeleton(p,x,z,w,d,h,tile="alloy",bays=3):
         p.block((x+a*w,h*(1 if a==0 else .723),z),(.121,.113,d+.126),tile)
 
 
-def tent(m,f,x,z,w,d,h,medical=False,paired=False):
+def tent(m,f,x,z,w,d,h,medical=False):
     skeleton(f,x,z,w-.17,d-.175,h-.12)
     cloth = "cream" if medical else "canvas"
     # Sections along the length of the fly. The cloth dips between the hoops.
@@ -222,10 +220,9 @@ def tent(m,f,x,z,w,d,h,medical=False,paired=False):
                     m.face((k-n-1,k-n,k,k-1),tile,
                            [(us[i-1],vs[j-1]),(us[i-1],vs[j]),(us[i],vs[j]),(us[i],vs[j-1])])
 
-    if not paired:
-        # The command and clinic surveys include the sewn reinforcement panels.
-        for flank in (contour[2:4],contour[5:7]):
-            patch(flank,-.224,-.043,cloth)
+    # The command and clinic surveys include the sewn reinforcement panels.
+    for flank in (contour[2:4],contour[5:7]):
+        patch(flank,-.224,-.043,cloth)
     if medical:
         patch([(-.17,.949),*contour[3:6],(.17,.949)],-.029,.303,"aid")
     for j in range(5):
@@ -252,11 +249,6 @@ def tent(m,f,x,z,w,d,h,medical=False,paired=False):
         for j in (0,2,4):
             b = front+j*d/4
             hook = Vector((x+s*w*.479,h*.69,b))
-            # Link the inner hoops over the central walk to leave it clear.
-            if paired and x*s<0:
-                if x<0:
-                    m.pipe(hook,(-hook.x,hook.y,b),.023,"rope",n=5)
-                continue
             peg = Vector((x+s*(w*.5+.518),.071,b))
             m.pipe(hook,peg,.018,"rope",n=5)
             m.pipe((peg.x,0,b),(peg.x,.215,b),.045,"wood",n=6)
@@ -279,7 +271,7 @@ def tent(m,f,x,z,w,d,h,medical=False,paired=False):
             det.rounded((x+s*w*.51,.08,b),(.08,.16,.08),"wood",.015)
     # One stove per tent. The flue emerges through a boot on the sloping canvas.
     a,y,b=fly(.28,.875,.33)
-    flue = m.joint("Flue1" if paired and x>0 else "Flue0",(a,h+.68,b))
+    flue = m.joint("Flue0",(a,h+.68,b))
     m.pipe((a,y-.08,b),flue.pivot,.081,"coal",n=8)
     m.pipe((a,h+.735,b),(a,h+.833,b),.15,"steel",tip=.024,n=8)
     det.block((a,y+.011,b),(.44,.044,.44),"trim",.06,rotation(0,0,-degrees(atan2(.199*h,.294*w))))
@@ -480,104 +472,6 @@ def flysheet(m,x,wall,width,depth,height,posts=False):
             m.bar((a,height-.528,wall),(a,height-.033,front+.379),.069,.061,"steel")
 
 
-def barracks():
-    m,f = site("Barracks")
-    m.gravel(.046,.453)
-    for s in SIDES:
-        tent(m,f,s*2.942,.511,4.632,7.018,3.311,paired=True)
-        flysheet(m,s*2.942,-2.998,2.057,1.065,2.236,posts=True)
-        # One or two white dashes distinguish the entrances from the lane.
-        for j in ((0,) if s<0 else (-.11,.11)):
-            m.detail.block((s*2.942+j,2.16,-4.106),(.121,.105,.021),"white")
-        bags(m,(s*.221,-3.792),(s*1.767,-3.792),3)
-        bags(m,(s*4.276,-3.792),(s*5.593,-3.792),3)
-        drum(m,s*5.594,3.278)
-    stores(m,0,3.534,.409)
-    for i in range(4):
-        m.block((0,.11,i*1.281-1.156),(.931,.164,1.233),"plank")
-    return m
-
-
-def motor_pool():
-    m,f = site("MotorPool")
-    m.gravel(.052,.417)
-    for s in SIDES:
-        m.block((s*2.538,.063,0),(4.728,.087,9.579),"crete",.122,top="pad")
-        m.block((s*4.823,.118,0),(.108,.028,9.344),"amber")
-        for x in (1.05,4.026):
-            for i in range(4):
-                m.detail.block((s*x,.114,-3.68+i*2.06),(.107,.019,1.133),"cream")
-        drum(m,5.876*s,-2.135)
-        drum(m,6.307*s,-1.613)
-        drum(m,5.619*s,-1.426)
-        stores(m,5.883*s,3.068,.702)
-    for p in (m,f):
-        skeleton(p,0,.361,10.311,8.518,5.773,"alloy",3)
-        for z in (-3.903,-1.061,1.786,4.615):
-            p.block((0,4.147,z),(10.414,.169,.152),"steel")
-            p.block((0,4.934,z),(.093,1.59,.104),"alloy")
-            for s in SIDES:
-                p.bar((s*2.769,4.182,z),(0,5.771,z),.091,.083,"alloy")
-                p.block((s*5.156,1.024,z),(.217,2.024,.217),"hazard")
-    for s in SIDES:
-        rot = rotation(0,0,-s*17.28)
-        m.block((s*2.718,5.036,.361),(5.746,.193,9.166),"armor",rot=rot,top="roof")
-        m.block((s*5.463,4.012,.361),(.149,.323,9.199),"hull")
-        m.block((s*2.591,2.098,4.639),(5.161,4.134,.133),"rib")
-        m.block((s*2.589,4.073,-3.987),(2.679,.169,.23),"trim",front="lamp")
-    m.block((0,5.86,.361),(.326,.154,9.192),"hull")
-    # A raised louvred roof monitor leaves the skylights clear.
-    m.block((0,6.007,.946),(1.612,.663,4.445),"rib",front="vent")
-    for s in SIDES:
-        m.block((s*.808,6.065,.946),(.049,.399,4.28),"vent")
-        m.block((s*.456,6.399,.946),(.958,.109,4.746),"armor",rot=rotation(0,0,-s*12),top="roof")
-        for i in range(6):
-            m.detail.block((s*.845,6.074,-1.188+i*.853),(.078,.463,.072),"steel")
-        for i in range(3):
-            m.detail.block((s*.852,5.95+i*.122,.946),(.142,.035,4.277),"alloy",rot=rotation(0,0,-s*24))
-        m.detail.tube([(s*5.48,4.105,4.69),(s*5.552,3.96,4.69),(s*5.552,.292,4.69),
-                       (s*5.70,.141,4.69),(s*5.971,.141,4.69)],.076,"alloy",7)
-        m.detail.block((s*5.553,4.145,.361),(.12,.114,9.158),"steel")
-    m.detail.block((0,6.501,.946),(.113,.074,4.788),"steel")
-    m.block((5.811,.581,.931),(1.132,1.087,2.973),"panel",.036,top="steel")
-    for z in (.134,1.02,1.927):
-        m.block((5.827,1.277,z),(.694,.372,.562),"cargo",.037)
-    m.block((-5.897,1.043,.796),(1.159,2.086,2.576),"armor",.062,top="vent")
-    generator(m,5.9,-3.6,0)
-    det = m.detail
-    # A two-part fall around the travelling sheave, with a forged hook below.
-    det.rounded((0,4.0,-1.061),(.436,.3,.25),"hazard",.05)
-    det.pipe((0,2.63,-1.16),(0,2.63,-.96),.139,"trim",cap="steel",n=10)
-    det.tube([(-.151,3.904,-1.061),(-.151,2.63,-1.061),(-.107,2.523,-1.061),
-              (0,2.479,-1.061),(.107,2.523,-1.061),(.151,2.63,-1.061),(.151,3.904,-1.061)],.021,"steel",6)
-    det.tube([(0,2.51,-1.061),(0,2.35,-1.061),(-.09,2.29,-1.061),(-.068,2.195,-1.061),
-              (.04,2.169,-1.061),(.106,2.222,-1.061),(.117,2.288,-1.061)],
-             [.045,.04,.04,.045,.04,.025,.008],"steel",7)
-    for s in SIDES:
-        det.block((0,2.539,-1.061+s*.118),(.133,.356,.04),"amber",.018)
-        det.rounded((s*5.6,1.801,3.6),(.05,1.2,1.8),"plank",.02)
-        for z in (2.81,4.409):
-            det.bar((s*5.16,4.14,z),(s*5.55,2.32,z),.074,.083,"steel")
-            det.block((s*5.55,1.748,z),(.072,1.181,.083),"steel")
-        for i in range(5):
-            z=3.02+.29*i
-            det.block((s*5.65,1.942,z),(.062,.43+i*.067,.043),"alloy")
-            det.block((s*5.67,1.579-i*.023,z),(.086,.303,.087),"red" if i<2 else "wood",.021)
-        det.block((s*5.714,1.838,3.6),(.072,.107,1.496),"trim")
-        for z in (-3.903,-1.061,1.786,4.615):
-            det.block((s*5.156,2.05,z),(.25,.05,.25),"steel",.01)
-            det.block((s*5.156,4.15,z-.095),(.427,.381,.066),"alloy",.013)
-            for y in (4.041,4.26):
-                studs(det,(s*5.156-.192,y,z-.124),(s*5.156+.192,y,z-.124),2,.036,axis=(0,0,-1))
-        tilt=rotation(0,0,-s*17.28)
-        det.block((s*2.75,5.142,1.44),(1.21,.092,3.541),"alloy",rot=tilt)
-        for i in range(6):
-            det.block((s*2.766,5.189,-.02+i*.584),(1.068,.046,.518),"glass",rot=tilt)
-    for j in range(3):
-        m.pipe((-5.889,2.078,.299+j*.472),(-5.889,2.327,.299+j*.472),.176,"alloy",cap="night")
-    return m
-
-
 def clinic():
     m,f = site("Clinic")
     wreck = m.fallen()
@@ -750,45 +644,6 @@ def relay():
         for dx,dy in ((0,.49),(.425,-.245),(-.425,-.245)):
             d.pipe(dish(dx,dy,.855),dish(c=1.222),.017,"steel",n=5)
         d.pipe(dish(c=1.174),dish(c=1.279),.063,"trim",n=7)
-    return m
-
-
-def watchtower():
-    # Walking surface is the top of the deck planks, 4.60 m, with headroom under the eave.
-    m,f = site("Watchtower")
-    for p in (m,f):
-        for s in SIDES:
-            for t in SIDES:
-                x,z = s*1.134,t*1.134
-                p.block((x,.193,z),(.414,.386,.417),"crete",.039)
-                p.block((x,2.287,z),(.214,4.314,.214),"wood")
-            for y,rise in ((.35,1.90),(2.25,2.15)):
-                p.bar((s*1.123,y,-1.124),(s*1.123,y+rise,1.124),.119,.146,"log")
-                p.bar((-1.124,y,s*1.123),(1.124,y+rise,s*1.123),.119,.138,"log")
-                p.block((s*1.148,y+rise,0),(.202,.192,2.777),"wood")
-                p.block((0,y+rise,s*1.148),(2.777,.192,.202),"wood")
-        for i in range(10):
-            p.block((i*.278-1.251,4.522,0),(.266,.156,2.797),"plank")
-    for s in SIDES:
-        for t in SIDES:
-            m.block((s*1.164,5.710,t*1.164),(.116,2.219,.116),"log")
-        bags(m,(s*1.151,-1.138),(s*1.151,1.161),3,4.602)
-        bags(m,(s*.414,-1.151),(s*.907,-1.151),3,4.602)
-        m.block((s*.291,2.30,-1.378),(.064,4.60,.097),"steel")
-        m.block((0,4.294,s*1.357),(2.743,.30,.126),"wood")
-    bags(m,(-.907,1.151),(.907,1.151),3,4.602)
-    for j in range(15):
-        m.block((0,.32+j*.283,-1.414),(.647,.048,.054),"steel")
-    m.hull([(6.681,3,3,.063,0,0),(6.769,3,3,.063,0,0),(7.245,.536,2.712,.081,0,0)],
-           "roof","armor")
-    m.block((0,7.266,0),(.523,.061,2.753),"steel")
-    det = m.detail
-    for x in (-1.2,-.4,.4,1.2):
-        det.rounded((x,6.78,0),(.08,.06,3.05),"wood",.015,rotation(0,0,0))
-    det.rounded((1.2,6.4,-1.25),(.28,.2,.25),"coal",.04,top="lamp")
-    det.pipe((-1.1,6.8,1.1),(-1.1,8.1,1.1),.015,"coal",.008,n=5)
-    for s in SIDES:
-        det.rounded((s*.3,2.3,-1.44),(.02,4.6,.05),"steel",.008)
     return m
 
 
@@ -1428,7 +1283,7 @@ def conversion_mark(name):
 
 def models():
     from helipad import helipad, helipad_bay
-    for build in (earthworks.kit, earthworks.bag_breaks, base, barracks, motor_pool, clinic, depot, relay, watchtower,
+    for build in (earthworks.kit, earthworks.bag_breaks, base, clinic, depot, relay,
                   bunker, nest, outpost, sandbags, wire, tank_traps, trench, supply_yard, works, bunkhouse,
                   helipad, helipad_bay):
         yield build()

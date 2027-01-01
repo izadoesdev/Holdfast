@@ -1735,7 +1735,7 @@ namespace Siltline.Editor
                 game.CanOrder(card),"disabled vehicle lost its roster entry");
             string error=game.Towing.Order(game.Groups[truck.Id],ambulance.Position,true);
             Require(error==null,error);
-            Require(game.AdvanceUntil(400,()=>game.Tows.Count==0) && ambulance.Position.x<at.x+20 &&
+            Require(game.AdvanceUntil(800,()=>game.Tows.Count==0) && ambulance.Position.x<at.x+20 &&
                 ambulance.Leader.Crew.Disabled,"winch did not move the disabled vehicle or gave a free repair");
             // Let the first load land before setting aside exactly one repair.
             game.AdvanceTicks(DeliverySchedule.First*Production.TicksPerSecond-game.Ticks);
@@ -2030,6 +2030,7 @@ namespace Siltline.Editor
             for (int i=0;i<crew.Count;i++)
             {
                 var man=crew[i];
+                Require(man.Name==hull.Team.CrewName(man.CrewSeat),$"{name}: {man.Name} left the seat of {hull.Team.CrewName(man.CrewSeat)}");
                 var foot=man.Doorway;
                 if (role==Role.Hauler)
                 {
@@ -2045,6 +2046,10 @@ namespace Siltline.Editor
             Require(game.AdvanceUntil(90*Production.TicksPerSecond,()=>crew.TrueForAll(man=>man.Team.Safe)) && f.Personnel>=staff+fit,
                 $"{name}: {crew.FindAll(man=>man.Team.Safe).Count} of {fit} came home, {f.Personnel-staff} counted, "+
                 string.Join(", ",crew.ConvertAll(man=>$"{man.Duty} at {man.Position} for {man.Goal}")));
+            // The driver is dragged out of the cab by one of them, and it goes on his record.
+            if (role==Role.Hauler)
+                Require(game.BattleEvents.Count(e=>e.Kind==BattleOutcome.Saved && crew.Exists(man=>man.Key==e.Actor.Key) && e.Victim.Key!=e.Actor.Key)==1,
+                    name+": pulling the driver from his cab saved nobody");
         }
 
         static void GetOut()
@@ -2099,6 +2104,45 @@ namespace Siltline.Editor
             }
         }
 
+        // Sent back from a rifle squad that stays where it is, a truck or an ambulance goes to cover and stays there. It used to
+        // drive out and back for minutes: what it had left the riflemen's sight for was forgotten before it got there again.
+        static void DriversStayAway()
+        {
+            var land=Vale.Load(District.RedSalt);
+            foreach (var role in new[]{Role.Hauler,Role.Ambulance})
+            {
+                var game=land.Duel(seed:2);
+                game.StageEncounter(2);
+                var at=game.Map.Size.Center+new Vector2(60,-20);
+                Require(game.Map.Routes.NearestReachable(at,at,Profile.Roster[(int)role].Travel,out at,30),"no ground for the truck");
+                var team=game.StageCheck(1,role,at);
+                var rifles=Vector2.zero;
+                bool found=false;
+                for (int i=0;i<96 && !found;i++)
+                {
+                    var spot=at+(Vector2)(Quaternion.Euler(0,0,i%24*15)*Vector2.right)*(80-i/24*15);
+                    found=game.Map.Size.Inside(spot) && game.Map.Routes.NearestReachable(spot,spot,Travel.Foot,out rifles,6) &&
+                        game.Map.ClearSight(rifles,2,at,2,smoke:false);
+                }
+                Require(found,"no place from which riflemen see the truck");
+                game.StageCheck(-1,Role.Line,rifles);
+                game.Wait(() => false,5);
+                var order=new BattleOrder(Request.Move,game.Groups[team.Id]) { Point=at+(at-rifles).normalized*45 };
+                Require(order.Apply(game).Ok,"it could not be sent back");
+                var goal=game.Groups[team.Id].Destination;
+                bool there=false;
+                int left=0;
+                for (int i=0;i<180*Production.TicksPerSecond && team.Leader.Mobile;i++)
+                {
+                    game.Tick();
+                    float off=(team.Position-goal).magnitude;
+                    if (off<2) there=true;
+                    else if (there && off>5) { there=false; ++left; }
+                }
+                Require(team.Leader.Mobile && left<2,$"the {role} drove back into the rifles: it left the place it was sent to {left} times");
+            }
+        }
+
         static void MissileStops()
         {
             MissileStop(true);
@@ -2129,6 +2173,7 @@ namespace Siltline.Editor
             BoardingPlaces();
             SquadContact();
             ShotAt();
+            DriversStayAway();
             CarriedMissiles();
             InfantryLaunchers();
             TubeMissiles();

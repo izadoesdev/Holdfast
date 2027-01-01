@@ -10,8 +10,87 @@ namespace Siltline.Editor
     // through the recording is enough.
     internal static class BattleFilmChecks
     {
-        internal static void Run() => Shoot(District.RedSalt,101);
+        internal static void Run() { GiveUp(); TakeOver(); Shoot(District.RedSalt,101); }
         internal static void RunFoundry() => Shoot(District.Foundry,101);
+
+        // A solo battle given up is a defeat that the report can tell and the recording reaches again.
+        static void GiveUp()
+        {
+            var land=Vale.Load(District.RedSalt);
+            foreach (var mode in new[] { BattleMode.Conquest,BattleMode.Holdout,BattleMode.Breakthrough,BattleMode.TownControl })
+            {
+                var game=new Skirmish(land,new MatchRules(mode,aiMask:2),17);
+                var desk=new LanSession();
+                desk.Record(game);
+                for (int i=0;i<200;i++) game.Tick();
+                Require(desk.SoloOrder(new BattleOrder(Request.Concede)).Ok && game.Winner==-1 && game.Result==Ending.GaveUp,
+                    $"{mode}: giving up is no defeat");
+                Require(!desk.SoloOrder(new BattleOrder(Request.Concede)).Ok,$"{mode}: a battle was given up twice");
+                var report=new BattleReport(game);
+                Require(report.Winner==-1 && report.End==200,$"{mode}: the report of a battle given up");
+                var pass=new BattleReplay(desk.Capture(default,42,0,0,null,new List<Group>[9]),200);
+                Require(pass.Rebuild(land),$"{mode}: the recording could not be played");
+                while (!pass.Finished) Require(pass.Advance(256),$"{mode}: the recording drifted");
+                Require(pass.Match.Ticks==game.Ticks && pass.Match.Result==game.Result && pass.Match.StateHash()==game.StateHash(),
+                    $"{mode}: the replay of a battle given up ended elsewhere");
+            }
+        }
+
+        // A finished battle taken over from its replay is that battle at that moment. It goes on the same way while
+        // nothing new is ordered, and another way once something is.
+        static void TakeOver()
+        {
+            var land=Vale.Load(District.RedSalt);
+            var rules=new MatchRules(BattleMode.TownControl,aiMask:2);
+            int second=Production.TicksPerSecond;
+            var game=new Skirmish(land,rules,17);
+            var desk=new LanSession();
+            desk.Record(game);
+            var at=new[] { 30*second,100*second,170*second };
+            var ordered=new[] { 0,60*second,150*second };
+            var seen=new Dictionary<int,uint>();
+            while (game.Ticks<=200*second)
+            {
+                if (at.Contains(game.Ticks) || ordered.Contains(game.Ticks)) seen[game.Ticks]=game.LanFingerprint();
+                if (ordered.Contains(game.Ticks))
+                    Require(desk.SoloOrder(new BattleOrder(Request.Move,game.OwnGroups[0])
+                        { Point=game.Towns[System.Array.IndexOf(ordered,game.Ticks)%game.Towns.Count].Center }).Ok,"no order to record");
+                game.Tick();
+            }
+            Require(desk.SoloOrder(new BattleOrder(Request.Concede)).Ok,"the battle to take over did not end");
+            var save=desk.Capture(default,42,0,0,null,new List<Group>[9]);
+
+            for (int i=-1;i<at.Length;i++)
+            {
+                int tick=i<0 ? 0 : at[i];
+                var replay=new BattleReplay(save,tick);
+                Require(replay.Rebuild(land),"the recording could not be played");
+                var branch=replay.Branch(default,42,0);
+                Require(branch.Branched && branch.Tick==tick,"the battle to fight on starts at another moment");
+                (Skirmish,LanSession) Fight()
+                {
+                    var match=new Skirmish(land,branch.Rules,branch.Seed);
+                    var fresh=new LanSession { Branched=true };
+                    fresh.Replay(branch,match);
+                    for (int step=0;step<1000 && !fresh.CaughtUp(branch);step++) fresh.Advance(0,1,int.MaxValue);
+                    Require(match.Ticks==tick && match.LanFingerprint()==replay.Match.LanFingerprint(),$"taken over at {tick}: another battle");
+                    return (match,fresh);
+                }
+                var (same,desk2)=Fight();
+                Require(desk2.Opening(default,42,0).Branched,"a reset would write a battle taken over down");
+                if (i<0) continue;
+                Require(same.LanFingerprint()==seen[tick],$"taken over at {tick}: not the battle that was fought");
+                var (other,hand)=Fight();
+                Require(hand.SoloOrder(new BattleOrder(Request.Move,other.OwnGroups[1]) { Point=other.Own.Yard }).Ok,"no new order");
+                // Up to the first moment at which something else had been ordered.
+                int until=ordered.FirstOrDefault(t=>t>tick);
+                if (until==0) until=tick+10*second;
+                while (same.Ticks<until) { same.Tick(); other.Tick(); }
+                Require(!seen.TryGetValue(until,out uint then) || same.LanFingerprint()==then,
+                    $"taken over at {tick}: left to itself the battle went another way");
+                Require(other.LanFingerprint()!=same.LanFingerprint(),$"taken over at {tick}: a new order changed nothing");
+            }
+        }
 
         static void Shoot(District where,int seed)
         {
@@ -40,7 +119,8 @@ namespace Siltline.Editor
             float length=BattleFilm.Seconds(film.Clips.Count);
             Require(length is >=45 and <=60,$"The film lasts {length} s");
             Require(film.Clips.Single(clip=>clip.Turning).Which==report.Turn,"Wrong turning point");
-            Require(film.Clips.Any(clip=>clip.Human && !clip.Turning),"Nobody's own moment");
+            Require(film.Clips.Any(clip=>clip.Human && !clip.Turning && game.Sections(1).Any(s=>clip.Line.Contains(", "+s.Call+",") || clip.Line.Contains(", "+s.Call+" "))),
+                "The human moment isn't about one of our own, named with his squad");
             for (int i=0;i<film.Clips.Count;i++)
             {
                 var clip=film.Clips[i];

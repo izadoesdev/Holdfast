@@ -133,6 +133,7 @@ namespace Siltline
         internal string Heading { get; private set; }
         readonly BattleBus bus;
         internal readonly Stories Book=new();
+        internal readonly EnemyShouts Shouts;
         readonly List<BattleBus.Channel> turns=new();
         readonly List<Actor> nearby=new();
         readonly Actor[] cast=new Actor[3];
@@ -150,6 +151,7 @@ namespace Siltline
         {
             this.game=game;
             this.bus=bus;
+            Shouts=new EnemyShouts(game,bus);
             dice=unchecked((uint)game.MatchSeed*0x9e3779b9u+0x753ab8d1);
             folder="Field/Banter/"+game.Own.Faction;
             if (Resources.Load<TextAsset>(folder+"/Words") is TextAsset words) scripts=Read(words.text);
@@ -184,13 +186,17 @@ namespace Siltline
             }
         }
 
+        // How loud a voice plays at one metre: a quiet pair at 55 dBA, and the loudest a man gets, at 72.
+        const float QuietVoice=.24f, Loudest=72-55;
+        internal static readonly float Shout=QuietVoice*Mathf.Pow(10,Loudest/20);
+
         // Rindel (2010), eq. 1. A quiet pair speak at 55 dBA at one metre.
         // Map the 45 dBA threshold to the quiet field before the listening window.
         internal static float Effort(float noise,float gain)
         {
             const float quiet=.0007943f; // -62 dBFS
-            float rise=Mathf.Clamp(5*Mathf.Log10(Mathf.Max(1,noise/(quiet*quiet))),0,72-55);
-            float effort=.24f*Mathf.Pow(10,rise/20);
+            float rise=Mathf.Clamp(5*Mathf.Log10(Mathf.Max(1,noise/(quiet*quiet))),0,Loudest);
+            float effort=QuietVoice*Mathf.Pow(10,rise/20);
             float speech=effort*gain*BattleBus.Reference*BattleBus.FieldGain*.066f; // allow a softer turn at -23.6 dBFS
             return speech*speech>=noise ? effort : 0; // Table 5: satisfactory from 0 dB over the noise
         }
@@ -594,7 +600,7 @@ namespace Siltline
                 for (int i=0;i<game.Towns.Count;i++)
                 {
                     var town=game.Towns[i];
-                    if (town.Center==at && town.Owner==game.Viewer && !town.Contested &&
+                    if (town.Center==at && game.Relative(town.Owner)==1 && !town.Contested &&
                         town.Scoring==town.Owner && town.Contains(point)) return Occasion.Street;
                 }
             }
@@ -680,6 +686,7 @@ namespace Siltline
 
         internal void Listen(FieldAcoustics ear,float time,bool interrupted,bool radio,SquadVoices voices)
         {
+            Shouts.Listen(ear,time,interrupted);
             if (interrupted || radio && Talking || ear is not { Detailed:true, Cut:false, Startled:false } || ear.Span>=68 ||
                 SquadVoices.Chatter!=Chatter.Full || SquadVoices.Volume<=0 || FieldAudio.MasterVolume<=0 || game.Winner!=0)
             {
@@ -807,10 +814,17 @@ namespace Siltline
             var mouth=point.World(game.Map.Elevation(point)+height);
             if (actor.Group.Stats.Human && (man.Aboard || actor.Group.Riding==null))
                 ear.View?.LocateVoice(actor.Group,actor.Slot,man.Seat,ref mouth,ref facing);
+            return Voice(ear,mouth,facing,Laws.SpeechDb);
+        }
+
+        // What of a voice at this mouth reaches the camera: nothing beyond earshot or shut away behind walls.
+        // `margin` over the background: talk has to be made out, a shout only heard.
+        internal static FieldAcoustics.Path Voice(FieldAcoustics ear,Vector3 mouth,Vector2 facing,float margin)
+        {
             var path=ear.Trace(mouth,true);
             var toward=ear.Focus-mouth.Ground();
             float loss=Laws.FreeFieldLoss(toward.sqrMagnitude*Person.FootScale*Person.FootScale);
-            if (Laws.VoiceDb-loss<Laws.QuietDb+Laws.SpeechDb || path.Gain<.45f) return default;
+            if (Laws.VoiceDb-loss<Laws.QuietDb+margin || path.Gain<.45f) return default;
             float front=.5f+.5f*Vector2.Dot(toward.normalized,facing);
             path.Cutoff=Mathf.Min(path.Cutoff,Mathf.Lerp(3300,11500,front));
             path.Gain*=Mathf.InverseLerp(68,54,ear.Span)*Mathf.Pow(10,-Mathf.Max(0,loss-22)/20);
@@ -822,6 +836,196 @@ namespace Siltline
             turn.Pan=path.Pan;
             turn.Cutoff=path.Cutoff;
             turn.Gain=effort*SquadVoices.Volume*path.Gain;
+        }
+    }
+
+    // The enemy's own men, shouting what has just happened to their squad, in the voices their army already has.
+    // Dry, from the man, and only when one of ours is within earshot of him (Laws.Hears): a camera alone never
+    // finds a squad by ear that nobody on the ground could hear.
+    internal sealed class EnemyShouts
+    {
+        // What a squad shouts about, the worst last.
+        internal enum News : byte { None, Pinned, Flanked, FallBack, ManDown, Killed, LastMan }
+
+        // Seconds between any two shouts, before one squad shouts again, and after which an unheard one is dropped. By ear.
+        const float Apart=5, Again=20, Late=1.5f;
+        const int Look=Production.TicksPerSecond/4;
+
+        struct Squad
+        {
+            internal int Hurt, Dead;
+            internal bool Pinned, Flanked, Withdrawing;
+            internal float Rests;
+        }
+
+        readonly Skirmish game;
+        readonly BattleBus bus;
+        readonly Dictionary<Faction,VoiceBank> banks=new();
+        readonly Dictionary<Section,Squad> squads=new();
+        readonly List<Vector2> threats=new();
+        readonly List<VoiceBank.Take> takes=new();
+        BattleBus.Channel channel;
+        ResourceRequest loading;
+        Person man;
+        float quiet, expires;
+        int looked=int.MinValue;
+        uint dice;
+
+        internal EnemyShouts(Skirmish game,BattleBus bus)
+        {
+            this.game=game;
+            this.bus=bus;
+            dice=unchecked((uint)game.MatchSeed*0x9e3779b9u+0x51ce7a1u);
+            // An army without voices of its own stays silent rather than shout in yours.
+            foreach (var army in game.Armies)
+                if (game.Relative(army.Side)<0 && !banks.ContainsKey(army.Faction) && VoiceBank.Load(army.Faction) is { Ready:true, Interim:false } bank)
+                    banks.Add(army.Faction,bank);
+        }
+
+        // What has happened to this squad since it was last looked at, and who of it can still shout.
+        News Notice(Section team,ref Squad seen,bool first,out Person caller)
+        {
+            caller=null;
+            int now=game.Ticks, hurt=0, dead=0, up=0, able=0, pinned=0, withdrawing=0;
+            bool fighting=false;
+            foreach (var p in team.People)
+            {
+                // A tired man is not hurt, and a man in the truck is still one of them.
+                if (p.Health is Condition.Injured or Condition.Unable or Condition.Dead) ++hurt;
+                if (p.Health==Condition.Dead) ++dead;
+                if (p.Health is not (Condition.Unable or Condition.Dead)) ++up;
+                if (!p.Mobile) continue;
+                ++able;
+                if (caller==null || caller.Health!=Condition.Fit && p.Health==Condition.Fit) caller=p;
+                if (p.Pinned) ++pinned;
+                if (p.BreakingContact) ++withdrawing;
+                fighting|=p.UnderFire(now);
+            }
+            bool stuck=able>0 && pinned*2>=able, leaving=fighting && able>0 && withdrawing*2>able, flanked=false;
+            if (fighting && able>1)
+            {
+                // The same arc as the radio's own call, round the man who shouts, from what the squad has seen.
+                threats.Clear();
+                foreach (var p in team.People)
+                    if (p.Mobile && p.RecentReport(now) is { } enemy) threats.Add(enemy.Position-caller.Position);
+                flanked=RadioNet.LargestGap(threats,80)<270;
+            }
+            var news=first || able==0 ? News.None :
+                // The words for a wounded man say he breathes, so a death has its own. A man alone tells no squad.
+                hurt>seen.Hurt ? team.People.Length<2 ? News.None : up==1 ? News.LastMan :
+                    hurt-dead>seen.Hurt-seen.Dead ? News.ManDown : News.Killed :
+                leaving && !seen.Withdrawing ? News.FallBack :
+                flanked && !seen.Flanked ? News.Flanked :
+                stuck && !seen.Pinned ? News.Pinned : News.None;
+            (seen.Hurt,seen.Dead,seen.Pinned,seen.Flanked,seen.Withdrawing)=(hurt,dead,stuck,flanked,leaving);
+            return news;
+        }
+
+        // One of ours who is not deafened by his own fire hears a shout from there.
+        bool Overheard(Vector2 from)
+        {
+            foreach (var team in game.Teams(game.Viewer))
+                if (team.Stats.Human)
+                    foreach (var p in team.People)
+                        if (p.Mobile && Laws.Hears(p,game.Ticks,(p.Position-from).sqrMagnitude,Laws.VoiceDb)) return true;
+            return false;
+        }
+
+        // The worst news among the enemy squads within earshot of `focus` that one of ours hears too. Null for none.
+        internal (News news,Section team,Person man)? Next(Vector2 focus,float time)
+        {
+            if (game.Ticks>=looked && game.Ticks<looked+Look) return null;
+            // What happened while nobody was listening is old, not news.
+            bool lapsed=game.Ticks>looked+2*Look;
+            looked=game.Ticks;
+            (News news,Section team,Person man)? best=null;
+            float reach=Laws.HearingRange(Laws.VoiceDb,Laws.QuietDb), nearest=0;
+            for (int i=0;i<game.Armies.Count;i++)
+            {
+                var army=game.Armies[i];
+                if (game.Relative(army.Side)>=0) continue;
+                foreach (var team in game.Teams(army.Side))
+                {
+                    if (!team.Stats.Human || team.Safe || team.Isolated) continue;
+                    bool first=!squads.TryGetValue(team,out var seen);
+                    var news=Notice(team,ref seen,first || lapsed,out var caller);
+                    squads[team]=seen;
+                    if (news==News.None || time<quiet || time<seen.Rests) continue;
+                    float apart=(caller.Position-focus).sqrMagnitude;
+                    if (apart>reach*reach || best is { } b && (news<b.news || news==b.news && apart>=nearest) || !Overheard(caller.Position)) continue;
+                    best=(news,team,caller);
+                    nearest=apart;
+                }
+            }
+            if (best is not { } chosen) return null;
+            var rest=squads[chosen.team];
+            rest.Rests=time+Again;
+            squads[chosen.team]=rest;
+            quiet=time+Apart;
+            return best;
+        }
+
+        // A short shout this man recorded for that news, or null.
+        internal VoiceBank.Take Words(VoiceBank bank,Section team,News news)
+        {
+            int able=0;
+            foreach (var p in team.People)
+                if (p.Mobile) ++able;
+            var voice=bank.Man(team.Stats.RadioPost,team.Id+1);
+            takes.Clear();
+            foreach (var line in bank[news.ToString()])
+                if (line.Spoken.Length==1 && !line.Drives && !(line.We && able<2) &&
+                    !(line.Squad && team.Role is not (Role.Line or Role.Guard)) &&
+                    line.Spoken[0].IndexOf('{')<0 && bank.Find(voice,line,0,"") is { } take) takes.Add(take);
+            return takes.Count==0 ? null : takes[(int)(Dice.Roll(ref dice)*takes.Count)%takes.Count];
+        }
+
+        internal void Stop()
+        {
+            if (channel is { Playing:true }) bus.StopVoice(channel);
+            loading=null;
+        }
+
+        FieldAcoustics.Path From(FieldAcoustics ear,Person p) => FieldBanter.Voice(ear,
+            p.Position.World(game.Map.Elevation(p.Position)+p.FloorHeight+Skirmish.BodyHeight(game.Map,p,game.Ticks)+.2f),p.Facing,Laws.DetectionDb);
+
+        internal void Listen(FieldAcoustics ear,float time,bool interrupted)
+        {
+            if (banks.Count==0 || ear is not { Detailed:true, Cut:false } || ear.Span>=68 || game.Winner!=0 ||
+                SquadVoices.Volume<=0 || FieldAudio.MasterVolume<=0) return;
+            var heard=Next(ear.Focus,time);
+            if (channel is { Playing:true } && heard==null)
+            {
+                Place(From(ear,man));
+                return;
+            }
+            if (interrupted) { loading=null; return; }
+            if (heard is { } h && banks.TryGetValue(game.Of(h.team.Side).Faction,out var bank) && Words(bank,h.team,h.news) is { } take)
+            {
+                loading=take.Load();
+                man=h.man;
+                expires=time+Late;
+            }
+            if (loading==null) return;
+            if (time>expires || !man.Mobile) { loading=null; return; }
+            if (!loading.isDone || loading.asset is not AudioClip clip) return;
+            if (clip.loadState==AudioDataLoadState.Unloaded) clip.LoadAudioData();
+            if (clip.loadState==AudioDataLoadState.Loading) return;
+            loading=null;
+            var path=From(ear,man);
+            if (path.Gain<=0 || clip.loadState!=AudioDataLoadState.Loaded) return;
+            var sound=new BattleBus.Sound(clip);
+            Resources.UnloadAsset(clip);
+            channel??=bus.Create();
+            Place(path);
+            bus.StartVoice(channel,sound,0,0,false,path:path,send:.14f,route:BattleBus.Route.Battle);
+        }
+
+        void Place(in FieldAcoustics.Path path)
+        {
+            channel.Pan=path.Pan;
+            channel.Cutoff=path.Cutoff;
+            channel.Gain=FieldBanter.Shout*SquadVoices.Volume*path.Gain;
         }
     }
 

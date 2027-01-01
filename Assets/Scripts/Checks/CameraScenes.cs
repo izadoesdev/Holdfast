@@ -1075,6 +1075,9 @@ namespace Siltline
                 for (float w=.15f;w>.004f;w*=.8f) { yield return PointFor(spot,w); }
                 yield return TrackpadAlive("tail carried off a panel");
                 yield return Calm("trackpad tail carried off a panel");
+                before=rig.Span;
+                yield return PointFor(hud.ControlCenter(Action.ToggleScore),1);
+                Need(rig.Span<before,"the score plate swallowed the wheel");
 
                 // 8. Scrolling during a glide stops the glide and zooms by one notch.
                 yield return ActFor(Action.Enemy,frames:3);
@@ -1156,6 +1159,8 @@ namespace Siltline
                 yield return Calm("minimap drag ended by a pan key");
                 yield return PointFor(chart,0,true);
                 Need(field.DraggingMap,"minimap did not capture a fresh press");
+                yield return PointFor(Open(new Vector2(lens.pixelWidth*.5f,lens.pixelHeight*.5f)),0,true);
+                Need(field.DraggingMap,"a minimap drag ended on the bare field");
                 var mapView=SteadyField();
                 yield return PointFor(hud.ControlCenter(Action.Menu),0,true);
                 yield return PointFor(chart+new Vector2(6,6),0,true);
@@ -1349,15 +1354,24 @@ namespace Siltline
                 SendKeys(pan);
                 yield return PointFor(spot,0,false,true);
                 Point(spot+new Vector2(30,0),0,false,true);
-                // The lens sets off for the winner's camp. The view of the field stays where the battle left it.
+                // The lens goes to the deciding place and nowhere else: neither the drag nor the key moves it.
                 var last=(rig.Focus,rig.Bearing,rig.Pivot,rig.Span);
                 var ended=game;
                 game.DeclareWinner(1);
                 yield return Frames(3);
-                Need(last==(rig.Focus,rig.Bearing,rig.Pivot,rig.Span),"the end of the battle let a drag or a key move the field");
+                Need(field.Holding ? rig.Bearing==last.Bearing && (rig.Focus-field.DecidedAt).sqrMagnitude<=(last.Focus-field.DecidedAt).sqrMagnitude :
+                    last==(rig.Focus,rig.Bearing,rig.Pivot,rig.Span),"the end of the battle let a drag or a key move the field");
                 Need(field.Modal && !field.Live && !rig.Grabbing,"the end of the battle left a gesture live");
                 // A key pressed in the first half second was meant for the battle. Then the page listens.
                 while (field.HandsOff>0) yield return null;
+                // While the deciding place is held, the first key only ends the hold.
+                if (field.Holding)
+                {
+                    yield return HoldKeys(2,pan,Key.Enter);
+                    SendKeys(pan);
+                    yield return null;
+                    Need(!field.Holding && game==ended,"a key did not end the hold, or did more than that");
+                }
                 yield return HoldKeys(2,pan,Key.Enter);
                 SendKeys(pan);
                 while (field.Menu==Panel.Loading) yield return null;

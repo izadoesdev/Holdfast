@@ -88,8 +88,19 @@ namespace Siltline
         string WatchSector(Group unit,Vector2 bearing,bool apply)
         {
             var team=Team(unit);
-            if (team.Garrison!=null || unit.Boarding!=null || team.AwaitingOrder(unit) || team.MembersInTransit || team.InboundOrder)
-                return Occupied;
+            if (unit.Boarding!=null || team.AwaitingOrder(unit) || team.MembersInTransit || team.InboundOrder) return Occupied;
+            if (team.Garrison is { } house)
+            {
+                // From a house they watch that side from its windows, as a house order with a drag says.
+                if (!house.Holdable || !System.Array.Exists(team.People,p=>p.Inside && p.Building==house)) return Occupied;
+                if (apply && bearing!=team.Accepted.Toward)
+                {
+                    team.Accepted.Toward=bearing;
+                    foreach (var p in team.People)
+                        if (p.Inside && p.Building==house) p.Hold(Map,house,team.LastOrder,turned:true);
+                }
+                return null;
+            }
             if (!team.Leader.CanObserve(Ticks)) return team.Leader.TravelPending || team.Work!=null ? Occupied : UnderFire;
             if (apply && bearing!=team.ReconBearing)
                 team.Recon=(team.LastOrder,Ticks+Production.TicksPerSecond,bearing);

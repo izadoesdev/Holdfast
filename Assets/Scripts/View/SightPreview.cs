@@ -115,7 +115,7 @@ namespace Siltline
                 foreach (var move in play.MovePreview)
                     if (move.Unit==unit) (point,heading)=(move.Point,move.Facing==default ? play.MoveFront : move.Facing);
                     else if (move.Refusal==null && !move.Unit.Stats.Helicopter) company.Add((move.Unit,move.Point));
-            var house=!play.Aiming && unit.Stats.Human ? play.HoveredStructure : null;
+            var house=!unit.Stats.Human ? null : play.Aiming ? play.HeldHouse : play.HoveredStructure;
             var target=play.Aiming ? null : play.Display.PointedReport();
             if (unit!=Unit && target.HasValue)
             {

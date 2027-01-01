@@ -241,8 +241,8 @@ namespace Siltline
             return true;
         }
 
-        // The house is no longer theirs. Whoever cannot walk is brought out to the door, where the usual rescue rules
-        // apply, and those on their way here lose their place. Whoever searched the house calls it in, so that their mates
+        // The house is no longer theirs. Whoever is hurt too badly to walk is brought out to the door, where the usual rescue
+        // rules apply, the dead stay where they fell, and those on their way here lose their place. Whoever searched the house calls it in, so that their mates
         // outside needn't go round its windows any more.
         void Surrendered(Battlefield map,int tick,Section finder)
         {
@@ -255,7 +255,8 @@ namespace Siltline
                 if (holder is { Inside:true })
                 {
                     map.Routes.Game?.ReportLoss(holder,finder);
-                    holder.Eject(map,tick);
+                    if (holder.Health==Condition.Dead) holder.LieStill();
+                    else holder.Eject(map,tick);
                 }
                 else holder?.YieldReservation();
         }
@@ -507,9 +508,10 @@ namespace Siltline
             foreach (var p in Raid.Men)
                 if (p.Building!=this) continue;
                 else if (!p.Inside) p.Enter();
+                else if (p.Health==Condition.Dead) p.LieStill();
                 else if (!p.Mobile) p.Eject(map,tick);
             foreach (var holder in Holders)
-                if (holder is { Inside:true, Health:Condition.Dead }) holder.Eject(map,tick);
+                if (holder is { Inside:true, Health:Condition.Dead }) holder.LieStill();
             Census();
         }
 
@@ -584,7 +586,7 @@ namespace Siltline
         internal void CloseRaid(int tick)
         {
             if (Raid is { Decided:>0 } raid && tick>=raid.Decided+Raid.Aftermath &&
-                !raid.Men.Exists(p=>p.Inside && p.Building==this && p.Post<0)) Raid=null;
+                !raid.Men.Exists(p=>p.Inside && p.Mobile && p.Building==this && p.Post<0)) Raid=null;
         }
 
         // One behind the other, whoever is nearest to the opening first. A launcher or an empty rifle is no use in a room. Only the next
@@ -975,8 +977,9 @@ namespace Siltline
             {
                 Walk(tick,out _);
                 if (Underway) return;
-                if (exiting && !OnDeck) { FinishExit(map,tick,displaced); return; }
+                if (exiting && !OnDeck && !BySill) { FinishExit(map,tick,displaced); return; }
             }
+            if (!Underway && BySill) { ClimbOut(map,tick); return; }
             // At the parapet. Once it is over the stairs are free again: whoever was driven out stays, since the house is
             // theirs after all, and whoever has been sent elsewhere goes down. If the rope has lost its place he looks for another.
             if (exiting && !Underway && (!Building.Contested || Building.RopeAt(At)==null))

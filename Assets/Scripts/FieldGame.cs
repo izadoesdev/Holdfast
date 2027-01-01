@@ -6,10 +6,10 @@ using UnityEngine.SceneManagement;
 
 namespace Siltline
 {
-    public enum Tool { Select, Build, Rally, AimMission, AirStation, ForceTarget, Patrol, DroneStrike, FieldPoint, Land, Stage, OuterStreets }
+    public enum Tool { Select, Build, Rally, AimMission, AirStation, ForceTarget, Patrol, DroneStrike, FieldPoint, Land, Stage, OuterStreets, Point }
     // What the next click tells the selected helicopters. It is the order a right click gives them.
     internal enum FlightStep : byte { None, PickUp, SetDown, Next, Circle }
-    public enum Panel { Field, Main, Setup, Options, Pause, Guide, Confirm, Leave, Report, Loading, Lan, Updates, WhatsNew, Eliminated, War, Army }
+    public enum Panel { Field, Main, Setup, Options, Pause, Guide, Confirm, Leave, Report, Loading, Lan, Updates, WhatsNew, Eliminated, War, Army, GiveUp }
     public enum Action
     {
         Ground, Block, Map, Group, Person, Base, Pause, Speed, Speaker, Guide, Recruit, Buy,
@@ -33,8 +33,8 @@ namespace Siltline
         ToggleHud, CyclePosture, RotateBuild, SnapFree, ClearFire, CheckSight,
         Review, Moment, ToggleWeapon, Land, BuyMounted, Relieve, NextWaiting, SoloArmies, Depot, TakeDown, WatchBattle, ReplayView, ReplayMark, ReplayList, ReplayTurn, SendCrew, TakeWheel, WatchFilm, FilmClip,
         StageUnit, StageArmy, StageMove, StageRemove, StageReset, BattleStart, OverheardTown, Kit, ReportPage, OuterStreets, War, StayLow, FaceNorth, Fly, KeepGroup, RecallGroup,
-        OpenArmy, ArmyName, ArmyPreset, ArmyTab, ArmyKit, ArmyAdd, ArmyRemove, ArmyPage, ArmyStart, DropStop, HousePlan, SendArrival, FieldOffer,
-        FriendName, InviteFriend, JoinFriend, CopyCode, NewCode, AnswerFriend, RefreshInvite, Tempo
+        OpenArmy, ArmyName, ArmyPreset, ArmyTab, ArmyKit, ArmyAdd, ArmyRemove, ArmyPage, ArmyStart, ArmyRoll, DropStop, HousePlan, SendArrival, FieldOffer,
+        FriendName, InviteFriend, JoinFriend, CopyCode, NewCode, AnswerFriend, RefreshInvite, Tempo, GiveUp, DroneView, Point, Weather, FightFromHere
     }
 
     public sealed partial class FieldGame : MonoBehaviour
@@ -44,6 +44,7 @@ namespace Siltline
         internal MatchWatch Diagnostics { get; private set; }
         readonly FlightLog flights=new();
         readonly IdleLog standing=new();
+        internal string Undone(Group g) => standing.Undone(Game.Sections(g.Side)[g.Id]);
         internal DesktopUpdate Updates { get; private set; }
         internal DesktopInstall Installer { get; private set; }
         MatchRules soloRules;
@@ -76,6 +77,8 @@ namespace Siltline
         internal const int AnyOpponent=-1;
         internal const int TwoPairs=-4;
         readonly int?[] computerChoice=new int?[LanSession.MaxPlayers];
+        // Where the country picked for each computer seat is kept.
+        static readonly string[] computerKeys={ null,"ThornFaction","BirchFaction","FlintFaction" };
         internal int Opponent => ComputerNation(1);
         internal int ComputerNation(int seat) => computerChoice[seat] ?? (int)Setup.FactionFor(MatchRules.SideAt(seat));
 
@@ -137,6 +140,9 @@ namespace Siltline
         (Vector2 focus,float span,float bearing,float rise)? beforeReports;
         (Action action,int id) visiting;
         int visitRoof=-1;
+        // The vehicle a radio call is about. The view goes on with it: from where it has come, how fast it moves
+        // and the seconds between the vehicle's reports.
+        (Group unit,Vector2 at,Vector2 speed,float pace) radioCaller;
         internal bool Visiting(Action action,int id) => CanReturn && visiting==(action,id);
         (Vector2 start,Vector2 end)? openingRoute;
         int lastAlert, newestAlert;
@@ -146,12 +152,20 @@ namespace Siltline
             !Rig.Grabbing && House==null && !hud.DetailsOpen && !hud.SupplyOpen;
         public bool Dragging { get; private set; }
         internal bool Aiming { get; private set; }
+        // The house a right press was on while it is drawn out. The drag says which way they watch from it.
+        internal Structure HeldHouse { get; private set; }
         // The right button is held, but the pointer is back on the own unit or on a panel. Let go there and no order goes out.
         internal bool CallsOff { get; private set; }
         internal Vector2 AimPoint { get; private set; }
         internal Vector2 AimHeading { get; private set; }
         readonly List<MovePlace> movePreview=new();
-        internal IReadOnlyList<MovePlace> MovePreview => movePreview;
+        // One unit on its own has nothing to show beside its order, unless it would ride there.
+        internal IReadOnlyList<MovePlace> MovePreview => Selection.Count>1 || townSign || movePreview.Exists(static p=>p.Ride!=null)
+            ? movePreview : System.Array.Empty<MovePlace>();
+        // Carriers nobody picked that the preview would ask for a ride. Only an aimed order shows them before it is given,
+        // so only that one asks. Riding along shows no preview, and the guided battle teaches its walk.
+        readonly List<MovePlace> lentRides=new();
+        List<MovePlace> Lending => Aiming && !Rig.LowView && !Training.Active ? lentRides : null;
         internal Vector2 MovePreviewAt { get; private set; }
         internal Vector2 MoveFront { get; private set; }
         internal float MoveSentAt { get; private set; }=float.NegativeInfinity;
@@ -225,7 +239,8 @@ namespace Siltline
         const float SampleStep = 2.4f;
         public readonly List<Vector2> Path = new(40);
         readonly List<Vector2> drawing = new(40);
-        readonly List<Vector2> trenchPreview = new(24);
+        readonly List<Vector2> trenchPreview = new(24), dug = new(2);
+        (int second,int works,Vector2 point,Vector2 right,TrenchShape shape) dugFor;
         internal readonly List<Vector2> AccessRoute = new(12);
         internal int AccessLength { get; private set; }
         internal bool FreePlacement => Mode==Tool.Build && Construction!=Works.Trench && !CommandHeld && Prefs.Keys.Held(Keyboard.current,Action.SnapFree);
@@ -252,10 +267,24 @@ namespace Siltline
         internal Vector2 MissionPoint => Game.Map.Size.Clamp(hud.OverChart(Pointer) ? hud.MapTarget(Pointer) : WorldMouse);
         internal bool PickingPoint => Mode is Tool.AimMission or Tool.Patrol or Tool.DroneStrike or Tool.FieldPoint or Tool.Land;
         internal bool ShiftHeld => Keyboard.current?.shiftKey.isPressed==true;
-        internal bool DroneCrew => Selection.Count==1 && SelectedPerson<0 && First.Stats.PilotsDrone;
-        internal bool CanPatrol => DroneCrew && First.FlightState is not (DroneState.Diving or DroneState.Refitting) && Game.CanOrder(First);
-        internal bool DroneUp => CanPatrol && !First.NeedsLaunch;
-        internal bool CanDive => CanPatrol && First.Scouting;
+        // Only drone teams are selected. They patrol and hover together; the first one dives.
+        internal bool DroneCrew => Selection.Count>0 && SelectedPerson<0 && Selection.TrueForAll(static g=>g.Stats.PilotsDrone);
+        bool Patrols(Group g) => g.FlightState is not (DroneState.Diving or DroneState.Refitting) && Game.CanOrder(g);
+        internal bool CanPatrol => DroneCrew && Selection.Exists(Patrols);
+        internal bool DroneUp => DroneCrew && Patrols(First) && !First.NeedsLaunch;
+        internal bool CanDive => DroneCrew && Patrols(First) && First.Scouting;
+        // Why none of the selected drones can circle there.
+        internal string PatrolError(Vector2 point)
+        {
+            string refused=null;
+            foreach (var g in Selection)
+            {
+                var error=Game.PatrolError(g,point);
+                if (error==null) return null;
+                refused??=error;
+            }
+            return refused;
+        }
         // The second button of the same tool: smoke instead of shells.
         bool aimsSmoke;
         internal bool MissionSmoke => Mode==Tool.AimMission && aimsSmoke;
@@ -370,10 +399,14 @@ namespace Siltline
         bool boxStarted;
         Group lastClicked;
         float lastClickAt;
+        // The last order given with the pointer.
+        float orderedAt=float.NegativeInfinity;
+        Vector2 orderedPointer;
+        int orderedSelection;
 
         internal static void Boot()
         {
-            if ((SceneManager.GetActiveScene().name == "SampleScene" || SceneManager.GetActiveScene().name == "LowWater") &&
+            if (SceneManager.GetActiveScene().name == "LowWater" &&
                 !FindAnyObjectByType<FieldGame>())
                 new GameObject("Holdfast").AddComponent<FieldGame>();
         }
@@ -439,6 +472,8 @@ namespace Siltline
             tones.ignoreListenerPause = true;
             keys = new InterfaceKeys(tones,Prefs);
             Lan.Feedback+=Notify;
+            Lan.Pointed+=ShowPoint;
+            Lan.Ordered+=ShowFriendOrder;
             Training=new Training(this);
             // Direct-to-field fixtures predate the menu and exercise base conquest.
             bool fixture=SavedOptions.Check && !SavedOptions.Flag("-check-menus") &&
@@ -448,8 +483,9 @@ namespace Siltline
             int mode=fixture ? (int)BattleMode.Conquest : SavedOptions.Read("BattleMode",(int)BattleMode.TownControl);
             int rival=SavedOptions.Read("RivalCommand",(int)MatchRules.DefaultDifficulty);
             int faction=SavedOptions.Read("AlderFaction",0);
-            int rivalArmy=SavedOptions.Read("ThornFaction",-2);
-            if (rivalArmy>=AnyOpponent && rivalArmy<MatchRules.FactionCount) computerChoice[1]=rivalArmy;
+            for (int seat=1;seat<computerKeys.Length;seat++)
+                if (SavedOptions.Read(computerKeys[seat],-2) is var choice && choice>=AnyOpponent && choice<MatchRules.FactionCount)
+                    computerChoice[seat]=choice;
             var battleMode=new MatchRules((BattleMode)mode).Mode;
             Setup = new MatchRules(battleMode,
                 DurationChoice(battleMode,Mathf.Clamp(SavedOptions.Read("BattleMinutes",PresetMinutes),1,MatchRules.ClockMinutes)),
@@ -457,12 +493,21 @@ namespace Siltline
                 ValidDifficulty(rival) ? (Difficulty)rival : MatchRules.DefaultDifficulty,
                 SavedOptions.Read("TownTarget",Town.Default),
                 alderFaction:(uint)faction<MatchRules.FactionCount ? (Faction)faction : Faction.Union,
-                thornFaction:computerChoice[1]>=0 ? (Faction?)rivalArmy : null);
+                thornFaction:computerChoice[1]>=0 ? (Faction?)computerChoice[1] : null);
+            if (SavedOptions.Read("BattleSky",0) is var sky && (uint)sky<=(uint)Sky.Foul) Setup=Setup.With(sky:(Sky)sky);
+            int armies=SavedOptions.Read("BattleArmies",2);
+            if (armies is 3 or 4 && MatchRules.Supports(Setup.Mode,armies))
+                Setup=Setup.Armies(armies,(1<<armies)-2,SavedOptions.Read("BattlePairs",0)==1);
+            for (int seat=2;seat<computerKeys.Length;seat++)
+                if (computerChoice[seat]>=0) Setup=Setup.WithFaction(MatchRules.SideAt(seat),(Faction)computerChoice[seat]);
+            int start=SavedOptions.Read("BattleStart",0);
+            if ((uint)start<=(uint)BattleStart.LastStand) StartChoice=(BattleStart)start;
             hud = FieldHud.Create(this);
             titleVisits=SavedOptions.Read("TitleCamp",0);
             dropUses=SavedOptions.Read("DropOffUses",0);
             buildUses=SavedOptions.Read("BuildUses",0);
             flightHint=SavedOptions.Read("FlightHint",0)==0;
+            wheelHint=SavedOptions.Read("WheelHint",0)==0;
             lens=Camera.main;
             if (!lens)
             {
@@ -513,7 +558,7 @@ namespace Siltline
             if (opening==null && ChosenArmy!=null && !train && destination==Panel.Field && !ReplaySeed.HasValue && !Lan.Active)
                 opening=ShortWar.Opening.Battle(ChosenArmy,rules,SelectedLayout);
             ChosenArmy=null;
-            if (opening==null && !WarBattle && fromTitle && StartChoice!=BattleStart.Storm && Stands(rules))
+            if (opening==null && !WarBattle && fromTitle && Stands(rules))
             {
                 hud.MeetCommander(Game);
                 View.Strike();
@@ -602,6 +647,7 @@ namespace Siltline
         {
             if (rebuilt==null) CloseReplay();
             LeaveAir();
+            CloseDroneView();
             Training.End();
             Relief.End();
             yield return null;
@@ -656,6 +702,8 @@ namespace Siltline
                 trenchProbe=default;
                 TrenchAttack=null;
                 Selection.Clear();
+                System.Array.Clear(Points,0,Points.Length);
+                FriendOrders.Clear();
                 movePreview.Clear();
                 MoveSentAt=float.NegativeInfinity;
                 ClearControlGroups();
@@ -679,8 +727,6 @@ namespace Siltline
             int seed=ReplaySeed ?? (network ? Lan.Seed : train || Application.isBatchMode ? 0 : System.Environment.TickCount);
             // A city takes the rules seconds. They lay it out while the old models are cleared away or the shaders warm up,
             // and the page goes on being drawn.
-            if (destination==Panel.Field && !train && !ReplaySeed.HasValue && StartChoice==BattleStart.Storm)
-                seed=StormSeed;
             if (opening is { Solo:false }) seed=War.Seed;
             var raising=rebuilt==null ? Raise(SelectedLayout,rules,seed,ground,opening) : null;
             ground=null;
@@ -739,6 +785,7 @@ namespace Siltline
                     clock.Restart();
                 }
             }
+            foreach (var _ in FieldAudio.Unpack()) yield return null;
             Sounds = new FieldAudio(Game, world) { Ear=ambience.Ear };
             View.Banter=Sounds.Banter;
             Sounds.Banter.Book.Follow(lastBanter);
@@ -951,13 +998,15 @@ namespace Siltline
             keys.Offer(KeySound.Close);
             if (Menu==Panel.Report) { EndReview(); return; }
             if (Menu==Panel.War) hud.LeaveWar();
-            if (Menu==Panel.Army) CloseArmy();
+            if (Menu==Panel.Army) LeaveArmy();
             Diagnostics.Back(Menu);
             if (Menu==Panel.Updates) Installer.Abort();
             if (Menu==Panel.WhatsNew) hud.SelectNews(0);
             if (Menu==Panel.Lan)
             {
                 if (hud.ChoosingSeat) hud.EditSeats(0);
+                // Closing a lobby others sit in is asked first, as leaving a battle is.
+                else if (Lan.Hosting && Lan.Count()>1) Push(Panel.Leave);
                 else EndLan();
                 return;
             }
@@ -986,7 +1035,9 @@ namespace Siltline
             Lan.Poll();
             // Advance also accrues credit on idle frames. Time only queued work, after polling.
             long started=Lan.HasUpdates ? Timings.Cpu : 0;
-            steps=Lan.Advance(Time.unscaledDeltaTime);
+            // A returning player's battle is rebuilt behind the lobby page, so the rebuild may take most of each frame:
+            // 50 ms still answers the page. A slice the length of one screen frame gains nothing with VSync.
+            steps=Lan.Advance(Time.unscaledDeltaTime,.05,int.MaxValue);
             advanceMs=started!=0 ? Elapsed(ref started) : 0;
             if (Lan.NeedsBuild)
             {
@@ -1037,6 +1088,7 @@ namespace Siltline
             }
             Aiming=aimTrench=rotatingSite=CallsOff=false;
             dropCarrier=null;
+            HeldHouse=null;
             aimTown=null;
             aimHouse=null;
             townPlans.Clear();
@@ -1068,12 +1120,23 @@ namespace Siltline
 
         void BeginNavigation(int person = -1, bool keepMap=false)
         {
+            CloseDroneView();
             EndVisits();
             if (!keepMap) hud.LeaveMap();
             ReleasePointer();
             Rig.CancelNavigation();
             following = false;
             SelectedPerson = person;
+        }
+
+        // A jump keeps the way back: to the view it left, or to the first one of a run of jumps. A hand pan ends the run.
+        bool panned;
+        void Jump(int person=-1,bool keepMap=false)
+        {
+            var origin=!panned && beforeReports is { } first ? first : (Rig.Focus,Rig.Span,Rig.Bearing,Rig.FocusRise);
+            BeginNavigation(person,keepMap);
+            (beforeReports,panned)=(origin,false);
+            visiting=default;
         }
 
         void FrameBase(Vector2 point)
@@ -1086,6 +1149,7 @@ namespace Siltline
         {
             beforeReports=null;
             visitRoof=-1;
+            radioCaller=default;
             newestAlert=lastAlert=0;
         }
 
@@ -1104,9 +1168,9 @@ namespace Siltline
             }
             // A sighting is about the contact, not the unit which called it in.
             // Keep historical fixes and wrecks where the report put them.
+            bool live=chosen.Kind is DeskUpdate.UnderFire or DeskUpdate.Incoming or DeskUpdate.Pinned or DeskUpdate.Hull or DeskUpdate.ManDown;
             if (source!=null && chosen.Position.HasValue && (source.ReportedAt!=chosen.ObservedAt || source.Position!=point))
             {
-                bool live=chosen.Kind is DeskUpdate.UnderFire or DeskUpdate.Incoming or DeskUpdate.Pinned or DeskUpdate.Hull or DeskUpdate.ManDown;
                 if (!live || Game.Ticks-chosen.At>=CommandPost.FightQuiet ||
                     (source.Position-point).sqrMagnitude>FieldCamera.Opening*FieldCamera.Opening) source=null;
             }
@@ -1120,15 +1184,15 @@ namespace Siltline
                         break;
                     }
             Visit(Action.VisitReport,chosen.Serial,point,hud.ReportText(chosen),hud.ReportAge(chosen),source,fight);
+            if ((live || !chosen.Position.HasValue) && source is { Stats:{ Human:false } })
+                radioCaller=(source,source.Position,default,Game.Sections(source.Side)[source.Id].ReportInterval*Skirmish.Step);
             if (serial==0) { newestAlert=head; lastAlert=chosen.Serial; }
             hud.Acknowledge(chosen.Serial);
         }
 
         void Visit(Action action,int id,Vector2 point,string label,string age,Group source=null,Town fight=null)
         {
-            var origin=beforeReports ?? (Rig.Focus,Rig.Span,Rig.Bearing,Rig.FocusRise);
-            BeginNavigation(SelectedPerson);
-            beforeReports=origin;
+            Jump(SelectedPerson);
             visiting=(action,id);
             if (hud.Dispatches) hud.Fold();
             // A formation centre can be empty. Prefer a fighting member, then
@@ -1386,8 +1450,16 @@ namespace Siltline
             // A Mac starting behind another window initially runs at 15 fps.
             // Restore the chosen rate as soon as focused, including during load.
             Pace(Application.isFocused);
-            // The sight is the pointer while one drives.
-            Cursor.visible=!(Aimed && AtControls && CanTakeWheel);
+            // While one drives, the mouse turns the view. It must not run out of the window on the way.
+            bool sighting=Sighting && Application.isFocused;
+            Cursor.visible=!sighting;
+            // In full screen a pointer pushed to the side of a battle mustn't slip onto another monitor, or the view
+            // stops. Menus let it cross. Unity can't hold it on a Mac, and a window stays a window.
+            bool penned=Application.isFocused && Menu==Panel.Field && Rig is { EdgePan:true } &&
+                Screen.fullScreenMode!=FullScreenMode.Windowed;
+            var hold=sighting && !Application.isBatchMode ? CursorLockMode.Locked :
+                penned ? CursorLockMode.Confined : CursorLockMode.None;
+            if (Cursor.lockState!=hold) Cursor.lockState=hold;
             hud.Unveil();
             bool arriving=loading!=null;
             if (stoodAt>0) NoteArrival(arriving);
@@ -1535,11 +1607,12 @@ namespace Siltline
             HandsOff -= dt;
             var mouse = Mouse.current;
             var previousPointer=Pointer;
-            if (acceptInput && mouse != null) Pointer = mouse.position.ReadValue();
+            if (Sighting) Pointer = Rig.Lens.pixelRect.center;
+            else if (acceptInput && mouse != null) Pointer = mouse.position.ReadValue();
             ReadSightHold(keyboard,mouse);
             if (Boxing) boxStarted=true;
             // A release and another press can arrive together, even when a shortcut consumes this frame.
-            var aimButton=DrawingAttack ? mouse?.leftButton : mouse?.rightButton;
+            var aimButton=mouse==null ? null : AimButton(mouse);
             if (Aiming && (aimButton==null || aimButton.wasPressedThisFrame ||
                 !aimButton.isPressed && !aimButton.wasReleasedThisFrame)) ReleasePointer();
             if ((Dragging || draggingMap || turningView) && (mouse == null ||
@@ -1554,6 +1627,8 @@ namespace Siltline
                 now.Hit=(Action.Block,0);
                 now.FieldLabel=false;
             }
+            // Nothing is pressed with the sight. What happens to lie over the middle of the picture stops no shot.
+            if (Sighting && now.CurrentLayout) (now.Hit,now.FieldLabel)=((Action.Ground,0),false);
             // The sign of a unit that gets the order lies over the ground: what is under it is meant. Boarding and aid mean the unit.
             if (now.FieldLabel && now.Hit.action==Action.Unit && Selection.Contains(Game.OwnGroups[now.Hit.value]) &&
                 (ModifierOrder || mouse?.rightButton.wasPressedThisFrame==true) && BoardTarget(now.Hit)==null && AidTarget(now.Hit)==null)
@@ -1597,12 +1672,15 @@ namespace Siltline
                 if (covered && Rig.Grabbing) Rig.CancelNavigation();
                 bool blockPointer=hud.ExpandedMap ?
                     draggingMap || !now.CurrentLayout || !hud.OverChart(Pointer) ||
-                    hud.SupplyOpen && now.Hit.action is not (Action.Map or Action.SupplySite or Action.SupplyUnit) : now.OverPanel;
+                    hud.SupplyOpen && now.Hit.action is not (Action.Map or Action.SupplySite or Action.SupplyUnit) :
+                    now.OverPanel && !hud.OverTopPlate(Pointer);
                 bool turnWheel=Rig.SpinLocked && now.Keys && keyboard.shiftKey.isPressed && !OverHud && !covered &&
                     !Dragging && !Rig.Grabbing && !BuildPending && mouse!=null && mouse.scroll.ReadValue().y!=0;
                 bool wasDistrict=hud.DistrictOpen;
+                Rig.HandOn=Sighting;
                 var navigation=Rig.Update(navigationTime,covered || blockPointer || turnWheel,
-                    AtControls || draggingMap || turningView || Dragging || Aiming || !InAir && ModifierOrder,hud.ExpandedMap || InAir,AtControls);
+                    AtControls || draggingMap || turningView || Dragging || Aiming || !InAir && (ModifierOrder || Rig.LowView && Armed),
+                    hud.ExpandedMap || InAir || Scoping,AtControls);
                 now.Drive=navigation.Pan;
                 if (turnWheel && Rig.PanelWheel!=0)
                 {
@@ -1612,6 +1690,7 @@ namespace Siltline
                 if (hud.Dispatches && hud.OverDrawer(Pointer) && Rig.PanelWheel!=0)
                     hud.ScrollReports(Rig.PanelWheel);
                 if (InAir) SteerAir(navigation,navigationTime,now.OverPanel);
+                else if (Scoping) SteerLens(navigation,navigationTime);
                 if (hud.SupplyOpen && !draggingMap) hud.SteerSupply(navigation,navigationTime);
                 bool press=mouse!=null && (mouse.leftButton.wasPressedThisFrame || mouse.rightButton.wasPressedThisFrame);
                 if (wasDistrict && !draggingMap && !covered && now.CurrentLayout)
@@ -1630,8 +1709,11 @@ namespace Siltline
                 if (Rig.Steered && draggingMap) ReleasePointer();
                 steering = Rig.Steered || draggingMap;
                 if (Rig.Steered) following = false;
+                panned|=navigation.Pan!=Vector2.zero || navigation.Grab;
             }
             else if (now.Reviewing && !now.Interrupt) Rig.Update(dt,now.OverPanel,draggedMoment);
+            // The lens glides to where the battle was decided. No hand moves it.
+            else if (Holding) Rig.Update(dt,true,true);
             else
             {
                 if (Live && now.Interrupt) Rig.ReadWheel(mouse,dt,overPanel:true);
@@ -1644,7 +1726,9 @@ namespace Siltline
             var previousTarget=(HoveredStructure,HoveredWork,Hovered,HoveredMember);
             // Never leave the last frame's target standing for an order.
             (hoveredSite,HoveredOrderTarget,HoveredMember,Hovered,Conversion,HoveredWork,HoveredStructure)=(null,false,-1,null,null,null,null);
-            if (Rig.LowView)
+            // Riding along, an order looks under the pointer as from above. A hover or a left drag stays a look around.
+            bool low=Rig.LowView, ordering=low && Ordering(Mouse.current);
+            if (low && !ordering)
             {
                 hud.Pointing(false,true,FilmTime.Now);
                 // A label can describe a direct hit. Never turn a glance into a ground order.
@@ -1652,7 +1736,7 @@ namespace Siltline
                     !now.OverPanel && !Rig.Grabbing && Mode==Tool.Select)
                 {
                     now.Pick=View.Pick(this,Pointer,assist:false);
-                    if (now.Pick.enemy is int i) now.Pick.enemy=View.EnemyPoses[i].Key;
+                    KeepGlance();
                 }
                 OverHud=true;
                 PreviewUpgrade=false;
@@ -1685,12 +1769,37 @@ namespace Siltline
             // A roof or label may project outside the job's ground footprint.
             if (selecting && HoveredStructure != null && HoveredWork?.Building != HoveredStructure)
                 HoveredWork=HouseWork(HoveredStructure);
+            if (ordering)
+            {
+                // A ray that climbs past everything meets no ground to go to.
+                var point=Rig.PointerPoint(Pointer,out var ray);
+                if (!OverHud && ray.direction.y>=0 && now.Pick is { group:null, behind:null, enemy:null, house:null, site:null } &&
+                    point.y-Game.Map.GroundHeight(Game.Map.Size.Clamp(point.Ground()))>1)
+                {
+                    if (!Aiming) Notify("That's the sky. Click the ground.");
+                    (OverHud,now.Hit)=(true,(Action.Block,0));
+                }
+                KeepGlance();
+            }
 
             // A camera move or a unit walking under a parked pointer isn't a request for help.
             bool moved=Pointer!=previousPointer;
             bool clear=!selecting || now.OverPanel || now.Panning || Dragging || Aiming ||
                 !moved && previousTarget!=(HoveredStructure,HoveredWork,Hovered,HoveredMember);
             hud.Pointing(moved,clear,FilmTime.Now);
+        }
+
+        // A tool that takes the left press itself.
+        bool Armed => PickingPoint || NextFlight!=FlightStep.None || Mode is Tool.ForceTarget or Tool.OuterStreets or Tool.Stage or Tool.AirStation or Tool.Point;
+
+        // A right press, a drag under way or a click with a tool in the hand. At the wheel these drive and shoot.
+        bool Ordering(Mouse mouse) => !AtControls && mouse!=null && (Aiming || mouse.rightButton.wasPressedThisFrame || ModifierOrder ||
+            mouse.leftButton.wasPressedThisFrame && Armed);
+
+        // The glance's label is drawn after the enemies are listed anew, so it holds the man and not his place in the list.
+        void KeepGlance()
+        {
+            if (now.Pick.enemy is int i) now.Pick.enemy=View.EnemyPoses[i].Key;
         }
 
         void Command(bool acceptInput,Panel before,bool wasPaused,bool focused,bool resumed,bool arriving)
@@ -1729,7 +1838,7 @@ namespace Siltline
             bool sameControls=!now.Interrupt && hud.LayoutCurrent && (!now.OverPanel || drawnSelection==selectionRevision) &&
                 (!now.UnitCard || inspection==(SelectedPerson,Following)) &&
                 controls==(hud.PanelLayout,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage,Mode,corners.Count,House,First);
-            if ((!Rig.LowView && !Following || now.OverPanel) &&
+            if ((!Rig.LowView && !Following || now.OverPanel || Ordering(mouse)) &&
                 acceptInput && now.CurrentLayout && mouse!=null && Menu==before && Modal==now.WasModal &&
                 display==(InAir,Minimal) && (sameControls || fixedPress))
             {
@@ -1869,8 +1978,16 @@ namespace Siltline
                 House=null;
             // A replacement takes the slot, but the old member's local view lasts until the new roll call.
             if (!InspectionCurrent) SelectedPerson=-1;
-            // A lost rider stops the camera without dismissing the player's current panel.
-            if (following && (SelectedPerson<0 || !First.Reports[SelectedPerson].CanFollow))
+            // The picture lasts while its crew alone is chosen, the field is up and the drone is on patrol.
+            if (Scoping && (Selection.Count!=1 || First!=lensTeam || SelectedPerson>=0 || Site!=null || hud.ExpandedMap))
+                CloseDroneView();
+            else if (Scoping && !DroneFlies(lensTeam))
+            {
+                Notify("The drone is off its patrol");
+                CloseDroneView();
+            }
+            // A lost rider stops the camera without dismissing the player's current panel. One who climbs aboard is ridden with.
+            if (following && (SelectedPerson<0 || First.Reports[SelectedPerson] is var rode && (rode.Condition==Condition.Dead || rode.Recovered)))
             {
                 following=false;
                 Rig.CancelNavigation();
@@ -1886,29 +2003,47 @@ namespace Siltline
             {
                 if (Rig.LowView) Rig.EndCampShot();
             }
+            else if (Scoping) DroneShot();
             else
             {
                 Rig.EndSurveyShot();
                 var rider=Following && First.Id<View.VisibleGroups ? First : null;
                 float fraction=remainder/Skirmish.Step;
                 var motion=rider==null ? default : Game.FriendlyMotion(rider,SelectedPerson,fraction);
-                // The body can fall or board before the next roll call reaches the desk.
-                if (rider!=null && rider.Stats.Human && (motion.Dead || motion.Recovered || motion.Aboard))
+                // The body can fall before the next roll call reaches the desk.
+                if (rider!=null && rider.Stats.Human && (motion.Dead || motion.Recovered))
                 {
                     following=false;
                     Rig.CancelNavigation();
                     rider=null;
                 }
-                Rig.Follow(this,rider,SelectedPerson,motion,fraction,Time.deltaTime);
+                int slot=SelectedPerson;
+                int? passenger=null;
+                // Aboard, the view goes with what carries him, and is his own again when he is out.
+                if (rider!=null && motion.Aboard && Carrying(motion.CarrierKey) is { } carrier)
+                {
+                    (rider,slot,passenger)=(carrier,0,selectedPersonKey);
+                    motion=Game.FriendlyMotion(carrier,0,fraction);
+                }
+                Rig.Follow(this,rider,slot,motion,fraction,Time.deltaTime,passenger);
             }
-            Rig.Watch(FilmTime.Step, Live && !InAir && !hud.DistrictOpen, now.OverPanel);
+            Rig.Watch(FilmTime.Step, Live && !InAir && !Scoping && !hud.DistrictOpen, now.OverPanel);
             Rig.Settle(Time.deltaTime);
             // Keep a cutaway open over the person it revealed. Don't lift new
             // roofs as the street passes under a stationary cursor during a pan.
             var roof=HoveredStructure ?? now.Pick.cutaway;
             bool lift=roof!=null && (!now.Panning && HoveredStructure!=null || OpenRoofs.Contains(roof.Id));
             OpenRoofs.Clear();
-            if (Rig.Steered || Rig.ManuallyZoomed || draggingMap || turningView) visitRoof=-1;
+            if (Rig.Steered || draggingMap || turningView) (visitRoof,radioCaller)=(-1,default);
+            // Taking one report's time to make up each, the view rolls on instead of hopping to every report.
+            // Under the map or in the air the lens is elsewhere, and the way gone meanwhile is made up afterwards.
+            if (radioCaller.unit is { } caller && !InAir && !hud.ExpandedMap)
+            {
+                var from=radioCaller.at;
+                radioCaller.at=Vector2.SmoothDamp(from,caller.Position,ref radioCaller.speed,radioCaller.pace,
+                    float.PositiveInfinity,FilmTime.Step);
+                if (radioCaller.at!=from) Rig.Carry(radioCaller.at-from);
+            }
             if (visitRoof>=0) OpenRoofs.Add(visitRoof);
             if (House!=null) OpenRoofs.Add(House.Id);
             if (lift) OpenRoofs.Add(roof.Id);
@@ -1918,12 +2053,19 @@ namespace Siltline
                 if (g.Target >= 0 && g.ActiveOrder) OpenRoofs.Add(g.Target);
                 if (Game.Indoors(g) is { } room) OpenRoofs.Add(room.Id);
             }
-            if (InAir || Rig.LowView) OpenRoofs.Clear();
+            if (InAir || Scoping || Rig.LowView) OpenRoofs.Clear();
             if (InAir) AirShot();
             idle=0;
             Frame.Part(this,static play => play.idle=play.Encamp());
             if (Filming && OnCourse) FilmLens();
             video.Focus(Rig.Reach);
+        }
+
+        Group Carrying(int key)
+        {
+            for (int i=0;i<View.VisibleGroups;i++)
+                if (Game.OwnGroups[i] is { ReportedAt:>=0,Safe:false,HasReports:true } group && group.Reports[0].Key==key) return group;
+            return null;
         }
 
         float idle;
@@ -1953,7 +2095,7 @@ namespace Siltline
                 play.BuildPoint,play.PreviewRoute,play.BuildYaw,play.Invalid == null));
             if (Aiming)
             {
-                if (DrawingAttack || aimTrench || AimingDrop || townPlans.Count>0 || OverHud || (Selection.Count>1 ? movePreview.Count==0 : AimHeading==default)) View.ClearArrivals();
+                if (DrawingAttack || aimTrench || AimingDrop || HeldHouse!=null || townPlans.Count>0 || OverHud || (Selection.Count>1 ? movePreview.Count==0 : AimHeading==default)) View.ClearArrivals();
                 else Frame.Part(this,static play => play.View.ShowArrivals(play));
             }
             Timings.Lap(Timings.Part.Preview,stage);
@@ -1976,7 +2118,7 @@ namespace Siltline
             float fraction=PictureFraction;
             View.RenderEffects(Rig.Lens,Weather,fraction,OpenRoofs);
             long shakeStart=Timings.Now;
-            if (!InAir && Prefs.Shake.Enabled) Rig.Shake(View.Jolt);
+            if (!InAir && !Scoping && Prefs.Shake.Enabled) Rig.Shake(View.Jolt);
             long audioStart=Timings.Lap(Timings.Part.Shake,shakeStart);
             Sounds.Chosen=First?.Id ?? -1;
             Frame.Part((play:this,fraction),static x => x.play.Sounds.Listen(x.play.Rig,x.play.MatchSpeed,x.fraction,x.play.View.Burning));
@@ -2043,7 +2185,17 @@ namespace Siltline
 
         void Result(Receipt receipt,string success,bool priority=false)
         {
-            if (!receipt.Pending) Result(receipt.Check,success,priority);
+            if (receipt.Pending) WhenTaken(receipt.Reply,success,priority);
+            else Result(receipt.Check,success,priority);
+        }
+
+        // A joined player reads the line once the host has taken the order, unless the rules worded their own answer.
+        void WhenTaken(OrderBatch request,string success,bool priority)
+        {
+            if (success!=null) request.Resolved+=answer=>
+            {
+                if (answer.Ok && answer.Confirmation==null) Notify(success+answer.Detail,priority);
+            };
         }
 
         void Result(OrderCheck check,string success,bool priority=false)
@@ -2101,10 +2253,10 @@ namespace Siltline
             Given(order,point,"New units will move to "+Game.Location(point));
         }
 
-        // An order for a place: once it stands, the tool is put away and the place is marked.
+        // An order for a place: the place is marked at the click, and once the order stands the tool is put away.
         void Given(Receipt order,Vector2 at,string success,bool priority=false)
         {
-            if (order.Pending) { AwaitTarget(order.Reply,at); return; }
+            if (order.Pending) { AwaitTarget(order.Reply,at); WhenTaken(order.Reply,success,priority); return; }
             if (order.Ok) Placed(at);
             Result(order.Check,success,priority);
         }
@@ -2115,18 +2267,21 @@ namespace Siltline
             Mark(at);
         }
 
+        // A joined player's click is marked like any other. Only the tool waits for the host, in case it refuses.
         void AwaitTarget(OrderBatch request,Vector2 point)
         {
+            Mark(point);
             TargetRequest=request;
             request.Resolved+=_ =>
             {
                 if (TargetRequest!=request) return;
                 TargetRequest=null;
-                if (request.Accepted>0) Placed(point);
+                if (request.Accepted>0 && Mode!=Tool.Select) Cancel();
             };
         }
 
-        void AwaitBatch(OrderBatch orders,int selected,string error,Vector2? point,string label)
+        // When every order is accepted the guest reads what the host would, if the caller has it.
+        void AwaitBatch(OrderBatch orders,int selected,string error,string label,string done=null,bool urgent=false)
         {
             orders.Resolved=answer=>
             {
@@ -2134,8 +2289,9 @@ namespace Siltline
                 string message=selected==1 ? reason ?? answer.Confirmation ?? (label=="move" ? "Move confirmed" : "Order confirmed") :
                     $"{orders.Accepted} of {selected} {label}s confirmed";
                 if (selected>1 && reason!=null) message+="  ·  "+reason;
-                Answered(message,orders.Accepted==selected && reason==null,answer.Check);
-                if (point.HasValue && orders.Accepted>0) Mark(point.Value);
+                bool all=orders.Accepted==selected && reason==null;
+                Answered(all && done!=null ? done : message,all,answer.Check);
+                if (all && urgent) PriorityMessage=true;
             };
         }
 
@@ -2152,7 +2308,7 @@ namespace Siltline
                 if (receipt.Ok) ++given;
                 else refused??=receipt.Error;
             }
-            if (reply!=null) AwaitBatch(reply,selected>0 ? selected : reply.Remaining,refused,null,label);
+            if (reply!=null) AwaitBatch(reply,selected>0 ? selected : reply.Remaining,refused,label);
             return (given,refused,reply);
         }
 
@@ -2172,6 +2328,8 @@ namespace Siltline
             var result=Lan.Active ? Lan.Submit(order,batch) : SoloOrder(order);
             Diagnostics.Order(order.Kind,result.Error);
             if (order.Kind==Request.ControlGun) return result;
+            // Those who did get it answer, even when others of the selection were refused.
+            if (result.Ok || result.Pending) Voices?.Ordered();
             if (order.Kind is Request.Recruit or Request.Fleet && !result.Pending) Purchased(result);
             if (result.Pending)
             {
@@ -2249,7 +2407,7 @@ namespace Siltline
                 free-=squad.Present;
                 ++sent;
             }
-            if (boarding!=null) AwaitBatch(boarding,total,failure,vehicle.Position,"squad");
+            if (boarding!=null) AwaitBatch(boarding,total,failure,"squad");
             return (sent,total,failure,boarding!=null);
         }
 
@@ -2267,7 +2425,7 @@ namespace Siltline
                 carrier=vehicle;
                 ++sent;
             }
-            if (unloads!=null) { AwaitBatch(unloads,unloads.Remaining,failure,null,"order"); return; }
+            if (unloads!=null) { AwaitBatch(unloads,unloads.Remaining,failure,"order"); return; }
             if (sent==0) { Result(failure ?? "Select a vehicle with soldiers aboard",null,priority:true); return; }
             string status=sent>1 ? $"{sent} vehicles ordered to unload" :
                 Game.SeatsUsed(carrier)==0 ? $"{carrier.Call} · Passengers unloaded" :
@@ -2343,7 +2501,7 @@ namespace Siltline
                     if (keys.Press(k,Action.Pause)) Act(Action.Pause);
                     else if (enter || k.tabKey.wasPressedThisFrame) hud.MenuStep(enter ? 0 : ShiftHeld ? -1 : 1);
                 }
-                else if (Menu is Panel.Lan or Panel.Setup or Panel.Report or Panel.War or Panel.Army)
+                else if (Menu is Panel.Lan or Panel.Setup or Panel.Report or Panel.War or Panel.Army or Panel.Leave or Panel.Confirm or Panel.GiveUp)
                 {
                     // Any key ends the lens's way down to the camp.
                     if (Menu==Panel.Report && k.anyKey.wasPressedThisFrame) Act(Action.Block);
@@ -2407,6 +2565,7 @@ namespace Siltline
                 // Back out of the active interaction before clearing its selection.
                 if (turningView) { ReleasePointer(); return; }
                 if (Mode!=Tool.Select || NextFlight!=FlightStep.None || Dragging || draggingMap) { Cancel(); return; }
+                if (Scoping) { CloseDroneView(); return; }
                 if (hud.DistrictRadio) { Act(Action.Traffic); return; }
                 if (hud.BackFromSupply()) return;
                 if (hud.OpenPanel!=Action.Ground) { hud.Fold(); return; }
@@ -2432,7 +2591,8 @@ namespace Siltline
                 return;
             }
             if (Mode==Tool.Build && Plan.Line && !DiggingIn && !Dragging && !BuildPending && !OverHud &&
-                (Construction==Works.Trench ? Shape==TrenchShape.Drawn && keys.Press(k,Action.SnapFree) : keys.Press(k,Action.FitNearby)))
+                (Construction!=Works.Trench ? keys.Press(k,Action.FitNearby) :
+                    Shape==TrenchShape.Drawn && (keys.Press(k,Action.FitNearby) || keys.Press(k,Action.SnapFree))))
             {
                 PinCorner(Construction==Works.Trench ? WorldMouse : Drawn()[^1]);
                 return;
@@ -2477,12 +2637,15 @@ namespace Siltline
             }
             // An order for the selection takes the frame, also when it can't be given now. While a building is
             // placed the posture key holds it off the grid and must not stop a turn in the same frame.
+            // R and C turn it, so Retreat and Hold fire keep quiet too.
             foreach (var row in OrderRow.Keys)
                 // The mouse aims already.
-                if (row.ForSelection && !(AtControls && row.Action==Action.ForceTarget) && !(Mode==Tool.Build && row.Action==Action.CyclePosture) &&
+                if (row.ForSelection && !(AtControls && row.Action==Action.ForceTarget) && !(Mode==Tool.Build && row.Action is Action.CyclePosture or Action.HoldFire) &&
+                    !(Rig.SpinLocked && row.Action==Action.Withdraw) &&
                     (!hud.SupplyOpen || row.Action==Action.Halt) && keys.Press(k,row))
                 {
-                    if (!Obey(k,row)) Notify(row.Name+" · Unavailable for this selection");
+                    if (!Obey(k,row)) Notify(row.Action==Action.FieldOrders ? "No other orders for this selection" :
+                        row.Name+" · Unavailable for this selection");
                     return;
                 }
             if (Obey(k,Action.FindReport)) return;
@@ -2508,7 +2671,8 @@ namespace Siltline
                 for (int i=1;step!=0 && i<people.Length;i++)
                 {
                     int slot=(SelectedPerson+step*i+people.Length)%people.Length;
-                    if (!people[slot].CanFollow) continue;
+                    // Whoever rides can be switched to as well: the view is already with what carries them.
+                    if (people[slot].Condition==Condition.Dead || people[slot].Recovered) continue;
                     Act(Action.Inspect,slot);
                     return;
                 }
@@ -2546,26 +2710,41 @@ namespace Siltline
         internal bool Flying => Selection.Count>0 && SelectedPerson<0 && Selection.TrueForAll(static g=>g.Stats.Helicopter && g.Riding==null && g.Commandable);
 
         internal FlightStep NextFlight { get; private set; }
-        bool FlyLater => ShiftHeld || NextFlight==FlightStep.Next;
+        // Another button pressed while Next asks still adds its stop to the route.
+        bool queueing;
+        bool FlyLater => ShiftHeld || NextFlight==FlightStep.Next || queueing;
 
         // Pressed a second time, those aboard get out right where they are.
         void BeginFlight(FlightStep step)
         {
-            bool again=NextFlight==step;
+            bool again=NextFlight==step, then=queueing || NextFlight==FlightStep.Next;
             Cancel();
-            if (!again) NextFlight=step;
+            if (!again) (NextFlight,queueing)=(step,then && step!=FlightStep.Next);
             else if (step==FlightStep.SetDown) Unload();
         }
 
         void ReturnHome()
         {
+            // The first order may put the tool away, and the others queue as it did.
+            bool later=FlyLater;
             foreach (var craft in Selection.ToArray())
             {
-                var back=Game.ChooseFlight(craft,craft.Position,act:FlightAct.Return);
+                var back=Game.ChooseFlight(craft,craft.Position,act:FlightAct.Return,later:later);
                 if (back.Refusal!=null) Result(back.Refusal,null,priority:true);
-                else Given(Order(BattleOrder.Fly(back)),back.At,craft.Call+" · "+back.Text,priority:true);
+                else Given(Order(BattleOrder.Fly(back)),back.At,Told(back),priority:true);
             }
             Cancel();
+        }
+
+        // Which of the helicopters answers a click: for a squad the first that can take it, else the first that would set somebody down.
+        Group Answering(Group squad)
+        {
+            // Asked every frame, so without a closure.
+            Group seated=null;
+            foreach (var g in Selection)
+                if (squad==null ? Game.WillCarry(g,FlyLater) : Game.BoardError(squad,g)==null) return g;
+                else if (squad!=null && g.Seats>0) seated??=g;
+            return seated??First;
         }
 
         FlightChoice flight;
@@ -2594,7 +2773,7 @@ namespace Siltline
             else if (Aiming)
             {
                 if (dropCarrier==null || !Flying) return false;
-                (craft,at)=(First,AimPoint);
+                (craft,at)=(dropCarrier,AimPoint);
                 if (AimingDrop) (walk,house)=(WorldMouse,HoveredStructure);
             }
             else if (BoardTarget(hit) is { Stats: { Helicopter:true } } called)
@@ -2606,13 +2785,14 @@ namespace Siltline
             else
             {
                 if (!Flying || Dragging || draggingMap || OverHouse || hud.SupplyOpen) return false;
-                craft=First;
                 object sign=OrderRow.Of(hit.action).Sign?.Invoke(this,hit.value);
                 var there=sign as Group ?? (OverHud ? null : Hovered);
                 if (act==null && Selection.Find(static g=>g.Stats.Gunship) is { } gunship &&
                     hud.EnemyUnderPointer(out _,throughSign:hit.action==Action.Unit) is { } seen && Picture.TryGetValue(seen.Key,out var report))
                     (craft,enemy)=(gunship,report);
-                else if (act==null && there!=null && BoardingCandidate(there) && craft.Seats>0) squad=there;
+                // While Set down asks where, a squad under the pointer only marks the place.
+                else if (act==null && NextFlight!=FlightStep.SetDown && there!=null && BoardingCandidate(there) && Selection.Exists(static g=>g.Seats>0)) squad=there;
+                craft??=Answering(squad);
                 var site=sign as Site ?? (OverHud ? null : hoveredSite ?? HoveredStructure?.Service);
                 if (enemy is { } foe) at=foe.Position;
                 else if (there!=null) at=UnitPoint(there);
@@ -2621,6 +2801,11 @@ namespace Siltline
                 else if (chart) at=hud.MapTarget(Pointer);
                 else if (OverHud) return false;
                 else (at,house)=(WorldMouse,HoveredStructure);
+            }
+            if (NextFlight==FlightStep.PickUp && squad==null)
+            {
+                choice=new FlightChoice { Craft=craft,At=at,Walk=at,Refusal="Click a squad" };
+                return true;
             }
             var asked=(Game.Ticks/Production.TicksPerSecond,selectionRevision,act,craft,squad,house,enemy?.Key,at,walk,FlyLater);
             if (flight==null || asked!=flightAsked)
@@ -2634,12 +2819,16 @@ namespace Siltline
             return true;
         }
 
+        static string Told(FlightChoice given) =>
+            given.Craft.Call+" · "+(given.Later ? "Then "+char.ToLowerInvariant(given.Text[0])+given.Text[1..] : given.Text);
+
         // Every helicopter that is selected gets the same order. A squad needs only one of them.
         void Fly(FlightChoice choice)
         {
             string refusal=choice.Refusal;
             OrderBatch flights=null;
             FlightChoice given=null;
+            int refusedHere=0;
             foreach (var craft in Selection)
             {
                 if (choice.Act==FlightAct.Attack && !craft.Stats.Gunship) continue;
@@ -2651,15 +2840,23 @@ namespace Siltline
                     var receipt=Order(BattleOrder.Fly(own),ref flights);
                     error=receipt.Error;
                 }
-                if (error!=null) { refusal??=error; continue; }
-                given??=own;
+                if (error!=null) { refusal??=error; ++refusedHere; continue; }
+                // The words and the lesson are those of the helicopter the click was about.
+                if (given==null || craft==choice.Craft) given=own;
                 if (choice.Squad!=null) break;
             }
             if ((Mode==Tool.Land || NextFlight!=FlightStep.None) && given!=null) Cancel();
             if (given==null) { Result(refusal,null,priority:true); return; }
             if (given.Act is FlightAct.SetDown or FlightAct.Ropes) UsedDrop();
-            string text=given.Craft.Call+" · "+(given.Later ? "Then "+char.ToLowerInvariant(given.Text[0])+given.Text[1..] : given.Text);
-            if (flights!=null) { AwaitBatch(flights,Selection.Count,refusal,given.At,"helicopter"); return; }
+            string text=Told(given);
+            if (flights!=null)
+            {
+                // A squad needs one helicopter, so one that couldn't take it says nothing about the order.
+                bool one=given.Squad!=null;
+                Mark(given.At);
+                AwaitBatch(flights,flights.Remaining+(one ? 0 : refusedHere),one ? null : refusal,"helicopter",text);
+                return;
+            }
             Placed(given.At);
             Result((string)null,text,priority:true);
         }
@@ -2676,7 +2873,13 @@ namespace Siltline
         // The button asks for the place. While it asks, it says "Land now" and brings them down where they are.
         void LandHere()
         {
-            if (Mode!=Tool.Land) { BeginTool(Tool.Land); return; }
+            if (Mode!=Tool.Land)
+            {
+                bool then=queueing || NextFlight==FlightStep.Next;
+                BeginTool(Tool.Land);
+                queueing=Mode==Tool.Land && then;
+                return;
+            }
             foreach (var craft in Selection.ToArray())
             {
                 var here=Game.ChooseFlight(craft,Game.HaltPoint(craft),act:FlightAct.Land);
@@ -2764,13 +2967,19 @@ namespace Siltline
             Given(Order(new(Request.Assault){Teams=Selection,Point=aimTown.Center,Heading=AimHeading}),
                 aimTown.Center,"Attack "+aimTown.Name);
 
+        // A Ctrl or Command click aims with the left button, as a right click does with the right one.
+        bool aimLeft;
+        UnityEngine.InputSystem.Controls.ButtonControl AimButton(Mouse mouse) =>
+            DrawingAttack || aimLeft ? mouse.leftButton : mouse.rightButton;
+
         void BeginMove(Mouse mouse,bool shift,Town town=null)
         {
             Aiming=true;
+            aimLeft=!mouse.rightButton.wasPressedThisFrame;
             movePreview.Clear();
             MoveSentAt=float.NegativeInfinity;
             aimTrench=town==null && TrenchNeeded>0;
-            dropCarrier=aimTrench || town!=null ? null : !Flying ? RiderCarrier() : Game.WillCarry(First,shift) ? First : null;
+            dropCarrier=aimTrench || town!=null ? null : !Flying ? RiderCarrier() : Selection.Find(g=>Game.WillCarry(g,shift));
             townSign=town!=null;
             aimTown=town;
             aimGround=WorldMouse;
@@ -2783,20 +2992,35 @@ namespace Siltline
             AimMove(mouse);
         }
 
+        void BeginHold(Mouse mouse,Structure house)
+        {
+            Aiming=true;
+            aimLeft=!mouse.rightButton.wasPressedThisFrame;
+            movePreview.Clear();
+            MoveSentAt=float.NegativeInfinity;
+            aimTrench=townSign=aimRun=false;
+            (dropCarrier,aimTown,HeldHouse)=(null,null,house);
+            aimGround=AimPoint=house.Center;
+            aimPress=Pointer;
+            aimSince=FilmTime.Double;
+            AimMove(mouse);
+        }
+
         void AimMove(Mouse mouse)
         {
-            if (Rig.Grabbing || mouse.leftButton.wasPressedThisFrame || Mode!=Tool.Select ||
+            var button=AimButton(mouse);
+            if (Rig.Grabbing || (aimLeft ? mouse.rightButton : mouse.leftButton).wasPressedThisFrame || Mode!=Tool.Select ||
                 First==null || Game.Winner!=0 || Modal) { ReleasePointer(); return; }
             float threshold=Mathf.Max(7,Prefs.Drag.Value);
             bool drawn=(Pointer-aimPress).sqrMagnitude>threshold*threshold;
             CallsOff=drawn && (Selection.Contains(Hovered) || hud.SelectedSign(Pointer)!=null) ||
-                OverHud && !(aimTown!=null && now.FieldLabel) && (dropCarrier==null || HoveredStructure==null);
+                OverHud && !((aimTown!=null || HeldHouse!=null) && now.FieldLabel) && (dropCarrier==null || HoveredStructure==null);
             if (CallsOff)
             {
                 AimHeading=default;
                 townPlans.Clear();
                 movePreview.Clear();
-                if (!mouse.rightButton.isPressed) ReleasePointer();
+                if (!button.isPressed) ReleasePointer();
                 return;
             }
             AimHeading=drawn ? (WorldMouse-aimGround).normalized : default;
@@ -2807,24 +3031,26 @@ namespace Siltline
                     townPlans.Clear();
                     nextTownSample=0;
                 }
-                else if (mouse.rightButton.wasReleasedThisFrame || FilmTime.Now>=nextTownSample)
+                else if (button.wasReleasedThisFrame || FilmTime.Now>=nextTownSample)
                 {
                     TownReserve=Game.PlanTown(Selection,aimTown,AimHeading,townPlans);
                     nextTownSample=FilmTime.Now+.1f;
                 }
             }
-            if (mouse.rightButton.isPressed)
+            if (button.isPressed)
             {
-                if (dropCarrier!=null || aimTrench || townPlans.Count>0 || !townSign && Selection.Count<=1) movePreview.Clear();
+                if (dropCarrier!=null || aimTrench || HeldHouse!=null || townPlans.Count>0 || !townSign && Selection.Count<=1 && (Training.Active || !HasInfantry))
+                    movePreview.Clear();
                 else if (!SameMove(AimPoint) || ChangedAim)
                     PreviewMove(AimPoint,AimHeading,townSign ? aimTown : null,run:aimRun,roads:1);
-                else if (ridesOpen) ridesOpen=!Game.PlanRides(movePreview,1);
+                else if (ridesOpen) ridesOpen=!Game.PlanRides(movePreview,1,Lending);
                 return;
             }
-            if (mouse.rightButton.wasReleasedThisFrame)
+            if (button.wasReleasedThisFrame)
             {
                 if (dropCarrier!=null && TryFlight(out var flight)) Fly(flight);
                 else if (AimingDrop) DropRiders();
+                else if (HeldHouse!=null) Occupy(HeldHouse,toward:AimHeading);
                 else if (aimTrench) TakeTrench(aimRun,AimHeading);
                 else if (townPlans.Count>0) AttackTown();
                 else if (townSign) Issue(aimTown.Center,aimRun,AimHeading,town:aimTown);
@@ -2856,6 +3082,149 @@ namespace Siltline
             AirSelection=key;
             Message=null;
             SelectSound();
+        }
+
+        // What a right click means where the pointer is.
+        internal enum PointedOrder { Move, Supply, Help, Attack, Fly, Board, Aid, Trench, Enter }
+
+        // The click carries it out and the sign at the pointer only asks, so the two can't differ.
+        PointedOrder OrderAt(Mouse mouse,(Action action,int value) hit,bool fieldLabel,bool shift,bool run,bool issue,
+            out VisibleEnemy? enemy,out Group vehicle)
+        {
+            (enemy,vehicle)=(null,null);
+            var pressed=OrderRow.Of(hit.action);
+            object sign=pressed.Sign?.Invoke(this,hit.value);
+            if (!shift && Selection.Count==1 && Game.CanHaul(First))
+            {
+                var group=sign as Group ?? Hovered;
+                var site=pressed.Has(OrderTrait.TakesLoad) ? Game.Sites[hit.value] : HoveredStructure?.Service ?? hoveredSite;
+                if (Game.CanSupplyGroup(group)) { if (issue) OrderSupply(null,group,First); return PointedOrder.Supply; }
+                if (Game.CanSupplyTo(site) && site!=Game.Sites[0]) { if (issue) OrderSupply(site,null,First); return PointedOrder.Supply; }
+            }
+            var work=sign as Assignment ?? (OverHud ? null : HoveredWork);
+            if (work!=null)
+            {
+                var help=Game.HelpError(work,Selection);
+                if (help==null) { if (issue) SendWorkers(work); return PointedOrder.Help; }
+                if (help==Skirmish.AlreadyAssigned) { if (issue) Notify(hud.WorkLabel(work)); return PointedOrder.Help; }
+            }
+            if (Flying && TryFlight(out var strike) && strike.Act==FlightAct.Attack) { if (issue) Fly(strike); return PointedOrder.Fly; }
+            // A friendly plate takes selection clicks, but must not shield a visible enemy.
+            if (!shift && TrenchAttack==null && (CanAim() || CanPickTarget) &&
+                hud.EnemyUnderPointer(out _,throughSign:fieldLabel && hit.action==Action.Unit) is VisibleEnemy target)
+            {
+                if (target.Stats==Profile.Crewman && HasInfantry)
+                {
+                    if (issue) Issue(target.Motion.Position);
+                    return PointedOrder.Move;
+                }
+                if (issue) ForceTarget(target,advance:true);
+                enemy=target;
+                return PointedOrder.Attack;
+            }
+            // Drawn out from the place to get out, they are told where to go from there.
+            if (Flying && TryFlight(out var flight) && (flight.Act!=FlightAct.Move || flight.Later))
+            {
+                if (!issue) return PointedOrder.Fly;
+                if (!OverHud && HoveredStructure==null &&
+                    flight.Act is FlightAct.SetDown or FlightAct.Ropes) BeginMove(mouse,run);
+                else Fly(flight);
+                return PointedOrder.Fly;
+            }
+            if (BoardTarget(hit) is Group carrier)
+            {
+                vehicle=carrier;
+                if (!issue) return PointedOrder.Board;
+                bool stopping=Game.PickupStop(carrier);
+                var (sent,total,error,pending)=BoardSquads(carrier,issue:true);
+                if (sent>0) Mark(carrier.Position);
+                if (pending) return PointedOrder.Board;
+                string status=sent!=total ? $"{sent} of {total} squads boarding {carrier.Call} · {error}" :
+                    stopping ? $"{carrier.Call} · Stopping for pickup" : $"Boarding {carrier.Call}";
+                Result(sent==0 ? error : null,status,priority:true);
+                return PointedOrder.Board;
+            }
+            if (AidTarget(hit) is var (squad,member))
+            {
+                if (issue) Given(Order(new(Request.Fetch,value:member){Teams=Selection,Target=squad}),
+                    member<0 ? UnitPoint(squad) : squad.Reports[member].Position,Receipt.ForTheWounded);
+                return PointedOrder.Aid;
+            }
+            if (TrenchAttack!=null) { if (issue) Attack(TrenchAttack); return PointedOrder.Attack; }
+            if (hit.action == Action.Map) { if (issue) Issue(hud.MapTarget(Pointer),run); }
+            else if (sign is Town town)
+            {
+                if (!issue) return PointedOrder.Move;
+                if (fieldLabel && Game.Rules.Towns && HasInfantry)
+                    BeginMove(mouse,run,town);
+                else Issue(town.Center,run,town:town);
+            }
+            else if (sign is Group unitThere) { if (issue) Issue(UnitPoint(unitThere),run); }
+            else if ((sign as Site ?? hoveredSite ?? HoveredStructure?.Service) is Site site)
+            {
+                if (site.Host is { } host && (pressed.Has(OrderTrait.Holdable) ||
+                    sign==null && (site.Plan.Ring || site.Plan.Medical)))
+                {
+                    if (issue) Occupy(host);
+                    return PointedOrder.Enter;
+                }
+                if (issue) Issue(site.Position,run,site:site);
+            }
+            else if (HoveredStructure!=null)
+            {
+                // A house to hold is taken on the release, so that a drag can say which way to watch. An attack goes at once.
+                if (issue)
+                    if (mouse!=null && HasInfantry && PreviewAssault(HoveredStructure)==null) BeginHold(mouse,HoveredStructure);
+                    else Occupy(HoveredStructure);
+                return PointedOrder.Enter;
+            }
+            else if (!OverHud && First!=null && (Hovered==null || TrenchNeeded>0))
+            {
+                var there=TrenchNeeded>0 ? PointedOrder.Trench : PointedOrder.Move;
+                if (issue) BeginMove(mouse,run);
+                return there;
+            }
+            else if (TrenchNeeded>0)
+            {
+                if (issue) TakeTrench(run);
+                return PointedOrder.Trench;
+            }
+            else if (!OverHud && issue) Issue(WorldMouse,run);
+            return PointedOrder.Move;
+        }
+
+        // The order a right click would give now, where that says more than "go there". Refused: it wouldn't do any good.
+        internal bool TryPointedOrder(out PointedOrder order,out bool refused)
+        {
+            (order,refused)=(PointedOrder.Move,false);
+            var (hit,label)=(now.Hit,now.FieldLabel);
+            var row=OrderRow.Of(hit.action);
+            // Only where the click would get as far as that rule.
+            // Helicopters have their own words and marks.
+            if (First==null || Flying || Game.Winner!=0 || Watching || Modal || InAir || Scoping || Rig.LowView || Rig.Grabbing || Mode!=Tool.Select ||
+                NextFlight!=FlightStep.None || Aiming || Dragging || draggingMap || turningView || hud.ExpandedMap || hud.SupplyOpen ||
+                OverHouse || hud.HitUnitCard || row.Refund!=null || row.Has(OrderTrait.LeftOnly) ||
+                hit.action is Action.CancelProduction or Action.SendArrival) return false;
+            order=OrderAt(null,hit,label,ShiftHeld,ShiftHeld,false,out var enemy,out var vehicle);
+            refused=order==PointedOrder.Board ? BoardSquads(vehicle,issue:false).sent==0 : enemy is { } foe && !CanHurt(foe);
+            return order switch
+            {
+                PointedOrder.Fly or PointedOrder.Trench => false, // Each has its own words and marks.
+                PointedOrder.Move => (!OverHud || label) && (hit.action!=Action.Ground || HoveredOrderTarget || Hovered!=null ||
+                    HoveredStructure!=null || HoveredWork!=null || hoveredSite!=null),
+                _ => true
+            };
+        }
+
+        bool CanHurt(VisibleEnemy enemy)
+        {
+            foreach (var g in Selection)
+            {
+                if (Shells(g,enemy.Motion.Position)) return true;
+                hud.FireStatus(g,enemy.Key,enemy.Vehicle,enemy.Motion.Position,out bool harmless,enemy.Motion.FlightHeight);
+                if (!harmless) return true;
+            }
+            return false;
         }
 
         void MouseOrders(Mouse mouse, (Action action, int value) hit, bool fieldLabel, ref bool pauseRequested)
@@ -2897,6 +3266,8 @@ namespace Siltline
             }
             if (InAir) { AirClick(mouse,hit,ref pauseRequested); return; }
             if (Rig.Grabbing) return;
+            // A click on the drone's picture neither picks nor orders. A tool in hand, as Patrol, works on it.
+            if (Scoping && Mode==Tool.Select && (!OverHud || fieldLabel)) return;
             if (hud.SupplyOpen && hud.UpdateTruckDrag(hit.action,hit.value,mouse.leftButton.isPressed,
                 mouse.leftButton.wasReleasedThisFrame,mouse.rightButton.wasPressedThisFrame)) return;
             var k = Keyboard.current;
@@ -2913,7 +3284,9 @@ namespace Siltline
             }
             // A sidebar destination replaces the popup on the first click.
             var pressed=OrderRow.Of(hit.action);
-            if (House!=null && click && pressed.Has(OrderTrait.ClosesHouse))
+            // So does any other button of the interface, and it does its own work too.
+            if (House!=null && click && !pressed.Has(OrderTrait.KeepsHouse) && (pressed.Has(OrderTrait.ClosesHouse) ||
+                OverHud && !fieldLabel && !OverHouse && !hud.OverChart(Pointer)))
                 House=null;
             if (House!=null && click && !pressed.Has(OrderTrait.KeepsHouse))
             {
@@ -2926,7 +3299,9 @@ namespace Siltline
             if (click && NextFlight!=FlightStep.None && (!OverHud || fieldLabel || hud.OverChart(Pointer) || hit.action==Action.Group) &&
                 TryFlight(out var next))
             {
-                if (next.Act!=FlightAct.Move || next.Later) Fly(next);
+                // Pick up stays in the hand until a squad is clicked.
+                if (NextFlight==FlightStep.PickUp && next.Squad==null) Result(next.Refusal,null,priority:true);
+                else if (next.Act!=FlightAct.Move || next.Later) Fly(next);
                 else { Issue(next.At); Cancel(); }
                 return;
             }
@@ -2946,76 +3321,12 @@ namespace Siltline
                 // Supply uses its own destinations. Inspection must never move the hidden field selection.
                 if (hud.SupplyOpen || hud.HitUnitCard || pressed.Has(OrderTrait.LeftOnly)) return;
                 bool shift = k != null && k.shiftKey.isPressed;
-                object sign=pressed.Sign?.Invoke(this,hit.value);
-                if (!shift && Selection.Count==1 && Game.CanHaul(First))
-                {
-                    var group=sign as Group ?? Hovered;
-                    var site=pressed.Has(OrderTrait.TakesLoad) ? Game.Sites[hit.value] : HoveredStructure?.Service ?? hoveredSite;
-                    if (Game.CanSupplyGroup(group)) { OrderSupply(null,group,First); return; }
-                    if (Game.CanSupplyTo(site) && site!=Game.Sites[0]) { OrderSupply(site,null,First); return; }
-                }
-                var work=sign as Assignment ?? (OverHud ? null : HoveredWork);
-                if (work!=null)
-                {
-                    var help=Game.HelpError(work,Selection);
-                    if (help==null) { SendWorkers(work); return; }
-                    if (help==Skirmish.AlreadyAssigned) { Notify(hud.WorkLabel(work)); return; }
-                }
-                if (Flying && TryFlight(out var strike) && strike.Act==FlightAct.Attack) { Fly(strike); return; }
-                // A friendly plate takes selection clicks, but must not shield a visible enemy.
-                if (!shift && TrenchAttack==null && (CanAim() || CanPickTarget) &&
-                    hud.EnemyUnderPointer(out _,throughSign:fieldLabel && hit.action==Action.Unit) is VisibleEnemy target)
-                {
-                    if (target.Stats==Profile.Crewman && HasInfantry) Issue(target.Motion.Position);
-                    else ForceTarget(target,advance:true);
-                    return;
-                }
-                // Drawn out from the place to get out, they are told where to go from there.
-                if (Flying && TryFlight(out var flight) && (flight.Act!=FlightAct.Move || flight.Later))
-                {
-                    if (!OverHud && mouse.rightButton.wasPressedThisFrame && HoveredStructure==null &&
-                        flight.Act is FlightAct.SetDown or FlightAct.Ropes) BeginMove(mouse,shift);
-                    else Fly(flight);
-                    return;
-                }
-                if (BoardTarget(hit) is Group vehicle)
-                {
-                    bool stopping=Game.PickupStop(vehicle);
-                    var (sent,total,error,pending)=BoardSquads(vehicle,issue:true);
-                    if (pending) return;
-                    if (sent>0) Mark(vehicle.Position);
-                    string status=sent!=total ? $"{sent} of {total} squads boarding {vehicle.Call} · {error}" :
-                        stopping ? $"{vehicle.Call} · Stopping for pickup" : $"Boarding {vehicle.Call}";
-                    Result(sent==0 ? error : null,status,priority:true);
-                    return;
-                }
-                if (AidTarget(hit) is var (squad,member))
-                {
-                    Given(Order(new(Request.Fetch,value:member){Teams=Selection,Target=squad}),
-                        member<0 ? UnitPoint(squad) : squad.Reports[member].Position,Receipt.ForTheWounded);
-                    return;
-                }
-                if (TrenchAttack!=null) { Attack(TrenchAttack); return; }
-                if (hit.action == Action.Map) Issue(hud.MapTarget(Pointer),shift);
-                else if (sign is Town town)
-                {
-                    if (fieldLabel && mouse.rightButton.wasPressedThisFrame && Game.Rules.Towns && HasInfantry)
-                        BeginMove(mouse,shift,town);
-                    else Issue(town.Center,shift,town:town);
-                }
-                else if (sign is Group unitThere) Issue(UnitPoint(unitThere),shift);
-                else if ((sign as Site ?? hoveredSite ?? HoveredStructure?.Service) is Site site)
-                {
-                    if (site.Host is { } host && (pressed.Has(OrderTrait.Holdable) ||
-                        sign==null && (site.Plan.Ring || site.Plan.Medical))) Occupy(host);
-                    else Issue(site.Position,shift,site:site);
-                }
-                else if (HoveredStructure!=null)
-                    Occupy(HoveredStructure);
-                else if (!OverHud && mouse.rightButton.wasPressedThisFrame && First!=null && (Hovered==null || TrenchNeeded>0))
-                    BeginMove(mouse,shift);
-                else if (TrenchNeeded>0) TakeTrench(shift);
-                else if (!OverHud) Issue(WorldMouse,shift);
+                // A second click on the same spot soon after the first runs, as Shift does. Vehicles alone would back up.
+                bool run=shift || HasInfantry && selectionRevision==orderedSelection &&
+                    FilmTime.Now-orderedAt<Prefs.DoubleClick.Value*.001f &&
+                    (Pointer-orderedPointer).sqrMagnitude<=Prefs.Drag.Value*Prefs.Drag.Value;
+                (orderedSelection,orderedAt,orderedPointer)=(selectionRevision,FilmTime.Now,Pointer);
+                OrderAt(mouse,hit,fieldLabel,shift,run,true,out _,out _);
                 return;
             }
             bool released=mouse.leftButton.wasReleasedThisFrame && !mouse.leftButton.isPressed;
@@ -3031,6 +3342,7 @@ namespace Siltline
                     return;
                 }
                 if (Mode==Tool.Rally && chart) { PlaceRally(MissionPoint); return; }
+                if (Mode==Tool.Point && (!OverHud || fieldLabel || chart)) { Lan.PointAt(MissionShortcut(hit,fieldLabel) ?? MissionPoint); Cancel(); return; }
                 if (Mode==Tool.OuterStreets && (pressed.Sign?.Invoke(this,hit.value) is Town || !OverHud || chart))
                 {
                     var town=pressed.Sign?.Invoke(this,hit.value) as Town ?? TownAt(MissionPoint);
@@ -3083,8 +3395,7 @@ namespace Siltline
                     }
                     else if (Mode==Tool.Patrol)
                     {
-                        var point=MissionPoint;
-                        Given(Order(new(Request.Patrol,First){Point=point,Ticket=First.Issued}),point,"Drone circles · "+Game.Location(point));
+                        PatrolDrones(MissionPoint);
                     }
                     else FireMission(MissionPoint,MissionSmoke);
                     return;
@@ -3101,7 +3412,7 @@ namespace Siltline
                     if (hud.SupplyOpen || hud.ZoomedDistrict) hud.StartMapDrag(Pointer);
                     else
                     {
-                        BeginNavigation(keepMap:true);
+                        Jump(keepMap:true);
                         frameMap = Rig.Span > 180;
                         DragStart=Pointer;
                         mapPressTarget=hud.MapTarget(Pointer);
@@ -3115,7 +3426,7 @@ namespace Siltline
                     turningView=true;
                     turnedView=false;
                 }
-                // Only clicking the same category closes it. Z and R still cycle.
+                // Only clicking the same category closes it. Z and B still cycle.
                 else if (hit.action is Action.Tab or Action.Recruit)
                 {
                     int tab=hit.action==Action.Recruit ? 2 : hit.value;
@@ -3156,8 +3467,9 @@ namespace Siltline
             }
             if (draggingMap)
             {
-                // Keep the gesture captured across base badges and unit labels.
-                if (!hud.OverChart(Pointer))
+                // Keep the gesture captured across base badges and unit labels, and a drag
+                // on the corner map while it slips onto its frame or the bare field.
+                if (!hud.OverChart(Pointer) && (hud.ExpandedMap || OverHud && !fieldLabel && !(hit.action==Action.Block && hud.OnMapFrame(Pointer))))
                 {
                     ReleasePointer();
                     if (!hud.SupplyOpen) Rig.CancelNavigation();
@@ -3168,7 +3480,7 @@ namespace Siltline
                 {
                     if (!hud.DragChart(Pointer) && !hud.SupplyOpen && released)
                     {
-                        BeginNavigation(keepMap:true);
+                        Jump(keepMap:true);
                         Rig.Center(hud.ToMap(Pointer),Rig.Span>180);
                     }
                 }
@@ -3203,7 +3515,13 @@ namespace Siltline
                     Act(Action.Depot,Game.Sites.IndexOf(hoveredSite));
                 else if (!shift && hoveredSite is { Lost:false, Plan: { TakesPatients:true } })
                     Act(hoveredSite.Plan.Medical ? Action.Care : Action.Base,Game.Sites.IndexOf(hoveredSite));
-                else if (!shift) Selection.Clear();
+                else if (!shift && hoveredSite is { Lost:false } && hoveredSite.Side==Game.Viewer && FieldHud.PlainService(hoveredSite))
+                    Act(Action.Care,Game.Sites.IndexOf(hoveredSite));
+                else if (!shift)
+                {
+                    ++selectionRevision;
+                    Selection.Clear();
+                }
             }
             else if (Mode==Tool.Rally) PlaceRally(WorldMouse);
             else
@@ -3215,7 +3533,7 @@ namespace Siltline
                     return;
                 }
                 bool shift=k!=null && k.shiftKey.isPressed;
-                bool repeat=Diggers==null && Craft==null && (RepeatBuild || shift);
+                bool repeat=Craft==null && (RepeatBuild || shift);
                 bool chain=repeat && Plan.Line && !DiggingIn;
                 var path=Plan.Line ? Drawn(releasing:true) : null;
                 var at=Plan.Line ? path[0] : BuildPoint;
@@ -3230,8 +3548,24 @@ namespace Siltline
                         Point=at,Yaw=BuildYaw,Teams=crews,
                         Connect=connect,Path=connect ? AccessRoute : path,Watch=Watch,Shape=Shape
                     });
+                // What the player is told once the order stands, asked about what was in his hand at the click.
+                int length=AccessLength;
+                var brings=Craft;
+                var watch=Watch;
+                bool ring=Plan.Ring;
+                Assignment Newest(Receipt answer) => Game.WorksInProgress[Game.WorksInProgress.Count-(answer.Linked?2:1)];
+                string Told(Receipt answer)
+                {
+                    var works=Newest(answer);
+                    return $"{works.Name} ordered at {Game.Map.Size.Grid(works.Start)}"+
+                        (works.Funded ? "" : " · "+Game.Own.Short(works.Paid,works.Staff))+(answer.Check.Warning is string danger ? " · "+danger : "")+
+                        (answer.Linked ? $" · {length} m access trench" : connect ? " · No room for the trench to it, dig one yourself" : "")+
+                        (ring ? " · "+Skirmish.WatchSummary(watch,Game.Own.Faction) : "")+
+                        (brings!=null ? $" · {brings.NameFor(Game.Own.Faction)} comes when it stands" : "");
+                }
                 if (receipt.Pending)
                 {
+                    receipt.Reply.Resolved+=answer=>{ if (answer.Ok) Notify(Told(answer)); };
                     var submittedAt=Conversion?.Center ?? at;
                     Vector2? chainEnd=chain ? path[^1] : null;
                     if (Construction==Works.Trench)
@@ -3240,6 +3574,7 @@ namespace Siltline
                         submittedAt=route[0];
                         if (chain) chainEnd=route[^1];
                     }
+                    Mark(submittedAt);
                     AwaitPlacement(receipt.Reply,repeat,chainEnd,submittedAt);
                     return;
                 }
@@ -3250,13 +3585,9 @@ namespace Siltline
                     keys.Offer(KeySound.Blocked);
                     return;
                 }
-                var placed=Game.WorksInProgress[Game.WorksInProgress.Count-(receipt.Linked?2:1)];
+                var placed=Newest(receipt);
                 Mark(placed.Start);
-                Result(null,$"{placed.Name} ordered at {Game.Map.Size.Grid(placed.Start)}"+
-                    (placed.Funded ? "" : " · "+Game.Own.Short(placed.Paid,placed.Staff))+(receipt.Check.Warning is string danger ? " · "+danger : "")+
-                    (receipt.Linked ? $" · {AccessLength} m access trench" : connect ? " · No room for the trench to it, dig one yourself" : "")+
-                    (Plan.Ring ? " · "+Skirmish.WatchSummary(Watch,Game.Own.Faction) : "")+
-                    (Craft!=null ? $" · {Craft.NameFor(Game.Own.Faction)} comes when it stands" : ""));
+                Result(null,Told(receipt));
                 FinishPlacement(repeat,chain ? placed.End : null,placed.Start);
             }
         }
@@ -3442,7 +3773,7 @@ namespace Siltline
             bool trace=Dragging || releasing;
             if (DiggingIn && (!trace || Path.Count<=1 && (WorldMouse-DigFrom).sqrMagnitude<SampleStep*SampleStep))
             {
-                if (!Linking) return DigPath(WorldMouse,Rig.Right,drawing);
+                if (!Linking) return DigPath();
                 drawing.Clear();
                 drawing.Add(corners[0]);
                 drawing.Add(WorldMouse);
@@ -3463,13 +3794,15 @@ namespace Siltline
             return drawing;
         }
 
-        internal static List<Vector2> DigPath(Vector2 point,Vector2 right,List<Vector2> result=null)
+        // Where a click digs: the preview shows this line and the order is exactly it.
+        List<Vector2> DigPath()
         {
-            result ??= new List<Vector2>(2);
-            result.Clear();
-            result.Add(point-right*4);
-            result.Add(point+right*4);
-            return result;
+            // Fitting tries many lines. Under a still pointer the ground is asked again once a second, and at once after an order, also while paused.
+            var asked=(Game.Ticks/Production.TicksPerSecond,Game.Own.Works.Count,WorldMouse,Rig.Right,Shape);
+            if (!asked.Equals(dugFor)) { dugFor=asked; Game.DigLine(Game.Own,WorldMouse,Rig.Right,Shape,dug); }
+            drawing.Clear();
+            drawing.AddRange(dug);
+            return drawing;
         }
 
         void SendWorkers(Assignment work)
@@ -3488,7 +3821,7 @@ namespace Siltline
                 return;
             }
             if (Mode==Tool.FieldPoint && (fieldUnit!=null ? !CanFieldOrder || First!=fieldUnit : FieldCrew==null) || (Mode==Tool.Land || NextFlight!=FlightStep.None) && !Flying ||
-                Mode==Tool.ForceTarget && !CanAim() || Mode==Tool.OuterStreets && !InfantryOnFoot ||
+                Mode==Tool.ForceTarget && !CanAim() || Mode==Tool.OuterStreets && !InfantryOnFoot || Mode==Tool.Point && !Lan.CanPoint ||
                 Mode==Tool.AimMission && !CanPickTarget || Mode==Tool.Patrol && !CanPatrol || Mode==Tool.DroneStrike && !CanDive)
                 Cancel();
         }
@@ -3509,6 +3842,7 @@ namespace Siltline
             ReleasePointer();
             Mode = Tool.Select;
             NextFlight=FlightStep.None;
+            queueing=false;
         }
 
         void ResetBuild()
@@ -3526,6 +3860,40 @@ namespace Siltline
             Conversion=null;
         }
 
+        // What a friend points at and orders stands on this screen for a few seconds. It is never part of the battle.
+        const float PointSeconds=6, OrderSeconds=4;
+        internal readonly (Vector2 at,float until)[] Points=new (Vector2,float)[LanSession.MaxPlayers];
+        internal readonly List<(Group unit,int seat,float until)> FriendOrders=new();
+
+        // With the pointer on the field or a map that place is shown, and a sign there means what it stands for.
+        // From a button the next click says where.
+        void PointHere()
+        {
+            if (now.OverPanel && !hud.OverChart(Pointer)) { BeginTool(Tool.Point); return; }
+            Lan.PointAt(MissionShortcut(now.Hit,now.FieldLabel) ?? MissionPoint);
+            if (Mode==Tool.Point) Cancel();
+        }
+
+        void ShowPoint(int seat,Vector2 at)
+        {
+            Points[seat]=(Game.Map.Size.Clamp(at),FilmTime.Now+PointSeconds);
+            keys.Offer(KeySound.Step);
+        }
+
+        void ShowFriendOrder(int seat,BattleOrder order)
+        {
+            if (order.Unit!=null) Follows(order.Unit,seat);
+            if (order.Teams!=null) foreach (var team in order.Teams) Follows(team,seat);
+        }
+
+        void Follows(Group unit,int seat)
+        {
+            var mark=(unit,seat,FilmTime.Now+OrderSeconds);
+            for (int i=0;i<FriendOrders.Count;i++)
+                if (FriendOrders[i].unit==unit) { FriendOrders[i]=mark; return; }
+            FriendOrders.Add(mark);
+        }
+
         void BeginTool(Tool tool,bool smoke=false)
         {
             bool close=Mode==tool && aimsSmoke==smoke;
@@ -3540,7 +3908,27 @@ namespace Siltline
             if (!Game.DronePose(First,1,out var drone,drift:false)) return;
             Cancel();
             var point=drone.Ground();
-            Given(Order(new(Request.Patrol,First,flag:true){Point=point,Ticket=First.Issued}),point,"Drone hovers · "+Game.Location(point));
+            // Each drone stops where it is. A team whose drone is down holds.
+            Drones(point,"hovers",g=>g.NeedsLaunch ? new BattleOrder(Request.Hold,g) :
+                Patrols(g) && Game.DronePose(g,1,out var own,drift:false) ?
+                    new BattleOrder(Request.Patrol,g,flag:true){Point=own.Ground(),Ticket=g.Issued} : (BattleOrder?)null);
+        }
+
+        void PatrolDrones(Vector2 point) => Drones(point,"circles",
+            g=>Patrols(g) ? new BattleOrder(Request.Patrol,g){Point=point,Ticket=g.Issued} : (BattleOrder?)null);
+
+        void Drones(Vector2 point,string does,System.Func<Group,BattleOrder?> order)
+        {
+            var (given,refused,reply)=Each(order,"order");
+            string text=(given>1 ? $"{given} drone teams · " : "Drone "+does+" · ")+Game.Location(point);
+            if (reply!=null)
+            {
+                AwaitTarget(reply,point);
+                if (refused==null) WhenTaken(reply,text,false);
+                return;
+            }
+            if (given>0) Placed(point);
+            Result(given==0 ? refused : null,refused==null ? text : text+" · "+refused);
         }
 
         // Pick a blueprint from the sidebar or a hotkey: check it can start at all,
@@ -3560,7 +3948,7 @@ namespace Siltline
             if (following) BeginNavigation();
             bool repeat=RepeatBuild && FieldHud.HasWorkTool(Construction) && FieldHud.HasWorkTool(type);
             Cancel();
-            RepeatBuild=repeat && (type!=Works.Trench || digging==null);
+            RepeatBuild=repeat;
             Sappers=digging;
             DiggingIn=type==Works.Trench && digging!=null;
             if (craft==null) hud.ShowBlueprint(type);
@@ -3584,7 +3972,7 @@ namespace Siltline
                 case Training.Dismiss: Training.DropCue(); return;
                 case Training.Show:
                     if (hud.LessonPlace is not (Vector2 at,float span)) return;
-                    BeginNavigation();
+                    Jump();
                     Rig.Locate(at,hud.CommandView,zoom:span);
                     return;
             }
@@ -3691,12 +4079,14 @@ namespace Siltline
             var site=Game.Sites[id];
             var type=action==Action.Base ? Works.ForwardBase : action==Action.Depot ? Works.Depot : Works.Outpost;
             if (site.Type!=type || !Game.CanSupplyTo(site)) return;
-            bool locate=action!=Action.Outpost && (hud.ExpandedMap || hud.OverChart(Pointer));
+            // The corner map is for looking. The sign on the field and the large map open the panel.
+            bool glance=action!=Action.Outpost && !hud.ExpandedMap && hud.OverChart(Pointer);
+            bool locate=glance || action!=Action.Outpost && hud.ExpandedMap;
             Minimal=false;
             Cancel();
-            BeginNavigation();
-            if (locate) Rig.Frame(site.Position);
-            hud.Station=site;
+            if (locate) { Jump(); Rig.Frame(site.Position); }
+            else BeginNavigation();
+            if (!glance) hud.Station=site;
         }
 
         void DeployFrom(int id)
@@ -3733,7 +4123,7 @@ namespace Siltline
             Minimal=false;
             Cancel();
             hud.InspectedJob=job;
-            if (locate) { BeginNavigation(); Rig.Frame(job.Focus); }
+            if (locate) { Jump(); Rig.Frame(job.Focus); }
         }
 
         void ChangeWork(Action action,int id)
@@ -3748,7 +4138,7 @@ namespace Siltline
         {
             if ((uint)id>=Game.Sites.Count) return;
             var medbay=Game.Sites[id];
-            if (medbay.Lost || !medbay.Plan.Medical) return;
+            if (medbay.Lost || !medbay.Plan.Medical && !FieldHud.PlainService(medbay)) return;
             Minimal=false;
             Cancel();
             hud.Clinic=medbay;
@@ -3767,10 +4157,12 @@ namespace Siltline
 
         void SendToCare(int id)
         {
-            var hospital=hud.Clinic ?? hud.DisplayedCare;
+            // The drawer of a radio station or bunkhouse takes no patients.
+            var open=hud.Clinic is { Plan: { Medical:true } } medbay ? medbay : null;
+            var hospital=open ?? hud.DisplayedCare;
             if (hospital==null || (uint)id>=Game.OwnGroups.Count) return;
             var patient=Game.OwnGroups[id];
-            if (hud.Clinic==null && (patient!=First || Selection.Count!=1 || SelectedPerson>=0 || patient.Wounded==0))
+            if (open==null && (patient!=First || Selection.Count!=1 || SelectedPerson>=0 || patient.Wounded==0))
             { Notify(BattleOrder.Stale); return; }
             Result(Order(new(Request.Care,patient){Site=hospital}),patient.Call+" ordered to "+hospital.Name);
         }
@@ -3779,7 +4171,7 @@ namespace Siltline
         {
             var team=Game.OwnGroups[id];
             if (team.ReportedAt<0 || team.LostAt>=0 || team.Safe) return;
-            BeginNavigation();
+            Jump();
             Rig.Locate(team.Position,hud.CommandView,up:UnitRise(team));
             Mark(team.Position);
         }
@@ -3848,7 +4240,7 @@ namespace Siltline
         {
             var unit=hud.NextWaiting(First);
             if (unit==null) { Notify("No units waiting"); return; }
-            BeginNavigation();
+            Jump();
             if (hud.OpenPanel is not (Action.Ground or Action.ToggleRoster)) hud.Fold();
             Choose(unit,false);
             Rig.Locate(UnitPoint(unit),hud.CommandView,up:UnitRise(unit));
@@ -3861,7 +4253,7 @@ namespace Siltline
             if (!ShiftHeld && (Gone(picked) || First==picked && Selection.Count==1 && !LocateDrone()))
             {
                 bool frame=Rig.Wide || SelectedPerson>=0;
-                BeginNavigation();
+                Jump();
                 Rig.Locate(UnitPoint(picked),hud.CommandView,immediate:!frame,up:UnitRise(picked));
             }
             Choose(picked,ShiftHeld);
@@ -3872,7 +4264,8 @@ namespace Siltline
         {
             if (First==null || (uint)id>=First.Reports.Length) return;
             var person=First.Reports[id];
-            if (action==Action.Inspect && !person.CanFollow) return;
+            // Following already, one who rides can be switched to.
+            if (action==Action.Inspect && !person.CanFollow && (!Following || person.Condition==Condition.Dead || person.Recovered)) return;
             if (Mode!=Tool.Select) Cancel();
             BeginNavigation(id);
             selectedPersonKey=person.Key;
@@ -3882,7 +4275,7 @@ namespace Siltline
 
         void LocateBase(Action action,int id)
         {
-            BeginNavigation();
+            Jump();
             FrameBase(Game.BasePosition(id));
             if (action==Action.Delivery && Game.CanSupplyTo(0))
             {
@@ -3926,7 +4319,7 @@ namespace Siltline
         void LocateTown(int id)
         {
             var town=Game.Towns[id];
-            BeginNavigation();
+            Jump();
             if (town.Contested && TownFight(town,View.Observe(town)) is Vector2 at)
             {
                 Rig.Locate(at,hud.CommandView);
@@ -3938,7 +4331,7 @@ namespace Siltline
         void TakeDown(int id)
         {
             var gun=House?.HasFixedGun==true ? House : null;
-            var site=House?.Service ?? hud.Station;
+            var site=House?.Service ?? (hud.Clinic is { } open && Game.Sites.IndexOf(open)==id ? open : hud.Station);
             if (gun!=null ? ~gun.Id!=id : site==null || Game.Sites.IndexOf(site)!=id)
             { Notify(BattleOrder.Stale); return; }
             var receipt=Order(new(Request.TakeDown){ House=gun,Site=site });
@@ -3978,7 +4371,7 @@ namespace Siltline
         {
             if (First!=null && hud.SupportPoint(First) is Vector2 reportPoint)
             {
-                BeginNavigation();
+                Jump();
                 Rig.Locate(reportPoint,hud.CommandView);
             }
         }
@@ -3988,7 +4381,7 @@ namespace Siltline
         {
             if (Selection.Count!=1 || SelectedPerson>=0 || !First.Stats.PilotsDrone || !Game.DronePose(First,1,out var drone) ||
                 Vector2.Distance(drone.Ground(),Rig.Focus)<VehicleLibrary.DroneRadius*.25f) return false;
-            BeginNavigation();
+            Jump();
             Rig.Glide(drone.Ground(),hud.SupportSpan(VehicleLibrary.DroneRadius));
             return true;
         }
@@ -4019,7 +4412,7 @@ namespace Siltline
         {
             if (Selection.Count!=1 || Mode!=Tool.Select || Rig.LowView || (uint)id>byte.MaxValue) return;
             var receipt=Order(BattleOrder.ToggleWeapon(First,(VehicleMount)id));
-            Result(receipt,receipt.HoldingFire?"This weapon holds its fire":"This weapon fires again");
+            Result(receipt,Receipt.WeaponState(receipt.HoldingFire));
         }
 
         void Suppress()
@@ -4028,7 +4421,7 @@ namespace Siltline
             var suppression=Order(new(Request.Suppress){Teams=Selection});
             if (!suppression.Ok) Result(suppression.Error,null);
             else if (suppression.Suppressing is bool suppressing)
-                Notify(suppressing ? "Squads fire faster" : "Squads choose how fast to fire");
+                Notify(Receipt.FireRate(suppressing));
         }
 
         void SetPosture(int id)
@@ -4060,16 +4453,18 @@ namespace Siltline
         void LeaveHouse()
         {
             if (House is not { Holdable:true } left || HeldSelection(left)==0) return;
-            var exit=left.Door;
+            bool besieged=left.Besieged(Game.Viewer);
+            var back=left.BackWay(Game.Viewer);
+            var exit=back ?? left.Door;
             var (sent,refused,reply)=Each(g=>g.Stats.Human ? new BattleOrder(Request.Move,g){Point=exit} : null,"move");
-            void Outside() { Mark(exit); House=null; }
+            if (sent>0) Mark(exit);
             if (reply!=null)
             {
-                reply.Resolved+=_=>{ if (reply.Accepted>0 && House==left) Outside(); };
+                reply.Resolved+=_=>{ if (reply.Accepted>0 && House==left) House=null; };
                 return;
             }
-            if (sent>0) Outside();
-            Result(sent>0 ? null : refused,"Moving outside");
+            if (sent>0) House=null;
+            Result(sent>0 ? null : refused,back!=null ? "Out by a back window" : besieged ? "They leave when the fight is over" : "Moving outside");
         }
 
         void EnterHouse(Action action,int id)
@@ -4095,20 +4490,26 @@ namespace Siltline
                 OpenHouse(house);
                 return;
             }
-            BeginNavigation();
+            Jump();
             Rig.Frame(house.Center);
         }
 
         void ShowWholeMap()
         {
-            if (hud.ZoomedDistrict) { ReleasePointer(); hud.FitDistrict(); return; }
-            BeginNavigation();
+            if (hud.ExpandedMap)
+            {
+                ReleasePointer();
+                if (hud.SupplyOpen) hud.RouteAction(Action.SupplyZoom,0);
+                else hud.FitDistrict();
+                return;
+            }
+            Jump();
             Rig.Overview();
         }
 
         void LocateEnemy(int id)
         {
-            BeginNavigation();
+            Jump();
             Rig.Frame(hud.EnemySite(id).Position);
             NextRival=hud.EnemySlot(id+1);
         }
@@ -4286,6 +4687,7 @@ namespace Siltline
                 case Action.Duration: settings=settings.With(minutes:id); break;
                 case Action.TownGoal: settings=settings.With(townTarget:id); break;
                 case Action.Stock: settings=settings.With(supplies:id); break;
+                case Action.Weather: settings=settings.With(sky:(Sky)id); break;
                 case Action.Rival: if (ValidDifficulty(id)) settings=settings.With(rival:(Difficulty)id); break;
             }
             if (Lan.Lobby) Lan.ApplySettings(mapChoice,settings);
@@ -4294,16 +4696,29 @@ namespace Siltline
 
         void Deploy()
         {
+            var kept=Setup.Contest.Sandbox ? KeptPlayground() : null;
+            SaveSetup();
+            if (kept!=null) Resume(kept);
+            else Load(SoloMatch(Setup),Panel.Field);
+        }
+
+        // The setup page as it stands, for the next start of the game.
+        void SaveSetup()
+        {
             SavedOptions.Write("BattleDistrict",(int)district);
             SavedOptions.Write("BattleMode",(int)Setup.Mode);
             SavedOptions.Write("BattleMinutes",Setup.Minutes);
             SavedOptions.Write("TownTarget",Setup.TownPreset);
             SavedOptions.Write("BattleSupplies",Setup.Supplies);
+            SavedOptions.Write("BattleSky",(int)Setup.Sky);
             SavedOptions.Write("RivalCommand",(int)Setup.Rival);
-            if (computerChoice[1] is int opponent) SavedOptions.Write("ThornFaction",opponent);
+            for (int seat=1;seat<computerKeys.Length;seat++)
+                if (computerChoice[seat] is int opponent) SavedOptions.Write(computerKeys[seat],opponent);
             SavedOptions.Write("AlderFaction",(int)Setup.AlderFaction);
+            SavedOptions.Write("BattleArmies",Setup.TeamCount);
+            SavedOptions.Write("BattlePairs",Setup.Pairs ? 1 : 0);
+            SavedOptions.Write("BattleStart",(int)StartChoice);
             SavedOptions.Save();
-            Load(SoloMatch(Setup),Panel.Field);
         }
 
         void Quit()
@@ -4325,7 +4740,8 @@ namespace Siltline
         {
             if (hud.Station is not { Plan: { Base:true } } receiving || (uint)id>=Game.Sites.Count ||
                 Game.Sites[id]!=receiving || receiving==Game.Sites[0]) { Notify(BattleOrder.Stale); return; }
-            Result(Order(BattleOrder.AddSupplyTruck(receiving)),$"Truck ordered to keep {receiving.Name} supplied");
+            Result(Order(BattleOrder.AddSupplyTruck(receiving)),$"Truck ordered to keep {receiving.Name} supplied"+
+                (receiving.Priority==Urgency.Paused ? " · It waits until the road is resumed" : ""));
         }
 
         void HireRunner()
@@ -4345,6 +4761,7 @@ namespace Siltline
                 var teams=action==Action.WatchPreset ? shown : PostRoster.Empty.With(request,true);
                 bool add=action==Action.PostTeam && !shown.Has(request);
                 Receipt watchOrder;
+                var after=hud.WatchJob?.Watch.With(teams,add);
                 if (hud.WatchJob!=null)
                     watchOrder=Order(new(Request.Watch,flag:add){Ticket=hud.WatchJob.Ticket,Watch=teams});
                 else
@@ -4353,7 +4770,7 @@ namespace Siltline
                     watchOrder=new Receipt { Error=Game.WatchError(chosen) };
                     if (watchOrder.Ok) Watch=chosen;
                 }
-                Result(watchOrder,Skirmish.WatchSummary(hud.WatchJob?.Watch ?? Watch,Game.Own.Faction));
+                Result(watchOrder,Skirmish.WatchSummary(after ?? Watch,Game.Own.Faction));
                 return;
             }
             if (!Game.Own.Offers(request)) return;
@@ -4419,8 +4836,8 @@ namespace Siltline
                 if (answer.Error!=null) failure??=answer.Error;
                 else if ((answer.Pending || answer.Ok) && g.ReportedAt>=0) point??=UnitPoint(g);
             }
-            if (holds!=null) AwaitBatch(holds,Selection.Count,null,point,"order");
-            else if (point.HasValue) Mark(point.Value);
+            if (point.HasValue) Mark(point.Value);
+            if (holds!=null) AwaitBatch(holds,Selection.Count,null,"order");
             Cancel();
             if (holds==null && !point.HasValue && failure!=null) Notify(failure);
         }
@@ -4439,10 +4856,22 @@ namespace Siltline
         void FrameSelection()
         {
             if (LocateDrone()) return;
-            BeginNavigation();
+            Jump();
             if (First!=null) Rig.FrameSelection(Selection,hud.CommandView,SelectedAssault?.Entry);
             else if (openingRoute is { } route) Rig.FrameRoute(route.start,route.end,hud.CommandView,Town.SearchRadius*.75f);
             else Rig.FrameRoute(Game.Own.Yard,Game.Foe.Yard,hud.CommandView,ControlHistory.YardReach);
+        }
+
+        // A solo battle that still runs and has something to lose. LAN players vote or leave.
+        internal bool CanGiveUp => Game!=null && Game.Winner==0 && !Lan.Active && !Training.Active &&
+            !Game.Rules.Contest.Sandbox && !Game.Own.Beaten;
+
+        // Asked once, like leaving. The order lies in the recording, and the battle ends through the usual report.
+        void GiveUp()
+        {
+            if (Menu!=Panel.GiveUp) { Push(Panel.GiveUp); return; }
+            SetRoot(Panel.Field);
+            Order(new BattleOrder(Request.Concede) { Side=Game.Viewer });
         }
 
         void StartAgain()
@@ -4695,6 +5124,7 @@ namespace Siltline
 
         void SelectKind(Group picked)
         {
+            ++selectionRevision;
             SelectedPerson = -1;
             Selection.Clear();
             if (picked.ReportedAt >= 0 && !picked.Safe) Selection.Add(picked);
@@ -4770,11 +5200,12 @@ namespace Siltline
             if (Mode!=Tool.Select || Aiming || Dragging) Cancel();
             var order=Order(new(toggle ? Request.HoldFire : Request.FireAtWill,flag:toggle){Teams=Selection});
             if (order.Pending) return;
-            Result(order.Error,(order.HoldingFire ? "Holding fire" : "Fire at will")+order.Detail);
+            Result(order.Error,Receipt.FireState(order.HoldingFire)+order.Detail);
         }
 
         void SelectBox(bool additive)
         {
+            ++selectionRevision;
             SelectedPerson = -1;
             if (!additive) Selection.Clear();
             Rect rect = Rect.MinMaxRect(Mathf.Min(Pointer.x, DragStart.x), Mathf.Min(Pointer.y, DragStart.y),
@@ -4954,7 +5385,7 @@ namespace Siltline
                 }
             var runners=Order(new(Request.Hold,plan.Runners),ref stops);
             Cancel();
-            if (stops!=null) { AwaitBatch(stops,stops.Remaining,runners.Error ?? error,null,"order"); return; }
+            if (stops!=null) { AwaitBatch(stops,stops.Remaining,runners.Error ?? error,"order"); return; }
             Result(runners.Error ?? error,"Attack stopped");
         }
 
@@ -4975,7 +5406,7 @@ namespace Siltline
         }
 
         // Only an explicit fortify order spends supplies.
-        public void Occupy(Structure b, bool fortify = false)
+        public void Occupy(Structure b, bool fortify = false, Vector2 toward = default)
         {
             if (fortify)
             {
@@ -4997,13 +5428,15 @@ namespace Siltline
             bool spread=false;
             foreach (var order in orders)
             {
-                var receipt=Order(order,ref garrison);
+                var one=order;
+                if (one.Kind==Request.Garrison) one.Heading=toward;
+                var receipt=Order(one,ref garrison);
                 if (!receipt.Ok) { failure??=receipt.Error; continue; }
                 spread|=order.House!=null && order.House!=b;
                 ++sent;
             }
-            if (garrison!=null) { AwaitBatch(garrison,Selection.Count,failure,b.Door,"order"); return; }
             if (sent>0) Mark(b.Door);
+            if (garrison!=null) { AwaitBatch(garrison,Selection.Count,failure,"order"); return; }
             if (failure!=null) { Result($"{sent} of {Selection.Count} orders · {failure}",null); return; }
             Result(null,(sent==1 ? First.Call : sent+" units")+(HasInfantry ? " to hold " : " to the door of ")+b.Name+
                 (spread ? " and nearby houses" : "")+(outside>0 ? $" · {outside} in cover outside" : ""));
@@ -5046,9 +5479,9 @@ namespace Siltline
             if (sent==0) { Result(error,null); return; }
             if (missions!=null)
             {
-                bool aiming=Mode==Tool.AimMission;
-                AwaitBatch(missions,selected,error,aiming ? null : at,"fire mission");
-                if (aiming) AwaitTarget(missions,at);
+                AwaitBatch(missions,selected,error,"fire mission");
+                if (Mode==Tool.AimMission) AwaitTarget(missions,at);
+                else Mark(at);
                 return;
             }
             Mark(at);
@@ -5063,6 +5496,21 @@ namespace Siltline
             if (movePreview.Count!=Selection.Count || MovePreviewAt!=at) return false;
             for (int i=0;i<Selection.Count;i++) if (movePreview[i].Unit!=Selection[i]) return false;
             return true;
+        }
+
+        // Where the first of the selection would go by letting go, or by a click here. Null where that isn't one move to one place.
+        internal Vector2? MoveSlot
+        {
+            get
+            {
+                if (Mode!=Tool.Select || CallsOff || Aiming && (aimTrench || dropCarrier!=null || HeldHouse!=null || townPlans.Count>0)) return null;
+                if (Aiming)
+                    foreach (var place in movePreview)
+                        if (place.Unit==First) return place.Refusal==null && place.Ride==null ? place.Point : null;
+                if (Selection.Count!=1 || Aiming && townSign) return null;
+                var at=Game.MoveGoal(Aiming ? AimPoint : WorldMouse);
+                return Game.MoveError(First.Stats,at)==null ? at : null;
+            }
         }
 
         // Some of the rides in the preview still wait for a road to be worked out.
@@ -5097,8 +5545,8 @@ namespace Siltline
             MovePreviewAt=point;
             float wing=Aiming && arrival!=default && !townSign && HasCombatInfantry ? (WorldMouse-aimGround).magnitude : 0;
             MoveFront=Game.MovePlaces(Selection,point,arrival,movePreview,wing:wing,posts:arrivalPosts);
-            ridesOpen=!run && site==null && Selection.Count>1 && HasInfantry && Selection.Exists(static g=>g.Seats>0 && !g.Stats.Helicopter) &&
-                !Game.PlanRides(movePreview,roads);
+            lentRides.Clear();
+            ridesOpen=!run && site==null && HasInfantry && !Game.PlanRides(movePreview,roads,Lending);
             MoveSentAt=float.NegativeInfinity;
             sampledPointer=WorldMouse;
             sampledHeading=arrival;
@@ -5147,9 +5595,12 @@ namespace Siltline
             }
             bool ground=grouped && town==null && site==null;
             bool planned=grouped || town!=null || site!=null && (First.Stats.Human || Game.Evacuating(First));
-            if (planned && (!Aiming || !SameMove(destination) || ChangedAim))
+            // A squad on its own is planned too, in case a truck standing idle would get it there sooner.
+            bool lone=!planned && !run && First.Stats.Human && site==null && Lending!=null;
+            if ((planned || lone) && (!Aiming || !SameMove(destination) || ChangedAim))
                 PreviewMove(destination,arrival,town,site,outer,run);
-            else if (planned && ridesOpen) ridesOpen=!Game.PlanRides(movePreview);
+            else if ((planned || lone) && ridesOpen) ridesOpen=!Game.PlanRides(movePreview,int.MaxValue,Lending);
+            if (lone && !(planned=movePreview.Count==1 && movePreview[0].Ride!=null)) movePreview.Clear();
             OrderBatch moves=null;
             string failure=null;
             // Book every seat before any driver leaves, even if the carrier was selected first.
@@ -5165,6 +5616,17 @@ namespace Siltline
                     }
                     ++riding;
                     guardSent|=Town.Holds(post.Unit,Game.Ticks);
+                }
+            // A carrier nobody picked is told where to let them out.
+            if (planned && riding>0)
+                foreach (var carrier in lentRides)
+                {
+                    var drop=carrier.TravelOrder(movePreview,MoveFront,false);
+                    if (drop.Kind!=Request.DropOff) continue;
+                    drop.Value=1;
+                    if (Order(drop,ref moves).Ok) continue;
+                    foreach (var post in movePreview)
+                        if (post.Ride==carrier) { post.Ride=null; --riding; }
                 }
             int sent=riding;
             for (int i = 0; i < Selection.Count; ++i)
@@ -5182,20 +5644,12 @@ namespace Siltline
                 guardSent|=Town.Holds(unit,Game.Ticks);
                 if (run && unit.Stats.Human) ++runners;
             }
-            if (ground && sent>0) MoveSentAt=FilmTime.Now;
+            if ((ground || lone && planned) && sent>0) MoveSentAt=FilmTime.Now;
             else if (planned) movePreview.Clear();
-            if (sent>0 && moves==null) Mark(destination);
+            if (sent>0) Mark(destination);
             bool needsGuard=(town!=null && !pickup && !Game.IsGate(town) && Game.Relative(town.Owner)!=1 || seize) && !guardSent;
-            if (moves!=null)
-            {
-                AwaitBatch(moves,Selection.Count,failure,destination,"move");
-                Notify(needsGuard ? "Order sent to host · "+GuardHint : "Order sent to host",needsGuard);
-                return;
-            }
-            if (sent < Selection.Count) Notify(sent==0 ?
-                failure :
-                $"{sent} of {Selection.Count} moves confirmed · "+(failure ?? "Send armed units to take ground"),needsGuard);
-            else
+            string done=null;
+            if (sent==Selection.Count)
             {
                 string detail=needsGuard ? " · "+GuardHint :
                     seize ? " · Takes the base" :
@@ -5203,13 +5657,27 @@ namespace Siltline
                     site!=null && Game.Relative(site.Side)<0 ? " · HQ can't be taken in this mode" :
                     pickup && Game.Viewer==1 ? " · The truck and infantry have to stop inside" :
                     Game.IsGate(town) ? guardSent ? " · Holds the exit" : " · Send armed units" :
-                    UnitsShort(town ?? TownAt(destination)) is >0 and var need ? $" · Takes {need} units" :
+                    UnitsShort(town ?? TownAt(destination)) is >0 and var need ? $" · Needs {need} units" :
                     outer ? " · Along the outer streets" :
                     runners==0 ? run && !foot && !First.Stats.Helicopter ? " · In reverse" : "" : runners==sent ? " · Run" : " · Infantry runs";
                 // One unit's place is named as in its own order, which can lie a few metres from the click.
-                string goal=town?.Name ?? site?.Name ?? (sent==1 ? First.Place : null) ?? Game.Location(destination);
+                // A squad told to board has for its place where it waits, not where it was sent.
+                string goal=town?.Name ?? site?.Name ?? (sent==1 && riding==0 && moves==null ? First.Place : null) ?? Game.Location(destination);
                 if (riding>0) detail+=(riding==1 ? " · 1 squad rides" : $" · {riding} squads ride");
-                Notify((sent==1?First.Call:sent+" units")+" to "+goal+detail,needsGuard);
+                done=(sent==1?First.Call:sent+" units")+" to "+goal+detail;
+            }
+            if (moves!=null)
+            {
+                AwaitBatch(moves,Selection.Count,failure,"move",done,needsGuard);
+                Notify(needsGuard ? "Order sent to host · "+GuardHint : "Order sent to host",needsGuard);
+                return;
+            }
+            if (done==null) Notify(sent==0 ?
+                failure :
+                $"{sent} of {Selection.Count} moves confirmed · "+(failure ?? "Send armed units to take ground"),needsGuard);
+            else
+            {
+                Notify(done,needsGuard);
                 if (!grouped && !needsGuard)
                 {
                     var unit=First;

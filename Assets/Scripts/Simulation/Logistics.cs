@@ -237,6 +237,8 @@ namespace Siltline
         internal readonly FieldSize Size;
         public bool FreeTowns => Faction==Faction.FreeTowns;
         internal Role LightTransport => FreeTowns ? Role.Warden : Role.AFV;
+        // This army opens without the carrier the rules would give it, so no squad stands behind one.
+        [LanLocal("Read only while the armies are set out")] internal bool WithoutCarrier;
         internal VehicleSpec Excavator => Profile.Roster[(int)Role.Mole].VehicleFor(Faction);
         internal bool Offers(Role role) => Profile.Find(role)?.Serves(Faction)==true;
         internal bool Offers(Profile model) => model.Serves(Faction);
@@ -603,7 +605,7 @@ namespace Siltline
             return FieldStationAt(f,at,listening);
         }
 
-        internal string NextCall(Force f,Role role,Profile model=null,Faction? equipment=null)
+        internal static string NextCall(Force f,Role role,Profile model=null,Faction? equipment=null)
         {
             // Both teams use the recorded Crew calls. Keep each speaker unique.
             if (role is Role.Engineer or Role.Scout)
@@ -682,7 +684,7 @@ namespace Siltline
             // Keep both files with the tailgate. Move the whole column clear of the freight spur.
             if (f.Inbound.Reserved(door+file,FileRadius) || f.Inbound.Reserved(door-file,FileRadius))
                 door+=front*Production.RankGap;
-            if (Rules.OpeningCarrier(Map.Layout))
+            if (Rules.OpeningCarrier(Map.Layout,f.Side) && !f.WithoutCarrier)
             {
                 if (role==Role.Hauler) door-=2*file;
                 else if (role!=Role.Line || id==0)
@@ -874,6 +876,21 @@ namespace Siltline
             w.Laid=length;
         }
 
+        // Wire and tank traps stand as far as they were laid, finished or not.
+        void FenceLine(Assignment w,float length)
+        {
+            for (int i=1;i<w.Path.Count && length>0;i++)
+            {
+                var a=w.Path[i-1];
+                var b=w.Path[i];
+                float leg=(b-a).magnitude;
+                if (leg<.001f) continue;
+                Map.Fence(w.Type,a,length>=leg ? b : Vector2.Lerp(a,b,length/leg),w.Side);
+                length-=leg;
+            }
+            StepOff(w);
+        }
+
         // A finished job changes the ground for everyone: footprints block,
         // defences stand, and held services join the supply network.
         internal void Complete(Assignment w)
@@ -883,8 +900,7 @@ namespace Siltline
             if (plan.Line)
             {
                 if (Battlefield.Solid(w.Type)) { LayWall(w,w.Length,true); return; }
-                for (int i = 1; i < w.Path.Count; ++i) Map.Fence(w.Type,w.Path[i-1],w.Path[i],w.Side);
-                StepOff(w);
+                FenceLine(w,float.PositiveInfinity);
                 return;
             }
             if (plan.Garrison)

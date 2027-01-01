@@ -61,6 +61,13 @@ namespace Siltline
         // Wong, table 2.3. Rubicon sandy loam stands in for freshly turned soil.
         internal static readonly Soil Ploughed=new(.66f,6.9f,752,3.7f,29.8f,542,1584,11,14,15,.00031f,.55f);
 
+        // A gram of raised dust covers this many square metres, by eye and the same for all. The trail hangs about twice as
+        // high as a hull, and is a cloud when it takes half the light from what stands behind it: 1-exp(-cover/height).
+        // The picture and the lookouts share both.
+        internal const float DustCovers=18, PlumeHeight=5;
+        internal static bool RaisesPlume(in Soil soil,float tonnes,float speed) =>
+            DustCovers*soil.DustTorn(tonnes,speed)>=PlumeHeight*.6931f;
+
         // A house that comes down leaves a third of its length × width × height as debris, air included (FEMA 329). Tipped
         // rubble stands at 35 to 45 degrees in the handbooks. The middle of that is a slope of .84.
         const float RubbleShare=.33f;
@@ -253,5 +260,45 @@ namespace Siltline
         // How deep a step sinks. Schulze et al. (2013): soldiers of 81.7 kg with 21.13 kg of helmet, vest, pack and rifle, and
         // 198 cm² of sole on the ground when the whole weight is on one foot. A foot is 10 cm wide.
         internal static float BootDepth(in Soil soil) => Contact(soil,.10283f,.10f,.198f,1).Depth;
+    }
+
+    public sealed partial class Skirmish
+    {
+        // Once a second: whose trail does an army see standing over whatever hides the hull? Only the log and the picture
+        // read this, and it names no vehicle: a direction, and the dust itself.
+        internal void SightDust()
+        {
+            foreach (var f in drawn)
+            {
+                var desk=Desk(f.Side);
+                if (desk.Net==null) continue;
+                desk.Plumes.Clear();
+                if (Map.SightShare(Ticks)<1) continue;
+                float sight=Map.SightLimit(Ticks,float.MaxValue);
+                foreach (var other in drawn)
+                {
+                    if (!Hostile(f.Side,other.Side)) continue;
+                    foreach (var hull in Teams(other.Side))
+                    {
+                        if (hull.Stats.Human || hull.Stats.Helicopter || hull.Wiped) continue;
+                        var driver=hull.Leader;
+                        var at=driver.Position;
+                        float speed=driver.Velocity.magnitude;
+                        if (speed<.5f || !Map.Size.Inside(at) || Map.Bridge(at) || Map.Snow(at) ||
+                            !Laws.RaisesPlume(Laws.SoilAt(Map,at),hull.Vehicle.Mass(0),speed) ||
+                            desk.Contacts.TryGetValue(driver.Key,out var seen) && !seen.ByEar && Ticks-seen.At<CommandPost.FightQuiet) continue;
+                        foreach (var squad in Teams(f.Side))
+                        {
+                            var p=squad.Leader;
+                            if (squad.Wiped || squad.Stats.Helicopter || squad.Riding!=null || !p.Mobile ||
+                                DistanceSquared(p.Position,at)>sight*sight ||
+                                !Map.ClearSight(p.Position,Laws.StandingEye,at,Laws.PlumeHeight)) continue;
+                            desk.SeeDust(hull,p,at,Ticks);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
     }
 }

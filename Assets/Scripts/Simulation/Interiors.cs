@@ -175,7 +175,50 @@ namespace Siltline
             return null;
         }
 
-        // Where it reaches the ground, and where he goes from there.
+        // The door is fought for: those of that side inside cannot walk out of it.
+        internal bool Besieged(int side) => Contested && Raid.Alliance!=Alliance(side);
+        // Out in the street the door opens on, where going round from the back would lead them into the storm.
+        internal bool OutFront(Vector2 at) => ToLocal(at).y<Entry.y;
+        // Until one of the attackers is in, they can still get out at the back. Where Leave then takes them: well clear of
+        // the house, so that whoever comes round it does not find them against its wall.
+        internal Vector2? BackWay(int side)
+        {
+            const float clear=20;
+            if (!Besieged(side) || Raid.Inside>0 || BackWindow(0,out var way)<0) return null;
+            var beyond=way.goal+(ToWorld(Vector2.up)-Center)*clear;
+            return SightMap.Routes.NearestReachable(way.foot,beyond,Travel.Foot,out var far,8) ? far : way.goal;
+        }
+
+        // A window of the ground floor in the back wall that a man can get over: the nearest on foot from that stop. Below
+        // zero there is none.
+        internal int BackWindow(int stop,out (Vector2 foot,Vector2 goal) way)
+        {
+            var back=ToWorld(Vector2.up)-Center;
+            int best=-1;
+            float least=float.MaxValue;
+            way=default;
+            for (int i=0;i<posts.Length;i++)
+            {
+                if (Bunker || Storey(i)!=0 || !HasSill(i) || Fortification>=Fortified || !Available(i) || Vector2.Dot(Facing(i),back)<.5f) continue;
+                float far=Far(Mark(i),stop);
+                if (far>=least || Rope(i) is not { } over || !SightMap.Routes.Reachable(over.foot,Door,Travel.Foot)) continue;
+                least=far;
+                best=i;
+                way=over;
+            }
+            return best;
+        }
+
+        // The sill, as a wall to vault. Its number is that of no wall on the map.
+        internal int SillId(int post) => -2-Id*64-post;
+        internal Routes.WallSpan SillWall(int post)
+        {
+            const float depth=.3f;
+            var along=Vector2.Perpendicular(Facing(post))*PortHalfWidth(post);
+            return new(SillId(post),Port(post)-along,Port(post)+along,Floor+SillHeight(post),depth,CoverMaterial.Stone,false);
+        }
+
+        // Where it reaches the ground, and where he goes from there. The same for whoever climbs out of a window.
         (Vector2 foot,Vector2 goal)? Rope(int post)
         {
             const float clear=.6f, verge=2, away=6, knee=.5f;
@@ -661,6 +704,8 @@ namespace Siltline
         }
 
         bool Underway => end>step;
+        // On his way to a back window, or waiting at it: his way out ends inside, on the ground floor.
+        bool BySill => exiting && (end>step ? course[end-1] : behind) is >=0 and var last && Building.StopAt(last).y==0;
         // Hit, a man lies where he fell, on his way or not. Only whoever takes over his gun draws him aside.
         bool drawn;
         bool DrawnAside => drawn && Underway && !Mobile;

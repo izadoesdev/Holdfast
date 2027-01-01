@@ -55,6 +55,7 @@ namespace Siltline.Editor
             TurnBesideWalls(true);
             LandingSpace();
             InterruptedRoute();
+            ShortWalkPastQueue();
             CornerSteps();
             PinchedWalker();
             RecessExit();
@@ -625,13 +626,21 @@ namespace Siltline.Editor
                 nav.Block(isolated+side,0,Travel.Foot);
             // A short order with a long detour keeps the cell search suspended.
             for (int y=0;y<240;y++) nav.Scenery(new Vector2(gate.x,y+.5f),0,Travel.Foot,false);
+            var walked=typeof(Routes).GetProperty("FootSpent",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic);
             void Pause()
             {
                 nav.NewTick();
+                // Most of the tick's walking is used up, so he is left looking.
+                walked.SetValue(nav,Routes.FootBudget-1000);
                 Require(nav.PlanFoot(Center,goal,path,false)==null && path.Count==0,
                     "Expected a deferred walk around the closed gate");
                 nav.NewTick();
             }
+            // With the whole of a tick to look, the long way round a short order is steered and found at once.
+            nav.NewTick();
+            Require(nav.PlanFoot(Center,goal,path,false)==true && path.Count>1 && path[path.Count-1]==goal,
+                "A short order with a long way round flooded the ground");
+
             Pause();
             Require(nav.PlanFoot(isolated,goal,path,true,true)==false && path.Count==0,
                 "Resumed a different walker's route from a sealed cell");
@@ -646,6 +655,35 @@ namespace Siltline.Editor
             nav.Scenery(goal,0,Travel.Foot,true);
             Require(nav.PlanFoot(Center,goal,path,false)==true && path.Count==1 && path[0]==goal,
                 "Reopened gate retained a stale detour");
+        }
+
+        // While somebody else's long walk is being looked for, a short one round a corner is answered at once.
+        static void ShortWalkPastQueue()
+        {
+            var game=OpenRoad();
+            var nav=game.Map.Routes;
+            var walker=game.StageCheck(1,Role.Line,Center+Vector2.up*20).Leader;
+            nav.Wall(Center+new Vector2(6,-6),Center+new Vector2(6,6));
+            var path=new List<Vector2>();
+            var near=Center+Vector2.right*12;
+            void Ahead(int tick)
+            {
+                nav.NewTick(tick);
+                nav.Enqueue(walker,-1,game.Map);
+            }
+            Ahead(1);
+            Require(nav.PlanFoot(Center,near,path,false)==true && path.Count>1 && path[^1]==near,
+                "A short walk waited behind somebody else's");
+            Require(nav.PlanFoot(Center,Center+Vector2.right*60,path,false)==null && path.Count==0,
+                "A long walk round a wall did not take its turn");
+            int answered=0;
+            while (answered<1000 && nav.PlanFoot(Center,near,path,false)==true) ++answered;
+            Require(answered is >0 and <1000,"Short walks had no limit for a tick: "+answered);
+            Ahead(2);
+            Require(nav.PlanFoot(Center,near,path,false)==true,"The next tick kept the last one's count");
+            var late=game.StageCheck(1,Role.Line,Center).Leader;
+            Require(late.Accept(game.Map,Center+Vector2.right*60,late.LastOrder) && !late.FindingWay(2) &&
+                late.FindingWay(2+Production.TicksPerSecond),"A wait of a second for a road went unsaid");
         }
 
         // Two legal endpoints can still draw the walker through a corner

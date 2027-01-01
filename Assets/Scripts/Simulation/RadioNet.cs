@@ -168,11 +168,12 @@ namespace Siltline
             return true;
         }
 
-        // The command post sends the player's order.
-        internal void Order(Group g,int now,Tasking task)
+        // The command post sends the player's order. One that waited for passengers leaves long after it was given, so it says
+        // itself that it is his (a count of one).
+        internal void Order(Group g,int now,Tasking task,bool waited=false)
         {
             Of(g.Id).Order=task;
-            Add(new RadioCall(now,g.Id,++Serial,Say.Order,0,task:task));
+            Add(new RadioCall(now,g.Id,++Serial,Say.Order,0,waited ? 1 : 0,task));
         }
 
         // Rounds coming in close. CommandPost limits it to one a bombardment, and nothing else holds it back.
@@ -206,6 +207,17 @@ namespace Siltline
             Of(g.Id).LastThreat=now;
             if (seen.Armored && !seen.Airborne) armour[seen.Key]=now;
             Add(new RadioCall(new RadioCall(now,g.Id,++Serial,Say.Duel,2),new RadioContact(seen,toward),null));
+        }
+
+        // A drone's operator calls the armour and air defence it finds, once. While it watches, nobody has more to say.
+        internal void Found(Group g,int now,in Sighting seen,bool news)
+        {
+            if (!Told(seen.Key,now))
+            {
+                if (!news) return;
+                Add(new RadioCall(new RadioCall(now,g.Id,++Serial,Say.Contact,2,1),new RadioContact(seen,seen.Position-g.Position),null));
+            }
+            armour[seen.Key]=now;
         }
 
         // The receipt belongs to the order. The roll call carrying the rest of the
@@ -342,17 +354,32 @@ namespace Siltline
                 if (gap<270 && Speak(g,t,now,Say.Flanked,2,500,threats.Count,toward:nearest,range:closest)) return;
             }
             const int fireCooldown=20*Production.TicksPerSecond;
-            if (pressure.PinnedDown && Speak(g,t,now,Say.Pinned,2,fireCooldown,pressure.Pinned,toward:nearest,range:closest)) return;
-            // Coming under fire is news once a fight; worse is told as it comes.
-            if (fighting && t.Said[(int)Say.TakingFire]<t.Fight)
+            // The call names the side the fire comes from, as the card does. An enemy on that side, or an eighth either way,
+            // lends it his bearing and range. Only a squad that doesn't know the side points at the nearest it sees.
+            // Pinned keeps the nearest man's distance, which is never said: it only decides whether he calls for shells.
+            var fireAt=nearest;
+            float fireRange=closest;
+            int sides=report.FireFrom;
+            if (sides!=0)
             {
-                // A vehicle may be watching a different contact from the one firing. A squad that sees nobody still knows
-                // which side it is shot at from. It asks only when it doesn't.
-                bool sees=human && threats.Count>0;
-                int side=Array.Find(report.People,static p => p.CanReport && p.FireFrom!=0).FireFrom;
-                var toward=sees ? nearest : side==0 ? default : Group.Bearing(side-1);
-                if (Speak(g,t,now,Say.TakingFire,1,fireCooldown,0,toward:toward,range:sees ? closest : 0)) return;
+                int wide=sides | sides<<1 | sides>>Group.Octants-1 | sides>>1 | sides<<Group.Octants-1;
+                float best=float.MaxValue;
+                foreach (var threat in threats)
+                    if ((wide&1<<Group.Octant(threat.Toward))!=0 && threat.Toward.sqrMagnitude<best)
+                        (fireAt,best)=(threat.Toward,threat.Toward.sqrMagnitude);
+                if (best<float.MaxValue) fireRange=fireAt.magnitude;
+                else
+                {
+                    RollCall.Sides(report.People,out int main);
+                    (fireAt,fireRange)=(Group.Bearing(main),0);
+                }
             }
+            else if (!human || threats.Count==0) (fireAt,fireRange)=(default,0);
+            if (pressure.PinnedDown && Speak(g,t,now,Say.Pinned,2,fireCooldown,pressure.Pinned,toward:fireAt,range:closest)) return;
+            // Coming under fire is news once a fight; worse is told as it comes.
+            // A squad that sees nobody still knows which side it is shot at from. It asks only when it doesn't.
+            if (fighting && t.Said[(int)Say.TakingFire]<t.Fight &&
+                Speak(g,t,now,Say.TakingFire,1,fireCooldown,0,toward:fireAt,range:fireRange)) return;
             if (threats.Count>0 && fresh && t.Fight<0 &&
                 Speak(g,t,now,Say.Contact,1,300,threats.Count,contact:closestIndex)) return;
             if (fighting && present>1 && shelter*2>present && report.Moving &&

@@ -125,6 +125,9 @@ namespace Siltline
         public readonly Site Destination;
         // The network runs it with a base's own truck, and picks the next stop after every trip.
         internal readonly bool Convoy;
+        // The network sent it for one load. Done, it drives back to where it loaded and is free again; a truck that
+        // stayed would take the load straight back aboard.
+        internal bool Once, Done;
         public Site Source { get; internal set; }
         internal SupplyStage Stage;
         internal string Why;
@@ -133,7 +136,7 @@ namespace Siltline
         internal SupplyWait Wait { get; private set; }
         public string Status => Stage switch
         {
-            SupplyStage.Loading => "Loading",
+            SupplyStage.Loading => Done ? "Returning" : "Loading",
             SupplyStage.Delivering => "Delivering",
             SupplyStage.Unloading => "Unloading",
             SupplyStage.Blocked => "Road blocked",
@@ -190,7 +193,13 @@ namespace Siltline
             return true;
         }
 
-        internal void TakeOver(string call) => Why??=Tag("Took over from ",call);
+        // The route passed to it from a truck that was lost.
+        internal bool TookOver;
+        internal void TakeOver(string call)
+        {
+            TookOver=true;
+            Why??=Tag("Took over from ",call);
+        }
 
         internal SupplyLine(Group truck,Site source,Site destination,Group target,bool loading,bool convoy=false)
         {
@@ -383,15 +392,17 @@ namespace Siltline
         internal static Vector2 SupplyHalt(Site site,Group target) =>
             site?.SupplyPoint ?? (target.EnRoute ? target.Destination : target.Position);
 
-        internal Site SupplyPickup(Site destination,Group target,Section driver=null)
+        // A single load comes from a base or a depot: fetched from another post, two posts empty each other in turn.
+        internal Site SupplyPickup(Site destination,Group target,Section driver=null,bool single=false)
         {
+            single|=driver?.Supply is { Once:true };
             var to=SupplyHalt(destination,target);
             Site closest=null;
             float best=float.PositiveInfinity;
             var owner=Of(destination?.Side ?? target.Side);
             foreach (var site in owner.Sites)
             {
-                if (site==destination || !CanSupply(site,pickup:true,listedBy:owner)) continue;
+                if (site==destination || single && site.Plan.Ring || !CanSupply(site,pickup:true,listedBy:owner)) continue;
                 float distance=(site.SupplyPoint-to).magnitude;
                 if (distance>=best) continue;
                 if (!CanLoad(site,target,driver))
@@ -433,7 +444,7 @@ namespace Siltline
         internal SupplyLine Serving(Site site,Group target)
         {
             foreach (var g in Desk(site?.Side ?? target.Side).Units)
-                if (g.Supply is SupplyLine { Convoy:false } line && line.Destination==site && line.Target==target && SupplyDriverReady(g))
+                if (g.Supply is SupplyLine { Convoy:false, Done:false } line && line.Destination==site && line.Target==target && SupplyDriverReady(g))
                     return line;
             return null;
         }
@@ -465,7 +476,7 @@ namespace Siltline
                 return "Choose a friendly supply site or unit";
             if (site?.Priority==Urgency.Paused) return "Resume this road before sending a truck";
             route=selected==null?Serving(site,target):SupplyFor(selected);
-            if (route!=null && route.Destination==site && route.Target==target) return null;
+            if (route is { Done:false } && route.Destination==site && route.Target==target) return null;
             route=null;
             var source=SupplyPickup(site,target);
             if (source==null) return "You need another base or depot to load from";
@@ -554,6 +565,12 @@ namespace Siltline
 
         void StandBy(Section s,SupplyLine line,SupplyWait wait,Site site=null,Group group=null)
         {
+            // A single load does not wait around for something to do.
+            if (line.Once && wait is SupplyWait.Stocked or SupplyWait.Inbound or SupplyWait.NoStores or SupplyWait.Paused)
+            {
+                line.Done=true;
+                return;
+            }
             if (!line.Set(SupplyStage.Waiting,site,group,wait)) return;
             ReleaseStop(line);
             StopSupplyTravel(s,"Supply wait");
@@ -612,10 +629,43 @@ namespace Siltline
             return true;
         }
 
+        // A route that passed on from a truck armour or aircraft destroyed. While one is reported covering the road, and
+        // until none has for as long as the drive takes, the truck that took over waits where it loads, with its load.
+        bool Hunted(Section s,SupplyLine line)
+        {
+            var site=line.Destination;
+            if (!line.TookOver || site==null || Ticks>=site.HuntedUntil) return false;
+            var from=line.Source.SupplyPoint;
+            if (Stalked(s.Side,from,site.SupplyPoint)) site.HuntedUntil=Ticks+DriveTicks(s.Vehicle,from,site.SupplyPoint);
+            return !line.Loading && DistanceSquared(s.Position,from)<(float)s.Company.ResupplyReach*s.Company.ResupplyReach;
+        }
+
+        static int DriveTicks(VehicleSpec truck,Vector2 from,Vector2 to) =>
+            Mathf.RoundToInt(truck.DriveTime(Vector2.Distance(from,to))*Production.TicksPerSecond);
+
+        // Armour or an aircraft on report has a truck on this stretch under its guns.
+        bool Stalked(int side,Vector2 from,Vector2 to)
+        {
+            float way=Vector2.Distance(from,to);
+            var desk=Desk(side);
+            foreach (var seen in desk.Contacts.Values)
+            {
+                if (!(seen.Armored || seen.Airborne) || !seen.Located(Ticks) || desk.Surrendered(seen.Key) ||
+                    !Person.FiringPlatform(seen.Stats,seen.Airborne)) continue;
+                for (float left=way;;left-=40)
+                {
+                    if (Covers(seen,Vector2.MoveTowards(to,from,Mathf.Max(0,left)),Profile.Convoy.Eye)) return true;
+                    if (left<=0) break;
+                }
+            }
+            return false;
+        }
+
         bool WaitForSupply(Section s,SupplyLine line,Vector2 anchor)
         {
             var target=line.Target;
-            var site=line.Destination;
+            // On the way back from a single load, a fight where it unloaded is behind the truck.
+            var site=line.Done ? null : line.Destination;
             bool unloading=site!=null && line.Stage==SupplyStage.Unloading && !s.Leader.TravelPending &&
                 line.Bay is Vector2 bay && DistanceSquared(s.Position,bay)<=BayApproach.Reach*BayApproach.Reach;
             // An empty truck still loads at a quiet pickup, so it is ready
@@ -627,7 +677,7 @@ namespace Siltline
             // Keep the stop through its quiet period, including a pause or a squad walking back for stores.
             bool checkRoad=!fighting && (line.ClearAt==0 || line.RoadDanger);
             var threat=checkRoad ? SupplyThreat(s) : null;
-            bool road=threat!=null || checkRoad && SupplyRoadClosed(s,line,goal,holding);
+            bool road=!fighting && Hunted(s,line) || threat!=null || checkRoad && SupplyRoadClosed(s,line,goal,holding);
             line.ClearAt=SupplyClearAt(line.ClearAt,fighting || road,Ticks);
             if (line.ClearAt==0)
             {
@@ -675,8 +725,12 @@ namespace Siltline
             // Its base sends for another one.
             if (line.Convoy) return;
             Desk(s.Side).LogAt(Ticks,DeskUpdate.TruckLost,$"{s.Call} lost / supply to {line.Recipient} stopped",true,line.Truck.Position,unit:s.Id);
+            // The review sends another if the post is still short.
+            if (line.Once) return;
             var site=line.Destination;
             var target=line.Target;
+            if (site!=null && Stalked(s.Side,s.Position,s.Position))
+                site.HuntedUntil=Ticks+DriveTicks(s.Vehicle,line.Source.SupplyPoint,site.SupplyPoint);
             if (site!=null ? !CanSupplyTo(site) : !CanSupplyGroup(target)) return;
             var source=SupplyPickup(site,target);
             var truck=SupplyTruck(source,site,target);
@@ -707,6 +761,16 @@ namespace Siltline
             }
             // A new truck owns its route immediately, but must clear the entry lane first.
             if (line.Truck.Issued==0 && s.MembersInTransit) return;
+            if (line.Done)
+            {
+                var back=line.Source;
+                line.Loading=back!=null;
+                if (back!=null && CanSupplyFrom(back) && (WaitForSupply(s,line,back.SupplyPoint) ||
+                    !SupplyStop(s,line,back,back.SupplyPoint,s.Company.ResupplyReach,SupplyStage.Loading))) return;
+                SetSupply(s,null);
+                StopSupplyTravel(s,"End supply");
+                return;
+            }
             // The first truck through opens the road to a forward base, whatever it could load.
             bool opens=line.Convoy && site.Type==Works.ForwardBase && !site.Opened;
             // A base's own truck doesn't leave for a handful of stores.
@@ -795,13 +859,14 @@ namespace Siltline
                 if (vehicle) recipient.BeginTransfer(Ticks);
             }
             line.Delivered+=before-s.Reserve;
-            if (line.Convoy && (s.Reserve==0 || site.Ammo>=site.Goal-site.RunnerCarry))
+            if ((line.Convoy || line.Once) && (s.Reserve==0 || site.Ammo>=site.Goal-site.RunnerCarry))
             {
                 // The army at home answers a load from the main base handed over at a forward base with supplies.
                 int sent=site.Type==Works.ForwardBase && line.Source==s.Company.Sites[0] ? Shipment*line.Delivered/Load : 0;
                 s.Company.Supplies+=sent;
                 Desk(s.Side).LogAt(Ticks,DeskUpdate.Delivery,site.Name+(sent>0 ? $"  +{sent} supplies" : "")+$"  +{line.Delivered} ammo",false,site.Position);
                 line.Delivered=0;
+                line.Done=line.Once;
             }
             s.BeginTransfer(Ticks);
             if (!waiting) line.Set(SupplyStage.Unloading);

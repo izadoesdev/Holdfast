@@ -90,9 +90,11 @@ namespace Siltline.Editor
             Require(game.Move(Unit(crossing),crossing.Position+Vector2.up*25),"could not clear the lane");
             Until(()=>crossing.Position.y>west.y+12,"ambulance stuck on cable");
             Couple(truck,tank);
-            Until(()=>game.Tows.Count==0,"cable never released");
-            Require(truck.Position==west && tank.Position==stopped-Vector2.right*10 &&
-                tank.Leader.Injuries==3 && tank.Destination==tank.Position,"retry moved the anchor, repaired or snapped back");
+            Require(game.AdvanceUntil(1000,()=>game.Tows.Count==0),"cable never released");
+            float between=Vector2.Distance(truck.Position,tank.Position)-
+                truck.Leader.Driver.Half.magnitude-tank.Leader.Driver.Half.magnitude;
+            Require(truck.Position==west && Mathf.Abs(between-2)<.01f &&
+                tank.Leader.Injuries==3 && tank.Destination==tank.Position,$"retry moved the anchor, repaired, snapped back or stopped {between:F2} m clear");
             Until(()=>Free(truck) && Free(tank),"Completed tow left a crew reserved");
             Require(game.Move(Unit(tank),start+Vector2.right*10),"could not drive after recovery");
             Until(()=>tank.Position.x>stopped.x,"vehicle remained attached");
@@ -122,6 +124,9 @@ namespace Siltline.Editor
             float clear=Vector2.Distance(winch.Position,load.Position)-
                 winch.Leader.Driver.Half.magnitude-load.Leader.Driver.Half.magnitude;
             Require(Mathf.Abs(clear-2)<.01f,$"{army} short pull ended {clear:F2} m clear");
+            winch.Leader.Crew.Disabled=true;
+            string refusal=game.Towing.Order(Unit(winch),load.Position,true);
+            Require(refusal=="Vehicle disabled",$"{army} disabled tow truck was told: {refusal}");
             Require(game.Wait(()=>!Unit(load).Damaged && Unit(load).AllowsDispatch && Unit(winch).AllowsDispatch,90),
                 army+" repaired truck or its driver still waiting for a tow");
         }

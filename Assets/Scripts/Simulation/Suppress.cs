@@ -303,7 +303,7 @@ namespace Siltline
             if (!aims && masked==null && p.Team.Stats.Human && p.Team.ForcedTarget is Sighting mark && Sighting.Recent(mark.At,-1,Ticks) &&
                 PersonIndex(mark.Key) is >=0 and var index && p.CanFireAt(people[index])) StepForShot(p,people[index]);
             if (!aims && masked==null && p.Launcher && CanStepForShot(p) && ReportedArmor(p) is Sighting report)
-                TakeStep(p,StepPlace(p,report.Position,LocalReach,spot => ReachesReport(p,spot,report)));
+                TakeStep(p,StepPlace(p,report.Position,LocalReach,ReachOf(p,report)));
         }
 
         bool Passing(Person p,Person foe)
@@ -338,9 +338,12 @@ namespace Siltline
         bool StepForShot(Person p,Person foe)
         {
             if (!CanStepForShot(p)) return false;
-            return TakeStep(p,StepPlace(p,foe.Position,p.Driver is { } hull ? 4*hull.HalfLength : SideStep,
-                spot=>HasShotFrom(p,spot,foe),gun:true));
+            return TakeStep(p,StepPlace(p,foe.Position,p.Driver is { } hull ? 4*hull.HalfLength : SideStep,ShotAt(p,foe),gun:true));
         }
+
+        // What a step is looked for with. Methods of their own, so the object is made only when a step is.
+        System.Func<Vector2,bool> ShotAt(Person p,Person foe) => spot=>HasShotFrom(p,spot,foe);
+        System.Func<Vector2,bool> ReachOf(Person p,Sighting report) => spot=>ReachesReport(p,spot,report);
 
         bool TakeStep(Person p,Vector2? spot)
         {

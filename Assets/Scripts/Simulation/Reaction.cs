@@ -283,12 +283,14 @@ namespace Siltline
                 (hull.Position-state.Left).magnitude>hull.Driver.HalfLength && !Map.Routes.AtDoor(hull.Position,hull.Facing,hull.Driver.Half) &&
                 !Watched(team,hull.Position) &&
                 (Mark(hull,hull.Goal)==null || Mark(hull,hull.Position).HasValue)) hull.Leave(Map,hull.Position,Ticks);
-            // Off the road he has waited long enough. He drives on, whether they still fire or not.
+            // Off the road he has waited long enough. He drives on, whether they still fire or not. A truck has no armour to do
+            // that with while they watch where he was sent.
             // Whoever has had enough gives up that road and looks for one that nobody covers.
             if (!lost && state.Post==null && Ticks>=state.LowUntil && team.PausedFor is OrderPause.Evading or OrderPause.Watched)
             {
                 var post=team.Destination;
-                if (Spent(hull) && hull.CanLeave(Ticks) && hull.Leave(Map,hull.Position,Ticks)) state.Post=post;
+                if ((Spent(hull) || Commander.Unarmoured(team.Role) && Watched(team,post)) && hull.CanLeave(Ticks) &&
+                    hull.Leave(Map,hull.Position,Ticks)) state.Post=post;
                 else team.ResumeOrder(team.PausedFor,Ticks);
             }
             if (lost || !state.Active(Ticks))
@@ -418,6 +420,7 @@ namespace Siltline
             var team=hull.Team;
             if (hull.Driver?.ReverseStop!=null || team.PausedFor==OrderPause.RoadClosed) return false;
             var post=state.Post ?? team.Destination;
+            if (Commander.Unarmoured(team.Role) && Watched(team,post)) return false;
             bool back=Spent(hull);
             var to=back ? team.StepOff : post;
             if ((to-hull.Position).sqrMagnitude<Look.CloseSquared) return false;
@@ -656,11 +659,12 @@ namespace Siltline
             return top;
         }
 
+        // Somebody reported out in the open is in no house: without a window, only where he was seen counts.
         int ReportedIn(Structure house,int side)
         {
             int men=0;
             foreach (var seen in Desk(side).Contacts.Values)
-                if (seen.Located(Ticks) && Commander.ReportedWindow(house,seen)>=0) ++men;
+                if (seen.Located(Ticks) && (seen.Post>=0 || house.Contains(seen.Position)) && Commander.ReportedWindow(house,seen)>=0) ++men;
             return men;
         }
 
@@ -673,6 +677,8 @@ namespace Siltline
             bool driving=hull.TravelPending;
             var post=team.Destination;
             var eye=(threat,height,from);
+            // A truck driven off the place it was sent to stays in cover. Going back would only start it all again.
+            bool done=state.Post==null && Commander.Unarmoured(team.Role) && (post-hull.Position).sqrMagnitude<9*9;
             // Back behind something, on along his own road, or else off to the side or round and away, whichever is quickest.
             // A man at an open gun first looks for a place where nobody at all sees him, then for one without launchers. In the
             // open only as a last resort. Whoever would still stand in front of somebody's rifle there drives on if his own
@@ -691,7 +697,8 @@ namespace Siltline
             ++state.Tries;
             state.Left=hull.Position;
             if (!team.PauseOrder(OrderPause.Evading,Ticks)) return true;
-            if (!driving) state.Post??=post;
+            if (done) team.Destination=hull.Asked=hull.Goal;
+            else if (!driving) state.Post??=post;
             return true;
 
             bool CanReturn() => Spent(hull) && hull.CanLeave(Ticks) && !Watched(team,team.StepOff) &&
@@ -757,7 +764,11 @@ namespace Siltline
         {
             if (Watched(s,at)) return true;
             foreach (var gun in s.Company.Heavy.All)
-                if (gun.Report is Sighting seen && Harms(seen,s) && Covers(seen,at,s.Stats.Eye)) return true;
+                if (gun.Report is Sighting seen && Harms(seen,s) && Covers(seen,at,s.Stats.Eye))
+                {
+                    Desk(s.Side).Units[s.Id].KeptBy=seen;
+                    return true;
+                }
             return false;
         }
 
@@ -834,7 +845,8 @@ namespace Siltline
             var team=hull.Team;
             // Not in a burning vehicle, nor while somebody is still at work on it.
             if (hull.Crew.FireOrder!=0 || hull.RepairPoints>0 && team.Company.Supplies>=team.RepairCost && AtRepair(team,hull.Position)) return false;
-            bool spent=Spent(hull), fights=!Shorthanded(hull);
+            // A truck, an ambulance or an excavator can't take a hit at all.
+            bool spent=Spent(hull) || Commander.Unarmoured(team.Role), fights=!Shorthanded(hull);
             if (state.Approaches==null)
             {
                 if (!Watched(team,post,!fights) && hull.TakeUpAgain(Map,post,Ticks,at=>Watched(team,at,!fights),spent ? 0 : Laws.OpeningSeconds)) return true;
@@ -986,7 +998,10 @@ namespace Siltline
             if (Ticks>answer.Since+1 && (Ticks+s.Id)%10!=0) return;
             if (quiet)
             {
-                if (!Array.Exists(s.People,p=>p.Mobile && s.Answer.Watched is { } place && InReach(p,place))) answer=default;
+                // A plain loop: a lambda over s would cost a new object on every call, also on the ticks he does nothing.
+                foreach (var p in s.People)
+                    if (p.Mobile && answer.Watched is { } place && InReach(p,place)) return;
+                answer=default;
                 return;
             }
             var held=answer.Fire is { } on && Beyond(on.at) ? answer.Fire : null;
@@ -1053,14 +1068,18 @@ namespace Siltline
         }
 
         // A squad in front of a tank or below a gunship that none of them can hurt runs out of its sight together. When it drives on and
-        // sees them there they run again. They go back when it has left. An order to stay there, or to fight that vehicle, stands.
+        // sees them there they run again. They go back when it has left. An order to stay there, to fight that vehicle, or to run
+        // somewhere until they are there, stands.
         internal void HideFromArmour(Section s)
         {
             if ((Ticks+s.Id)%Person.ScanInterval!=0) return;
             bool hiding=s.Hiding;
             if (!hiding && (s.Holding || s.Garrison!=null || s.Party>=0 || s.Work!=null || s.Accepted.Purpose==MovePurpose.Board || s.ForcedTarget.HasValue ||
-                s.PausedFor is not (OrderPause.None or OrderPause.Regrouping or OrderPause.Together or OrderPause.ArmorAhead))) return;
+                s.RunOrder==s.LastOrder && Array.Exists(s.People,p=>p.OnMarch && p.TravelPending) ||
+                s.PausedFor is not (OrderPause.None or OrderPause.Regrouping or OrderPause.Together or OrderPause.ArmorAhead) &&
+                !(s.PausedFor==OrderPause.Supplies && s.Accepted.Purpose==MovePurpose.Service))) return;
             bool under=UnderArmour(s,out var gun), running=hiding && Array.Exists(s.People,p=>p.Mobile && p.BreakingContact);
+            if (under) Desk(s.Side).Units[s.Id].KeptBy=gun;
             if (hiding)
             {
                 foreach (var p in s.People) p.GunAtWindow=p.AtPost && LooksIn(s,p);
@@ -1070,7 +1089,7 @@ namespace Siltline
                 if (running && (s.Garrison!=null || !(under && InItsSight(s,gun,s.Destination))))
                 {
                     // Whoever is there already and still in its view takes another place there.
-                    if (under && s.Garrison==null) BehindOneWall(s,at=>InItsSight(s,gun,at),s.Destination,gun,settled:true);
+                    if (under && s.Garrison==null) BehindOneWall(s,SightOf(s,gun),s.Destination,gun,settled:true);
                     return;
                 }
                 if (!under)
@@ -1089,8 +1108,12 @@ namespace Siltline
             SmokeOrder(Desk(s.Side).Units[s.Id],Vector2.MoveTowards(s.Position,gun.Position,ThreatScreenRange),true);
             if (hidden is not Vector2 refuge || !s.PauseOrder(OrderPause.Breaking,Ticks,s.PausedFor)) return;
             s.GunNear=Ticks;
-            GoBehind(s,refuge,house,at=>InItsSight(s,gun,at),gun:gun);
+            GoBehind(s,refuge,house,SightOf(s,gun),gun:gun);
         }
+
+        // What that gun sees of a place, to ask later. A method of its own: a lambda in the caller would cost a new object
+        // every time it is entered, also on the ticks that end before asking.
+        Func<Vector2,bool> SightOf(Section s,Sighting gun) => at=>InItsSight(s,gun,at);
 
         // Off the way they were on to a place nobody there sees. The order they leave for it stays theirs.
         void GoBehind(Section s,Vector2 refuge,Structure house,Func<Vector2,bool> seen,bool run=true,Sighting? gun=null)
@@ -1100,9 +1123,9 @@ namespace Siltline
                 s.BrokenApproach=s.Destination;
                 s.Accepted.ResumePurpose=s.Accepted.Purpose;
                 s.Accepted.ResumeRun=false;
-                s.Accepted.Purpose=MovePurpose.Withdraw;
                 s.StepOff=s.Position;
             }
+            s.Accepted.Purpose=MovePurpose.Withdraw;
             s.Garrison=house;
             s.Destination=refuge;
             s.MarchOrder=s.LastOrder;
@@ -1126,15 +1149,23 @@ namespace Siltline
             var house=Map.Structures[id];
             if (s.AwaitsRounds)
             {
-                if ((house.Side==s.Side || !Array.Exists(s.People,p=>p.Mobile && !p.HasTube && p.Ammo==0 && p.Member.StoresFor(s.Equipment)>0) &&
-                    (s.Reserve*2>=s.Capacity || !StockAt(s))) && !Array.Exists(s.People,p=>p.Mobile && p.UnderFire(Ticks)))
+                if ((house.Side==s.Side || !WantsRounds(s) && (s.Reserve*2>=s.Capacity || !StockAt(s))) &&
+                    !Array.Exists(s.People,p=>p.Mobile && p.UnderFire(Ticks)))
                     TakeUpMarch(s,house.Door,OrderPause.Supplies,house);
                 else if (UnderArmour(s,out var gun) && InItsSight(s,gun,s.Destination) && OutOfItsSight(s,gun,out _) is Vector2 aside)
-                    GoBehind(s,aside,null,at=>InItsSight(s,gun,at),gun:gun);
+                    GoBehind(s,aside,null,SightOf(s,gun),gun:gun);
                 return;
             }
-            if (s.Armed || s.Garrison!=house || house.Side==s.Side || Desk(s.Side).Units[s.Id].Assault!=null || Array.Exists(s.People,p=>p.Inside) ||
+            if (s.Armed || s.Garrison!=house || house.Side==s.Side || Desk(s.Side).Units[s.Id].Assault!=null || Array.Exists(s.People,p=>p.Inside && p.Health!=Condition.Dead) ||
                 !HeldByEnemy(house,s.Side) || !s.PauseOrder(OrderPause.Supplies,Ticks)) return;
+            WaitForRounds(s,house);
+        }
+
+        static bool WantsRounds(Section s) => Array.Exists(s.People,p=>p.Mobile && !p.HasTube && p.Ammo==0 && p.Member.StoresFor(s.Equipment)>0);
+
+        // Behind the nearest thing that the house they are to take can't see past.
+        void WaitForRounds(Section s,Structure house)
+        {
             bool seen=Seen(s.Position);
             GoBehind(s,(seen ? Nearest(s.Position,s.Position,house.Center,Travel.Foot,at=>Seen(at) ? float.PositiveInfinity : (at-s.Position).magnitude) :
                 house.LastCover(Map,s.Position,house.Door)) ?? s.Position,null,Seen,seen);

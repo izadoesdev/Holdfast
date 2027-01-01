@@ -49,6 +49,8 @@ namespace Siltline
             internal readonly int? Score;
             // A pair has its points and its towns together.
             internal readonly int Side, Party, Towns, Lost, Vehicles, Trucks;
+            // Hostile hulls this army finished through the side or the rear.
+            internal readonly int Flanked;
             internal readonly Record Soldier, Vehicle;
             internal readonly string Leader, Plan;
 
@@ -61,7 +63,7 @@ namespace Siltline
                 if (ai!=null)
                 {
                     Leader=name;
-                    string habit=ai.Style switch
+                    string habit=!Commander.Shows(ai.Style,game.Rules.Mode) ? null : ai.Style switch
                     {
                         Commander.Habit.Voss => "Favours armoured escorts",
                         Commander.Habit.Haddad => "Favours wide flanks",
@@ -80,7 +82,8 @@ namespace Siltline
                             Approach.Stop => "Aimed for a staging point",
                             _ => "Planned to engage en route"
                         };
-                    Plan=name+(Party==game.Winner ? " won · " : " lost · ")+(attempt==null ? habit : attempt+" · "+habit);
+                    Plan=name+(Party==game.Winner ? " won" : " lost")+(attempt==null ? "" : " · "+attempt)+
+                        (habit==null ? "" : " · "+habit);
                 }
                 foreach (var town in game.Towns) if (town.Owner==Party) ++Towns;
                 // What happened, not what had been reported by then: the last losses are never radioed in.
@@ -91,6 +94,8 @@ namespace Siltline
                     else if (e.Kind==BattleOutcome.VehicleDestroyed) ++Vehicles;
                 }
                 Trucks=game.Of(side).Inbound.Deliveries;
+                foreach (var e in deeds)
+                    if (e.Actor.Side==side && e.Kind==BattleOutcome.VehicleDestroyed && e.Face is not (null or "front")) ++Flanked;
 
                 var own=deeds.Where(e=>e.Actor.Side==side).ToLookup(e=>Profile.Roster[(int)e.Actor.Role.Value].Human);
                 Soldier=Best(own[true].GroupBy(e=>e.Actor.Key));
@@ -134,6 +139,8 @@ namespace Siltline
         // Everybody who could win, each army for itself or a pair together, and the armies in the same order.
         internal readonly int Winner,End;
         internal readonly List<(int tick,Vector2 at,int side,string name,bool lost,string cause)> Marks=new();
+        // The viewer's dead, in the order they fell. Whoever bled out keeps the one who hit him.
+        internal readonly (BattleEvent entry,string cause)[] Fallen;
         internal readonly int[] Parties;
         internal readonly Army[] Armies;
         internal readonly List<Handover> Handovers;
@@ -145,6 +152,14 @@ namespace Siltline
         internal readonly bool Fastest=true;
         // It ended the battle at once: the winner was in front with enough points and lacked only the most towns.
         internal readonly bool Sealed;
+        // The minute that cost the loser the most against the winner, where the mode turns on a fight: its last loss,
+        // and the dearest thing the loser lost in it.
+        internal readonly (int tick,BattleEvent dearest)? Fight;
+        // When and where the battle turned, and what the buttons that lead there ask for.
+        internal (int tick,Vector2 at)? Turned => Fight is { } fight ? (fight.tick,fight.dearest.At) :
+            Turn>=0 ? (Handovers[Turn].Tick,Handovers[Turn].At) : null;
+        internal int TurnId => Fight!=null ? ByFight : Turn;
+        internal const int ByFight=-2;
         // The town where it was decided. A headquarters lies outside the towns, so there it is the nearest one.
         internal readonly int Town;
 
@@ -161,10 +176,26 @@ namespace Siltline
             foreach (var change in Kept(game.Changes,0))
                 if (change.What==Skirmish.Stake.Town)
                     Marks.Add((change.Tick,change.At,change.Owner,game.Map.Layout.towns[change.Index].name,false,null));
+            // Whoever bleeds to death was hit before, perhaps by somebody who has long moved on.
+            var wounded=new HashSet<int>();
+            var struck=new Dictionary<(int man,int side,int unit),BattleEvent>();
             var losses=new Dictionary<(int,int),(int tick,Vector2 at,string cause)>();
+            var fallen=new List<(BattleEvent,string)>();
             foreach (var e in game.BattleEvents)
-                if (e.Kind is BattleOutcome.VehicleDestroyed or BattleOutcome.Killed)
-                    losses[(e.Victim.Side,e.Victim.Unit)]=(e.Tick,e.At,e.LossWeapon);
+            {
+                if (e.Kind==BattleOutcome.Saved) { wounded.Remove(e.Victim.Key); continue; }
+                var by=(e.Victim.Key,e.Actor.Side,e.Actor.Unit);
+                if (e.Kind==BattleOutcome.VehicleDestroyed || wounded.Add(e.Victim.Key) || e.Kind==BattleOutcome.Wounded)
+                {
+                    Hits.Add(new Hit(e));
+                    struck[by]=e;
+                }
+                if (e.Kind==BattleOutcome.Wounded) continue;
+                string cause=Cause(game,e,struck.TryGetValue(by,out var hit) ? hit : e);
+                losses[(e.Victim.Side,e.Victim.Unit)]=(e.Tick,e.At,cause);
+                if (e.Kind==BattleOutcome.Killed && e.Victim.Side==game.Viewer) fallen.Add((e,cause));
+            }
+            Fallen=fallen.ToArray();
             foreach (var army in game.Armies)
                 foreach (var unit in game.Desk(army.Side).Units)
                 {
@@ -176,20 +207,13 @@ namespace Siltline
             var deeds=game.BattleEvents.Where(e=>Deed(game,e)).ToArray();
             Parties=Enumerable.Range(0,game.Rules.Parties).Select(MatchRules.SideAt).ToArray();
             Armies=game.Armies.Select(force=>new Army(game,force.Side,deeds)).OrderBy(army=>MatchRules.IndexOf(army.Party)).ToArray();
-            // Whoever bleeds to death was hit before, perhaps by somebody who has long moved on.
-            var wounded=new HashSet<int>();
-            foreach (var e in game.BattleEvents)
-            {
-                if (e.Kind==BattleOutcome.Saved) wounded.Remove(e.Victim.Key);
-                else if (e.Kind==BattleOutcome.VehicleDestroyed || wounded.Add(e.Victim.Key) || e.Kind==BattleOutcome.Wounded) Hits.Add(new Hit(e));
-            }
-
             // Where points decide, a town counts that was held for a minute. An exit or a base is a matter of seconds.
             bool points=game.Rules.Towns;
             var changes=game.Changes.Where(change=>!points || change.What==Skirmish.Stake.Town).ToArray();
             Handovers=Row(changes,(points ? 60 : Siltline.Town.Seconds)*Second,game.Ticks);
             if (!points)
             {
+                if (game.Rules.Contest.TurnsOnFight) Fight=Dearest(game);
                 Town=game.Rules.Contest.DecidedAt(game);
                 Turn=Handovers.FindLastIndex(change=>game.Rules.Contest.Decided(game,change.Change));
                 // A route that opened last decided it in its own town, not at the gate.
@@ -224,6 +248,51 @@ namespace Siltline
             Town=turn.Index;
             for (int i=0;i<final.Length;i++)
                 if (i!=winner && final[i]-turn.Scores[i]>=final[winner]-turn.Scores[winner]) Fastest=false;
+        }
+
+        // What cost us a man or a hull. The battle is over, so it may tell what the ones who were hit could not see:
+        // where the shooter stood when he fired, and whether anybody had him on the map then. Said as the radio says it.
+        static string Cause(Skirmish game,in BattleEvent loss,in BattleEvent hit)
+        {
+            if (loss.LossWeapon is not { } weapon) return null;
+            var (by,victim)=(loss.Actor,loss.Victim.Side);
+            if (by.Side!=0 && !game.Rules.Hostile(by.Side,victim)) return "Own "+weapon;
+            // Aircraft and off-map guns have no place on the field, and a mine or a drone did not come from where its owner stood.
+            if (by.Unit<0 || loss.Cause is not (BattleCause.Gunfire or BattleCause.Grenade or BattleCause.Mortar or BattleCause.Artillery))
+                return weapon;
+            var team=game.Teams(by.Side)[by.Unit];
+            if (!game.TraceAt(team,hit.Tick,out var from) && !game.TraceAt(team,hit.Tick-1,out from)) return weapon;
+            var way=from.At-hit.At;
+            return $"{weapon} from the {Group.Compass[Group.Octant(way)]}, {Mathf.RoundToInt(way.magnitude)} m"+
+                (victim!=game.Viewer ? "" : from.KnownTo(victim) ? ", on your map" : ", not on your map");
+        }
+
+        // What a man or a hull is worth in supplies. A hull goes with its crew's cost, so its men are not counted again.
+        static float Worth(in BattleEvent e)
+        {
+            if (e.Kind is not (BattleOutcome.Killed or BattleOutcome.VehicleDestroyed)) return 0;
+            var unit=Profile.Roster[(int)e.Victim.Role.Value];
+            float cost=unit.CostFor(e.Victim.Equipment);
+            return e.Kind==BattleOutcome.VehicleDestroyed ? cost : unit.Human ? cost/unit.PersonnelFor(e.Victim.Equipment) : 0;
+        }
+
+        static (int,BattleEvent)? Dearest(Skirmish game)
+        {
+            var events=game.BattleEvents;
+            float Swing(in BattleEvent e) => game.Rules.Hostile(e.Victim.Side,game.Winner) ? Worth(e) : -Worth(e);
+            float swing=0,most=0;
+            int first=0,from=0,to=-1;
+            for (int i=0;i<events.Count;i++)
+            {
+                swing+=Swing(events[i]);
+                while (events[i].Tick-events[first].Tick>60*Second) swing-=Swing(events[first++]);
+                if (swing>most) (most,from,to)=(swing,first,i);
+            }
+            var lost=Enumerable.Range(from,to-from+1).Select(i=>events[i])
+                .Where(e=>game.Rules.Hostile(e.Victim.Side,game.Winner) && Worth(e)>0).ToArray();
+            // Also where adding and taking away left a crumb of a swing without one loss of his.
+            if (lost.Length==0) return null;
+            return (lost[^1].Tick,lost.OrderByDescending(e=>Worth(e)).First());
         }
 
         // Since when one party was in front of all others, to the end.

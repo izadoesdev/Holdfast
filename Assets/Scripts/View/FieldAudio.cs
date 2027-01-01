@@ -64,8 +64,15 @@ namespace Siltline
             Incoming=6, Blast=7, WreckBoom=8, WreckMetal=9;
         internal const float IncomingSeconds = 1.6f;
         const float AnonymousDelay=.6f;
-        readonly double epoch=AudioSettings.dspTime;
-        float Now => (float)(AudioSettings.dspTime-epoch);
+        double epoch=AudioSettings.dspTime, clocked;
+        // A new output device starts the audio clock over. The alerts' time runs on.
+        float Now => Onward(AudioSettings.dspTime,ref epoch,ref clocked);
+        internal static float Onward(double time,ref double epoch,ref double last)
+        {
+            if (time<last) epoch-=last-time;
+            last=time;
+            return (float)(time-epoch);
+        }
         float lastSpeed=1;
         float landedTo, lastFraction, motionStep;
         const float Bus = .36f, MicrophoneGain=.04f, MinimumReference = .001f;
@@ -184,24 +191,26 @@ namespace Siltline
         internal readonly FieldBanter Banter;
         readonly Dictionary<DeskUpdate,AudioClip> signals=new();
         (DeskUpdate kind,Vector2 at,int unit,float since) alert,reply,result;
-        (DeskUpdate kind,float until) lastAlert;
+        (DeskUpdate kind,Vector2 at,float until) lastAlert;
         DeskUpdate playingSignal;
         float nextReply,nextResult;
         readonly Preferences prefs;
-        readonly List<BattleBus.Channel> fires=new(), rotors=new();
+        readonly List<Loop> fires=new(), rotors=new();
         readonly List<Vector3> aircraft=new();
         // Convert the one-metre rotor level from dB SPL to Pa. The rotor
         // recording is mixed at .91 per Pa. Loops applies distance and cover.
         static readonly float RotorGain=.91f*20e-6f*Mathf.Pow(10,Skirmish.DroneDb/20);
-        int activeFires,activeRotors;
 
         // One helicopter by its blades. A place, a beat and a level are all the mixer learns of it.
-        sealed class Blades
+        class Loop
         {
             public BattleBus.Channel Voice;
             public Vector3 Point;
-            public float Hz, Recorded, Spin, Shift, Db;
             public bool Heard;
+        }
+        sealed class Blades : Loop
+        {
+            public float Hz, Recorded, Spin, Shift, Db;
         }
         readonly List<Blades> blades=new();
         readonly List<(Vector3 point,float hz,float db)> aloft=new();
@@ -501,6 +510,56 @@ namespace Siltline
             public bool Broken;
         }
 
+        static BattleBus.Sound Unpacked(AudioClip clip)
+        {
+            var sound=BattleBus.Decode(clip);
+            Unload(clip);
+            return sound;
+        }
+
+        // Unity's copy goes once ours is made.
+        static void Unload(AudioClip clip)
+        {
+#if UNITY_STANDALONE && !UNITY_EDITOR
+            if (clip.loadState==AudioDataLoadState.Loaded) clip.UnloadAudioData();
+#endif
+        }
+
+        static bool Signal(AudioClip clip) => clip.name.StartsWith("Radio",System.StringComparison.Ordinal);
+
+        // Unpacking every recording takes long, the first time in a run. Spread it over frames, so the loading
+        // page keeps moving, and measure and pack each one on another processor while the next is read.
+        // The constructor then finds them all unpacked.
+        internal static IEnumerable<object> Unpack()
+        {
+            var whole=System.Diagnostics.Stopwatch.StartNew();
+            var step=System.Diagnostics.Stopwatch.StartNew();
+            var working=new List<System.Threading.Tasks.Task>();
+            int ahead=System.Environment.ProcessorCount;
+            foreach (var clip in Resources.LoadAll<AudioClip>("Field/Sounds"))
+            {
+                if (Signal(clip)) continue;
+                if (BattleBus.Begin(clip) is { } sums) working.Add(FieldGame.Beside(()=>{ sums(); return true; }));
+                Unload(clip);
+                // One waiting to be measured is held in full: no more of them than there are processors to take them.
+                if (working.Count>ahead) working[working.Count-1-ahead].Wait();
+                if (step.ElapsedMilliseconds<FieldGame.LoadStep) continue;
+                yield return null;
+                step.Restart();
+            }
+            foreach (var model in Profile.Batteries)
+            {
+                BattleBus.Decode(FieldFoley.Dive(model.Family).clip);
+                if (step.ElapsedMilliseconds<FieldGame.LoadStep) continue;
+                yield return null;
+                step.Restart();
+            }
+            var all=System.Threading.Tasks.Task.WhenAll(working);
+            while (!all.IsCompleted) yield return null;
+            all.GetAwaiter().GetResult(); // a sound that could not be measured is said here, as before
+            Debug.Log($"LOAD sounds unpacked in {whole.ElapsedMilliseconds} ms");
+        }
+
         public FieldAudio(Skirmish game,Transform parent)
         {
             this.game = game;
@@ -520,17 +579,14 @@ namespace Siltline
             var groups = new Dictionary<string,List<BattleBus.Sound>>();
             foreach (var clip in Resources.LoadAll<AudioClip>("Field/Sounds"))
             {
-                if (clip.name.StartsWith("Radio",System.StringComparison.Ordinal))
+                if (Signal(clip))
                 {
                     if (System.Enum.TryParse<DeskUpdate>(clip.name.Substring(5),out var key)) signals.Add(key,clip);
                     continue;
                 }
                 string sound = clip.name.TrimEnd('0','1','2','3','4','5','6','7','8','9');
                 if (!groups.TryGetValue(sound,out var list)) groups.Add(sound,list = new());
-                list.Add(BattleBus.Decode(clip));
-#if UNITY_STANDALONE && !UNITY_EDITOR
-                if (clip.loadState==AudioDataLoadState.Loaded) clip.UnloadAudioData();
-#endif
+                list.Add(Unpacked(clip));
             }
             foreach (var model in Profile.Batteries)
             {
@@ -1561,7 +1617,7 @@ namespace Siltline
             Frame.Part((a:this,rig,fraction,seen,inSight,elapsed),static x =>
                 x.a.Gather(x.rig,x.fraction,x.seen,x.inSight,x.elapsed));
             Frame.Part((a:this,rig,burning,dt,cut),static x =>
-                x.a.Loops(x.rig,x.burning,static f => (f.At,FireLevel(f.Megawatts)),"Fire",x.a.fires,ref x.a.activeFires,x.dt,x.cut));
+                x.a.Loops(x.rig,x.burning,static f => (f.At,FireLevel(f.Megawatts)),"Fire",x.a.fires,x.dt,x.cut));
             Frame.Part((a:this,rig,fraction,dt,cut),static x =>
             {
                 // The hearing query returns aircraft positions only. A rotor must
@@ -1570,7 +1626,7 @@ namespace Siltline
                 a.game.AudibleEnemyDrones(x.fraction,a.aircraft);
                 foreach (var team in a.game.Drones)
                     if (a.game.DronePose(a.game.OwnGroups[team.Id],x.fraction,out var point)) a.aircraft.Add(point);
-                a.Loops(x.rig,a.aircraft,static at => (at,RotorGain),"Rotor",a.rotors,ref a.activeRotors,x.dt,x.cut);
+                a.Loops(x.rig,a.aircraft,static at => (at,RotorGain),"Rotor",a.rotors,x.dt,x.cut);
             });
             Frame.Part((a:this,rig,fraction,dt,cut),static x => x.a.Beat(x.rig,x.fraction,x.dt,x.cut));
             Frame.Part((a:this,rig),static x => x.a.Radio(x.rig));
@@ -1798,6 +1854,7 @@ namespace Siltline
             {
                 skipped=true;
                 Banter.Stop();
+                Banter.Shouts.Stop();
                 foreach (var p in playing) mixer.StopVoice(p.Voice);
                 warnings.Clear();
                 flying.Clear();
@@ -1806,10 +1863,9 @@ namespace Siltline
                 tips.Clear();
                 turrets.Clear();
                 foreach (var bed in beds) if (bed.Key!=int.MinValue) Park(bed);
-                for (int i=0;i<activeFires;i++) StopLayer(fires[i]);
-                for (int i=0;i<activeRotors;i++) StopLayer(rotors[i]);
+                foreach (var loop in fires) StopLayer(loop.Voice);
+                foreach (var loop in rotors) StopLayer(loop.Voice);
                 foreach (var b in blades) StopLayer(b.Voice);
-                activeFires=activeRotors=0;
                 mixer.ResetMix();
                 radio.Stop();
                 intensity=duckPass=0;
@@ -3012,32 +3068,46 @@ namespace Siltline
             return .08f*Mathf.Pow(cars,cars<1 ? .5f : .5f*Slope);
         }
 
+        // Each loop stays with the source nearest to where it last was, so none jumps across when another drops out.
         void Loops<T>(FieldCamera rig,IReadOnlyList<T> sources,System.Func<T,(Vector3 at,float level)> of,string clip,
-            List<BattleBus.Channel> voices,ref int active,float dt,bool cut)
+            List<Loop> loops,float dt,bool cut)
         {
+            foreach (var loop in loops) loop.Heard=false;
             int count=sources?.Count??0;
-            while (voices.Count<count) voices.Add(mixer.Create());
-            active=Mathf.Max(active,count);
-            for (int i=0;i<active;i++)
+            for (int i=0;i<count;i++)
             {
-                var voice=voices[i];
-                float target=0;
-                if (i<count)
+                var (point,level)=of(sources[i]);
+                Loop near=null,free=null;
+                float best=RotorRoom*RotorRoom;
+                foreach (var loop in loops)
                 {
-                    if (!voice.Playing) Start(voice,Clip(clip));
-                    var (point,level)=of(sources[i]);
-                    var at=point.Ground();
-                    var (gain,pan,distance,_) = Place(rig.SoundFocus,at,point.y);
-                    var path=Trace(at,point.y);
-                    target=gain*path.Gain*level*quiet*EffectsVolume;
-                    voice.Pan=pan;
-                    voice.Cutoff=Mathf.Min(AirCutoff(distance),path.Cutoff);
+                    if (loop.Heard) continue;
+                    if (!loop.Voice.Playing) { free??=loop; continue; }
+                    float gap=(loop.Point-point).sqrMagnitude;
+                    if (gap<best) { best=gap; near=loop; }
                 }
+                near??=free;
+                if (near==null) loops.Add(near=new Loop { Voice=mixer.Create() });
+                near.Point=point;
+                near.Heard=true;
+                var voice=near.Voice;
+                if (!voice.Playing) Start(voice,Clip(clip));
+                var at=point.Ground();
+                var (gain,pan,distance,_) = Place(rig.SoundFocus,at,point.y);
+                var path=Trace(at,point.y);
+                float target=gain*path.Gain*level*quiet*EffectsVolume;
+                voice.Pan=pan;
+                voice.Cutoff=Mathf.Min(AirCutoff(distance),path.Cutoff);
                 voice.Gain=cut || EffectsVolume<=0 ? target : Mathf.MoveTowards(voice.Gain,target,dt*.8f);
-                if (i>=count && voice.Playing && voice.Gain==0) mixer.StopVoice(voice);
             }
-            // Keep channels pooled, but leave only audible tails in the update loop.
-            while (active>count && !voices[active-1].Playing) --active;
+            // A loop whose source is gone fades where it was.
+            foreach (var loop in loops)
+            {
+                var voice=loop.Voice;
+                if (loop.Heard || !voice.Playing) continue;
+                voice.Gain=cut || EffectsVolume<=0 ? 0 : Mathf.MoveTowards(voice.Gain,0,dt*.8f);
+                if (voice.Gain==0) mixer.StopVoice(voice);
+            }
         }
 
         void Beat(FieldCamera rig,float fraction,float dt,bool cut)
@@ -3129,6 +3199,7 @@ namespace Siltline
                 DeskUpdate.DustWall => (CommandPost.Severity(DeskUpdate.UnderFire),DeskUpdate.Built,1,null,alert,SignalGroup.Alert),
                 DeskUpdate.EnemyAircraft => (CommandPost.Severity(DeskUpdate.SiteOverrun),DeskUpdate.UnderFire,1,null,alert,SignalGroup.Alert),
                 DeskUpdate.SiteOverrun => (rank,DeskUpdate.UnderFire,.84f,null,alert,SignalGroup.Alert),
+                DeskUpdate.DroneLost => (CommandPost.Severity(DeskUpdate.SiteOverrun),DeskUpdate.ManDown,.8f,null,alert,SignalGroup.Alert),
                 DeskUpdate.ManDown => (rank,kind,1,Say.ManDown,alert,SignalGroup.Alert),
                 DeskUpdate.Missile or DeskUpdate.Duel => (rank,DeskUpdate.UnderFire,1.25f,Say.Duel,alert,SignalGroup.Alert),
                 DeskUpdate.Destroyed or DeskUpdate.Abandoned or DeskUpdate.Disabled or DeskUpdate.SquadLost =>
@@ -3137,13 +3208,17 @@ namespace Siltline
                 DeskUpdate.TownLost => (rank,kind,1,null,alert,SignalGroup.Loss),
                 DeskUpdate.HeadquartersLost => (rank,DeskUpdate.TownLost,.75f,null,alert,SignalGroup.Loss),
                 DeskUpdate.EnemyDestroyed => (0,DeskUpdate.TownTaken,1.25f,null,.34f*result,SignalGroup.Result),
+                DeskUpdate.EnemyDroneDown => (0,DeskUpdate.TownTaken,1.25f,null,.34f*result,SignalGroup.Result),
                 DeskUpdate.EnemyAbandoned => (0,DeskUpdate.TownTaken,1.12f,null,.3f*result,SignalGroup.Result),
                 DeskUpdate.EnemyDisabled => (0,DeskUpdate.Built,1.25f,null,.26f*result,SignalGroup.Result),
-                DeskUpdate.Impact => (0,DeskUpdate.Built,1.12f,null,.2f*result,SignalGroup.Result),
+                DeskUpdate.Impact or DeskUpdate.EnemyDown => (0,DeskUpdate.Built,1.12f,null,.2f*result,SignalGroup.Result),
                 DeskUpdate.Received => (0,kind,1,Say.Ack,.31f*(prefs?.Orders.Factor ?? 1),SignalGroup.Reply),
                 DeskUpdate.Refused => (0,kind,1,Say.Unable,.5f*(prefs?.Errors.Factor ?? 1),SignalGroup.Reply),
+                // Only a sound, nothing seen: it takes no warning's place and hushes none.
+                DeskUpdate.EngineHeard => (0,DeskUpdate.Received,1,null,.28f*(prefs?.Alerts.Factor ?? 1),SignalGroup.Result),
                 DeskUpdate.CrewHome => (0,DeskUpdate.Built,1,Say.Home,.4f*result,SignalGroup.Result),
                 DeskUpdate.TownTaken => (0,kind,1,null,.4f*result,SignalGroup.Result),
+                DeskUpdate.EnemySurrender => (0,DeskUpdate.TownTaken,1.12f,null,.34f*result,SignalGroup.Result),
                 DeskUpdate.Built => (0,kind,1,null,.18f*result,SignalGroup.Result),
                 _ => default
             };
@@ -3167,8 +3242,8 @@ namespace Siltline
             }
             else if (signal.group==SignalGroup.Result)
             {
-                // The bigger the news, the fuller its tone.
-                if (signal.level>=Warning(result.kind).level) result=cue;
+                // The bigger the news, the fuller its tone. Nothing takes a waiting town's place.
+                if (kind==DeskUpdate.TownTaken || result.kind!=DeskUpdate.TownTaken && signal.level>=Warning(result.kind).level) result=cue;
                 if (kind==DeskUpdate.EnemyDestroyed) Voices?.Praise(unit,at);
             }
         }
@@ -3191,13 +3266,15 @@ namespace Siltline
             _ => age>3
         };
 
-        // Keep the cards and history intact. Only interrupt a warning for
-        // worse news, and always announce lost ground, even in view.
+        // Keep the cards and history intact. In one fight a warning gives way only to worse news. News from elsewhere waits
+        // for the tone to end and then sounds, as do the two nobody speaks of. Lost ground is always announced, even in view.
         bool HearAlert(FieldCamera rig)
         {
             var signal=Warning(alert.kind);
             if (signal.group==SignalGroup.Loss) return true;
-            if (lastTime<lastAlert.until && signal.rank<=Warning(lastAlert.kind).rank) return false;
+            if (lastTime<lastAlert.until && signal.rank<=Warning(lastAlert.kind).rank &&
+                alert.kind is not (DeskUpdate.EnemyAircraft or DeskUpdate.SiteOverrun) &&
+                (alert.at-lastAlert.at).sqrMagnitude<CommandPost.FightReach*CommandPost.FightReach) return false;
             if (!signal.about.HasValue) return true;
             var point=rig.Lens.WorldToViewportPoint(alert.at.World(game.Map.Elevation(alert.at)));
             return point.z<=0 || point.x<0 || point.x>1 || point.y<0 || point.y>1;
@@ -3211,7 +3288,8 @@ namespace Siltline
                 alert=default;
             }
             if (lastTime<nextReply && reply.kind==DeskUpdate.Received) reply=default;
-            if (lastTime<nextResult) result=default;
+            // A town is too big a moment to drop for a kill tone just played.
+            if (lastTime<nextResult && result.kind!=DeskUpdate.TownTaken) result=default;
             if (radio.isPlaying) return;
             ref var cue=ref (alert.kind!=DeskUpdate.None ? ref alert : ref (reply.kind!=DeskUpdate.None ? ref reply : ref result));
             var (kind,at,unit,since)=cue;
@@ -3236,7 +3314,8 @@ namespace Siltline
             if (reminder) level*=.5f;
             else if (group==SignalGroup.Reply) nextReply=lastTime+.5f;
             else if (group==SignalGroup.Result) nextResult=lastTime+1;
-            else lastAlert=(kind,lastTime+15);
+            // A lost scout drone is heard over fire reports, and holds no warning back after it.
+            else if (kind!=DeskUpdate.DroneLost) lastAlert=(kind,at,lastTime+15);
             playingSignal=kind;
             Sound(kind,at,unit);
             radio.clip=clip;

@@ -37,7 +37,7 @@ namespace Siltline
                 bool any=ui.rosterUnits.Count>0;
                 ui.StationButton(new Rect(x,body.y,half,ControlHeight-Gap),"Select all",Action.All,0,any?paper:muted,"Everyone who is free to move");
                 ui.StationButton(new Rect(x+half+Gap,body.y,half,ControlHeight-Gap),"Next idle",Action.NextWaiting,0,
-                    ui.NextWaiting(ui.play.First)!=null?paper:muted,"Go to the next unit without orders");
+                    ui.NextWaiting(ui.play.First)!=null?paper:muted,"Go to the next waiting unit");
                 if (!any)
                 {
                     ui.Text("No units in the field",x+4,y+20,Letters.Body,paper,Type.Heavy);

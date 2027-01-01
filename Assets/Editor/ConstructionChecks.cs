@@ -412,7 +412,9 @@ namespace Siltline.Editor
             // A casualty rescued by the yard medic can return to his own stretch before anyone else is free.
             fallen.Die(game.Map,game.Ticks);
             Require(game.AdvanceUntil(60*Production.TicksPerSecond,()=>job.Faces[0].Hand is { Duty:Duty.Working } next && next!=fallen) &&
-                game.PersonIndex(fallen.Key)>=0 && fallen.Lying && !fallen.LiesOn(job.Faces[0].Hand.Position),
+                game.PersonIndex(fallen.Key)>=0 && fallen.Lying &&
+                // Bodies push apart to exactly a body's gap. A millimetre is left for the rounding of that.
+                Skirmish.FromBody(job.Faces[0].Hand.Position-fallen.Position,fallen.Facing).magnitude>Skirmish.BodyGap-.001f,
                 "nobody dug on beside a fallen comrade");
             foreach (var p in team.People) if (p.Mobile) p.Wound(false,game.Ticks);
             game.Tick();
@@ -589,6 +591,15 @@ namespace Siltline.Editor
             Require(refund<site.Paid && force.Supplies==balance+refund && force.Personnel==staff+site.Staff && force.Works.Count==0,
                 "cancel did not return unspent stores and reserved staff exactly once");
 
+            Require(game.Commission(Works.Bunkhouse,plot.Value,plot.Value)==null,"could not plan the site again");
+            var late=force.Works[0];
+            Until(()=>late.Done>0,"excavator did not come back to the site");
+            game.Complete(new Assignment { Type=Works.Bunkhouse,Side=-1,Start=late.Start,End=late.Start,Yaw=late.Yaw });
+            late.Done=.999f;
+            balance=force.Supplies;
+            Until(()=>!force.Works.Contains(late),"the second building on one plot never gave up");
+            Require(force.Supplies>=balance+late.Paid,"a building that lost its ground kept the supplies");
+
             var at=force.Yard+Vector2.up*100;
             var house=new Structure(game.Map.Structures.Count,"Farm","Station",at,0,3.7f,game.Map.Routes,force.Yard)
                 { Integrity=.6f };
@@ -598,7 +609,10 @@ namespace Siltline.Editor
             game.Tick();
             Require(force.Works[0].Done==0 && !force.Works[0].Stalled,
                 "a remote field order dug ahead of the excavator or lost its place");
+            var log=game.Desk(1).History;
+            int logged=log.Count;
             game.Cancel(force.Works[0]);
+            Require(log.Count==logged,"the player's own cancel was logged as a loss");
             Require(game.Refit(house,Works.Fortify).Error==null,"could not repair without selecting a unit");
             house.PendingDamage=.001f;
             game.Tick();
@@ -611,6 +625,20 @@ namespace Siltline.Editor
             // Nobody has to stand by: the machine alone finishes it.
             Until(()=>house.Service!=null,"the conversion away from the base",30+game.WorkSeconds(conversion));
             Require(force.Works.Count==0 && house.Service.Type==Works.Clinic,"the conversion was given up");
+
+            // A job the battle calls off stays in the log with its place.
+            var barn=new Structure(game.Map.Structures.Count,"Farm","Barn",at+Vector2.left*40,0,3.7f,game.Map.Routes,force.Yard)
+                { Integrity=.6f };
+            game.Map.Structures.Add(barn);
+            Require(game.Refit(barn,Works.Fortify).Error==null,"could not order the barn repaired");
+            var doomed=force.Works[0];
+            barn.Integrity=0;
+            game.Collapse(barn);
+            game.Tick();
+            bool told=false;
+            foreach (var line in log)
+                told|=line.Kind==DeskUpdate.Interrupted && line.Text.StartsWith(doomed.Plan.Name+" cancelled") && line.Position==doomed.Start;
+            Require(force.Works.Count==0 && told,"a building called off by the battle left no line in the log");
         }
 
         static void Galleries(Blockwork kit)

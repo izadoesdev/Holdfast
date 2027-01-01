@@ -86,6 +86,7 @@ namespace Siltline
             // The lens takes the air before the middle of the picture as clear. What lies behind it fades with depth.
             RenderSettings.fogStartDistance=distance;
             RenderSettings.fogEndDistance=distance+1/Extinction;
+            Shader.SetGlobalFloat(FieldCamera.AirCleared,0); // a low view sets its own after this (FieldCamera.GroundShot)
         }
 
         // The rules know one steady breeze. Before and in a dust wall the wind the picture shows is so many times that (DustView).
@@ -1576,6 +1577,33 @@ namespace Siltline
             return delta*(wave*(1-distance/radius)/distance);
         }
 
+        // The air of the rotors over the field, as the last picture's aircraft left it: where it comes down, how far out it
+        // runs fastest, how fast that is, and how far it still counts.
+        readonly List<(Vector2 centre,float peak,float speed,float reach)> washes=new(4);
+        // Slower than this a rotor's far jet is lost in the weather's own gusts, m/s.
+        const float Calm=5;
+        internal void Blow(Vector2 centre,float peak,float speed)
+        {
+            if (speed>Calm) washes.Add((centre,peak,speed,peak*speed/Calm));
+        }
+
+        // Plants lie away from a rotor, flat where the air is a near gale, in slow waves that run outward. The speed rises
+        // to its peak and falls as one over the distance, as in Laws.WashAt.
+        internal static Vector2 Lay(Vector2 delta,float peak,float speed,float phase)
+        {
+            float x=delta.x, z=delta.y, sq=x*x+z*z, reach=peak*speed/Calm;
+            if (sq>=reach*reach || sq<.0001f) return default;
+            float distance=Mathf.Sqrt(sq), air=speed*(distance<peak ? distance/peak : peak/distance);
+            if (air<=Calm) return default;
+            // A rounded sine is enough for a picture and costs a fraction of one for each of thousands of roots.
+            float turn=.159f*phase-.064f*distance;
+            turn-=(int)turn;
+            float wave=turn<0 ? -turn : turn, swell=wave<.5f ? 1-2*wave : 2*wave-1;
+            float lay=(air-Calm)/(Laws.NearGale-Calm);
+            lay=(lay<1 ? lay : 1)*(.7f+.3f*swell*swell)/distance;
+            return new Vector2(x*lay,z*lay);
+        }
+
         // Comb the vertical axis about the root without stretching the stem.
         // Only the height left upright catches wind and passing gusts.
         void BendGrass(ref Matrix4x4 pose,float phase)
@@ -1606,6 +1634,11 @@ namespace Siltline
                 gustMin=Vector2.Min(gustMin,gust.point-reach);
                 gustMax=Vector2.Max(gustMax,gust.point+reach);
             }
+            foreach (var wash in washes)
+            {
+                gustMin=Vector2.Min(gustMin,wash.centre-Vector2.one*wash.reach);
+                gustMax=Vector2.Max(gustMax,wash.centre+Vector2.one*wash.reach);
+            }
             AnimateScenery(phase);
             long rebuilt=Timings.Now;
             while (renderedClearings<field.Cleared.Count)
@@ -1624,7 +1657,7 @@ namespace Siltline
             rebuilt=Timings.Lap(Timings.Part.Earthworks,rebuilt);
             Trenches.Update(camera,game.Ticks);
             Timings.Lap(Timings.Part.Trenches,rebuilt);
-            if (covered) return;
+            if (covered) { washes.Clear(); return; }
             float size=camera.orthographicSize, nearSize=FieldCamera.NearSize(camera), detail=nearSize/DrawDistance;
             bool distant=nearSize*2>=camera.pixelHeight*(distantGround ? .26f : .30f);
             if (distant!=distantGround)
@@ -1717,6 +1750,8 @@ namespace Siltline
                             Vector2 bend=default;
                             foreach (var pulse in gusts)
                                 bend+=Deflection(root-pulse.point,(tick-pulse.born)*Skirmish.Step,pulse.radius);
+                            foreach (var wash in washes)
+                                bend+=Lay(root-wash.centre,wash.peak,wash.speed,2*wind.x);
                             bend=Vector2.ClampMagnitude(bend,1)*(kind.Grass ? .88f : .23f);
                             pose.m01+=pose.m11*bend.x;
                             pose.m21+=pose.m11*bend.y;
@@ -1735,6 +1770,7 @@ namespace Siltline
                     }
                 }
             }
+            washes.Clear();
         }
 
         // A lens near the ground has a stone at its feet and a wood on the horizon in one picture. There everything is drawn as

@@ -70,11 +70,14 @@ namespace Siltline
             // A new command's default may already belong to a saved shortcut.
             for (int i=0;i<rows.Length;i++)
             {
-                if (bindings[i]!=-1) continue;
+                // Saved without a key, from when it needed none, counts as new.
+                if (bindings[i]!=-1 && (bindings[i]!=0 || Optional(i))) continue;
                 int value=Default(i);
                 if (value!=0 && (Array.IndexOf(bindings,value)>=0 || Error(i,value,-1)!=null))
+                    // A laptop may lack the keys beside the letters, so no order lands there by itself.
                     for (int key=(int)Key.Backquote;key<=(int)Key.F12;key++)
-                        if (Array.IndexOf(bindings,key)<0 && Error(i,key,-1)==null) { value=key; break; }
+                        if ((key<(int)Key.PageDown || key>=(int)Key.F1) && Array.IndexOf(bindings,key)<0 &&
+                            Error(i,key,-1)==null) { value=key; break; }
                 bindings[i]=value;
             }
             for (int i=0;i<rows.Length;i++)
@@ -92,8 +95,27 @@ namespace Siltline
         {
             if (key==Key.LeftCtrl) return "Ctrl";
             if (key is Key.Space or Key.Tab or >=Key.F1 and <=Key.F12) return key.ToString();
-            var cap=keyboard?[key].displayName;
-            if (!string.IsNullOrWhiteSpace(cap)) return cap.Normalize().ToUpperInvariant();
+            // The layout may call the number pad's keys what it calls the row of digits.
+            if (key is >=Key.Numpad0 and <=Key.Numpad9) return "Num "+(key-Key.Numpad0);
+            var aside=key switch
+            {
+                Key.NumpadDivide=>"Num /", Key.NumpadMultiply=>"Num *", Key.NumpadPeriod=>"Num .", Key.NumpadEquals=>"Num =",
+                Key.Insert=>"Ins", Key.End=>"End", Key.PageUp=>"PgUp", Key.PageDown=>"PgDn", _=>null
+            };
+            if (aside!=null) return aside;
+            return Cap(keyboard?[key].displayName,key);
+        }
+
+        // The keyboard layout's own letter where the sheet can draw it, otherwise the US name of the same key.
+        internal static string Cap(string printed,Key key)
+        {
+            if (!string.IsNullOrWhiteSpace(printed))
+            {
+                string cap=printed.Normalize().ToUpperInvariant();
+                bool drawn=true;
+                foreach (char c in cap) drawn&=c=='?' || FieldHud.Index(c)!=FieldHud.Index('?');
+                if (drawn) return cap;
+            }
             return key switch
             {
                 Key.Backquote=>"`", Key.Quote=>"'", Key.Semicolon=>";", Key.Comma=>",", Key.Period=>".",
@@ -113,11 +135,6 @@ namespace Siltline
                 Key key=(Key)(bindings[i]&~Shift);
                 if (key==Key.None) { caps[i]=labels[i]=null; continue; }
                 string cap=PrintedCap(keyboard,key);
-#if UNITY_EDITOR || SILTLINE_CHECKS
-                foreach (char c in cap)
-                    if (c!='?' && FieldHud.Index(c)==FieldHud.Index('?'))
-                        throw new InvalidOperationException($"Missing key glyph {c} on {layout} ({key})");
-#endif
                 caps[i]=cap;
                 labels[i]=(bindings[i]&Shift)!=0?"Shift+"+cap:cap;
             }
@@ -128,14 +145,16 @@ namespace Siltline
 
         // Shift speeds the camera up and reverses the air-contact cycle.
         static bool Both(int i) => rows[i].Group==OrderRow.Camera || rows[i].Action==Action.All;
-        string Error(int i,int value,int other)
+        internal string Error(int i,int value,int other)
         {
             if (value==0) return Optional(i) ? null : Name(i)+" needs a key. Assign a spare key first.";
             Key key=(Key)(value&~Shift);
             if (key==Key.LeftCtrl) return rows[i].Action==Action.CheckSight && value==(int)Key.LeftCtrl
                 ? null : "Left Ctrl alone already shows the line of sight.";
+            // The number pad's plus, minus and Enter are read already.
             if (key is not (>=Key.A and <=Key.Z or >=Key.Backquote and <=Key.Equals or Key.Space or Key.Tab
-                or >=Key.F2 and <=Key.F12) || key==Key.F8) return "The game needs that key itself. Try a letter or a function key.";
+                or >=Key.F2 and <=Key.F12 or >=Key.Numpad0 and <=Key.Numpad9 or Key.NumpadDivide or Key.NumpadMultiply
+                or Key.NumpadPeriod or Key.NumpadEquals or Key.Insert or Key.End or Key.PageUp or Key.PageDown) || key==Key.F8) return "The game needs that key itself. Try a letter or a function key.";
             if (rows[i].Action==Action.Guide && key==Key.Tab) return "Tab changes pages in the guide.";
             if (Both(i) && (value&Shift)!=0) return "This control needs a key without Shift.";
             int pair=Array.IndexOf(bindings,value^Shift);

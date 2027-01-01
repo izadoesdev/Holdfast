@@ -36,6 +36,7 @@ namespace Siltline
 
         // A cell of the map of danger, in metres. Four of them make a block of the guide's.
         internal const int Grain=4;
+        internal static Vector2Int Cell(Vector2 at) => Vector2Int.FloorToInt(at/Grain);
 
         struct Gun
         {

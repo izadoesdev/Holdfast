@@ -96,6 +96,19 @@ half3 Mirrors(half3 specular,half rough,half facing)
     return max(0,specular*(r.z-1.04h*thin)+1.04h*thin+r.w);
 }
 
+// What a rough surface mirrors of a beam to the eye, against what a white sheet facing the beam shows: slopes after Trowbridge
+// and Reitz, `alpha` wide, their shade on each other after Smith, the skin's share after Schlick. `turn` widens the slopes by
+// how far the normal turns within the pixel, or single pixels would sparkle (Tokuyoshi and Kaplanyan 2019).
+half Glare(half3 n,half3 eye,half3 ray,half alpha,half turn)
+{
+    half fall=saturate(dot(n,ray)), seen=saturate(dot(n,eye));
+    half3 mid=SafeNormalize(eye+ray);
+    half facet=saturate(dot(n,mid)), graze=1-saturate(dot(eye,mid)), wide=min(1,alpha*alpha+turn);
+    half peak=facet*facet*(wide-1)+1;
+    half shade=.5h/max(.001h,fall*sqrt(seen*seen*(1-wide)+wide)+seen*sqrt(fall*fall*(1-wide)+wide));
+    return wide/(peak*peak)*shade*(.04h+.96h*graze*graze*graze*graze*graze)*fall;
+}
+
 // Loose ground stands under the same sun and sky as houses, vehicles and men. Like them it
 // spreads all the light but the 4 percent its surface mirrors. `hidden` is the share of the sky it does not see.
 half3 LandLight(half3 n,half3 sun,half diffuse,half hidden)
@@ -300,6 +313,10 @@ half BorderVisibility(float2 at)
     return _Vale.w>0 ? 1-smoothstep(0,max(1,_Vale.w),max(side.x,side.y)) : 1;
 }
 
+// The share of the haze's way that a view near the ground takes off its start (FieldCamera.Air). 1-_AirCleared turns
+// what shows through now into what did before, for the mist and the dust wall.
+float _AirCleared;
+
 // How much of a thing still shows through the haze. More than one in front of the middle of the picture.
 // Unity's own factor reads the depth from the clip position, and finds no haze under the battle's parallel lens.
 float ClearAir(float3 world)
@@ -341,7 +358,7 @@ half3 ValleyMist(half3 colour, float3 world)
     // Start separating distant ridges just before the lens's linear fog.
     // Ease off at close zoom where the whole view spans only a few metres.
     // The caller already applied URP fog, so leave fully fogged pixels alone.
-    float visibility=ClearAir(world);
+    float visibility=ClearAir(world)*(1-_AirCleared);
     float radius=FrameRadius(-TransformWorldToView(world).z);
     half farAir=smoothstep(-.28,.12,1-visibility)*smoothstep(0,14,radius);
     float opticalDepth=density*bank*lerp(.3,1,farAir)+farAir*(.01+.02*humidity+.016*morning);

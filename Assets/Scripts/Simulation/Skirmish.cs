@@ -14,6 +14,12 @@ namespace Siltline
         internal bool ChargeSpent;
         internal bool SuppressionOrdered;
         internal bool HoldFire;
+        // Holding it of its own accord until the enemy is close: the resident commander's ambush, never a player's order.
+        internal bool Lying;
+        internal float LyingClosest;
+        // While this lasts a squad that holds its fire has somebody where the first shots would bite.
+        internal int SightsUntil=-100000;
+        internal bool InSights(int tick) => HoldFire && tick<SightsUntil;
         // A helicopter hugs the roofs until told otherwise.
         internal bool StayLow;
         // An ambush opens with the missile: the others hold their first shot for him until this tick.
@@ -48,6 +54,36 @@ namespace Siltline
 
         internal bool HasFireOrder => HoldFire || ForcedTarget.HasValue || SuppressionOrdered || SuppressArea.HasValue;
 
+        internal void LieInWait(int tick)
+        {
+            if (HasFireOrder) return;
+            DirectFire(tick,hold:true);
+            (Lying,LyingClosest)=(true,float.MaxValue);
+        }
+
+        // How near the nearest man on foot is that one of them has in view just now.
+        internal float NearestSeen(int tick)
+        {
+            float nearest=float.MaxValue;
+            foreach (var p in People)
+                if (p.Mobile && p.Seen is Sighting seen && seen.Stats.Human && tick-seen.At<Person.ContactInterval)
+                    nearest=Mathf.Min(nearest,Vector2.Distance(seen.Position,p.Position));
+            return nearest;
+        }
+
+        // Rounds coming in at one of them, or him pressed down. The mere sight of an enemy, which alarms him too, is not it.
+        internal bool TakingFire(int tick)
+        {
+            foreach (var p in People) if (p.Mobile && (p.UnderPressure || p.ShotFrom(tick).HasValue)) return true;
+            return false;
+        }
+
+        internal bool Shooting(int tick)
+        {
+            foreach (var p in People) if (p.Mobile && p.FireUntil>0 && tick<p.FireUntil+Person.ContactInterval) return true;
+            return false;
+        }
+
         internal const string NoWeaponForIt="We can't hurt it from here";
         internal bool Hurts(in Sighting mark)
         {
@@ -62,6 +98,7 @@ namespace Siltline
         {
             FireEnds=false;
             HoldFire=hold;
+            Lying=false;
             Opener=null;
             OpenBy=0;
             ForcedTarget=target;
@@ -165,15 +202,25 @@ namespace Siltline
 
         // Keep the setup value for a replay even after combat has drawn its first roll.
         internal int MatchSeed { get; private set; }
+        // The field and the planner read one forecast.
+        void SetWeather()
+        {
+            Map.SetWeather(MatchSeed,Rules.Sky,Started==BattleStart.Storm);
+            StartingGround.SetWeather(MatchSeed,Rules.Sky,Started==BattleStart.Storm);
+        }
 
         // Only the planner's starting survey can cross matches. Each desk gets fresh search state.
         internal Battlefield StartingGround => resident.PlanningMap;
 
         public Skirmish(Vale layout, MatchRules rules, int seed = 0) : this(layout,rules,seed,null) {}
 
+        // A battle of a war: its armies are what the war brings, and no commander picks another.
+        [LanLocal("Read only while the armies are set out")] internal readonly bool Campaign;
+
         internal Skirmish(Vale layout, MatchRules rules, int seed, Battlefield startingGround,bool regroup=false,
-            Action<Skirmish,Force,Town> deploy=null)
+            Action<Skirmish,Force,Town> deploy=null,bool campaign=false)
         {
+            Campaign=campaign;
             MatchSeed=seed;
             Rules = rules;
             layout=startingGround?.Layout ?? layout.WithArmies(rules.TeamCount,rules.Pairs);
@@ -182,8 +229,8 @@ namespace Siltline
             if (layout.houses!=null) scout=new CityScout(layout);
             Map.Routes.PrepareFoot();
             Map.Routes.Game=this;
-            Map.SetWeather(seed);
-            survey.SetWeather(seed);
+            Map.SetWeather(seed,rules.Sky);
+            survey.SetWeather(seed,rules.Sky);
             Helicopters=new Aviation(this);
             Decks=new TemporaryBridges(this);
             Mines=new Minefields(this);
@@ -276,7 +323,7 @@ namespace Siltline
 
         internal Section Add(int side, Profile stats, string call, Vector2 at, int party = -1, Production order=null,
             Vector2 leg=default,Person captured=null,Section carrier=null,Vector2 yardFront=default,Faction? equipment=null,int damage=0,VehicleCrew crew=default,
-            int vacant=0,int wounded=0)
+            int vacant=0,int wounded=0,string name=null)
         {
             var f = Of(side);
             var teams = Teams(side);
@@ -287,7 +334,7 @@ namespace Siltline
                 Map.Routes.Nearest(at,stats.Travel,out open,8)) at=open;
             // A captured vehicle stays the machine it was. Its new crew gets its places in that one, not in their own army's.
             var team = new Section(teams.Count,side,stats,call,at,party,Map,people.Count,order,
-                captured?.Team.Equipment ?? equipment ?? f.Faction,Ticks,MatchSeed,yardFront);
+                captured?.Team.Equipment ?? equipment ?? f.Faction,Ticks,MatchSeed,yardFront,name);
             team.Company=f;
             team.History=battleEvents;
             team.Radio = f.NetworkTier;
@@ -432,6 +479,31 @@ namespace Siltline
             foreach (var round in travelling)
                 if (round.guided && round.shooter==p && round.target==p.Target) return true;
             return false;
+        }
+
+        // An ambush is sprung when the first shots would mostly hit, when the squad or a friend it can see is in a fight,
+        // or when the enemy it has in view draws away again: it never lies quiet beside a fight.
+        void KeepAmbush(Section team)
+        {
+            float near=team.NearestSeen(Ticks);
+            bool spring=near<=Commander.CloseReach || near<Person.RifleRange && near>team.LyingClosest+10 || team.TakingFire(Ticks);
+            if (!spring)
+                foreach (var mate in Teams(team.Side))
+                    if (mate!=team && (mate.Leader.Position-team.Leader.Position).sqrMagnitude<Person.RifleRange*Person.RifleRange &&
+                        (mate.TakingFire(Ticks) || mate.Shooting(Ticks)) && Map.ClearView(team.Leader.Position,1.6f,mate.Leader.Position,1.6f)) { spring=true; break; }
+            if (spring) team.DirectFire(Ticks);
+            else team.LyingClosest=Mathf.Min(team.LyingClosest,near);
+        }
+
+        // A squad of yours that holds its fire says when the computer's ambush would open. The order stays yours.
+        // Launcher teams choose their own moment.
+        void CueAmbush(Section team)
+        {
+            if (Profile.TankHunter(team.Role) || team.NearestSeen(Ticks)>Commander.CloseReach) return;
+            // Once, until nobody has been that near for ten seconds.
+            if (Ticks>team.SightsUntil+10*Production.TicksPerSecond)
+                Desk(team.Side).LogAt(Ticks,DeskUpdate.Info,$"{team.Call} / Enemy in our sights",true,team.Leader.Position,unit:team.Id);
+            team.SightsUntil=Ticks+2*Production.TicksPerSecond;
         }
 
         // A soldier keeps his own target in sight while calling in gaps on the map.
@@ -905,7 +977,7 @@ namespace Siltline
 
         // Somebody has a shot at him from where he stands, or they are on their way to one. They all go to the
         // nearest ground they can fire from, in the street they were sent to, or else no more than half way from there to him.
-        // A front the player drew they keep. Only a tank goes after a tank, and nobody on foot goes into the open for a shot at
+        // A front the player drew they keep, and whoever he pulled back stays back until he says otherwise. Only a tank goes after a tank, and nobody on foot goes into the open for a shot at
         // somebody who can hit him there.
         bool HaveShot(Group g,Section s,in Sighting contact,int firstRing)
         {
@@ -914,7 +986,7 @@ namespace Siltline
             var sent=s.OrderedPlace;
             float far=WatchReach(s,sent,contact);
             if (shooter==null || s.Stats.SharedObserver || g.Damaged ||
-                PlayerSide(s.Side) && s.ArrivalOrder==s.LastOrder && s.ShotOrder!=s.LastOrder ||
+                PlayerSide(s.Side) && (s.ArrivalOrder==s.LastOrder && s.ShotOrder!=s.LastOrder || s.Accepted.Purpose==MovePurpose.Withdraw) ||
                 s.MembersInTransit || !s.Stats.Human && contact.Shape==Role.Tank && s.Role!=Role.Tank) return false;
             var scan=s.Stats.Human ? null : new Routes.RingSearch { First=firstRing, Reach=far, Within=at=>WithinWatch(sent,at,far) };
             if (FiringPosition(g,shooter,enemy,reach,out _,scan:scan) is not Vector2 spot)
@@ -1051,6 +1123,7 @@ namespace Siltline
                 s.BreakStep(Ticks,quiet);
                 s.WatchStep(Ticks);
             }
+            s.TakeBackShort(Ticks);
             if (s.NextReport<=Ticks || wasHeldUp!=s.Leader.HeldUp) radio.Report(s,Supported(s));
         }
 
@@ -1121,8 +1194,7 @@ namespace Siltline
         {
             stagedEncounter=true;
             MatchSeed+=skip;
-            Map.SetWeather(MatchSeed);
-            StartingGround.SetWeather(MatchSeed);
+            SetWeather();
             if (Ticks==0)
                 foreach (var f in sides)
                     foreach (var team in Teams(f.Side)) if (team.Riding is {} ride) Halt(Desk(f.Side).Units[ride.Id]);
@@ -1428,6 +1500,7 @@ namespace Siltline
                 foreach (var s in Teams(f.Side)) Part(s,static (g,s) => g.LookOut(s));
                 t = Timings.Lap(f==Company ? Timings.Part.Company : Timings.Part.Resident,t);
             }
+            if (Ticks%Production.TicksPerSecond==0) Part(static g => g.SightDust());
             scoutGuns.Clear();
             foreach (var f in turns)
             {
@@ -1499,9 +1572,14 @@ namespace Siltline
         void Settle()
         {
             Result=Rules.Contest.Settle(this);
-            if (Result!=Ending.None)
-                foreach (var f in sides)
-                    if (f.Air.Active) EndFlight(f,f.Aircraft.Name+" / Battle over");
+            if (Result!=Ending.None) Over();
+        }
+
+        // Nothing flies on over a finished battle.
+        void Over()
+        {
+            foreach (var f in sides)
+                if (f.Air.Active) EndFlight(f,f.Aircraft.Name+" / Battle over");
         }
     }
 }

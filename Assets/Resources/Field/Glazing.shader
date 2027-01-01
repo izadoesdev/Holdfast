@@ -11,6 +11,9 @@ Shader "Siltline/Glazed atlas"
         _Metallic("Metallic", Range(0,1)) = 0
         _Cutoff("Cutout", Range(0,1)) = .5
         _OcclusionStrength("Power that darkens the folds, 1 as the sky does", Float) = 1
+        // Worn sand paint (FieldView.Own). No paint here has a clear coat, and these two stand in the block every part shares.
+        [HideInInspector] _ClearCoatMask("Repeats of the steel scan across the sheet, 0 for none", Float) = 0
+        [HideInInspector] _ClearCoatSmoothness("Luminance of clean paint", Float) = 0
         [HideInInspector] _AlphaClip("Clip", Float) = 1
         [HideInInspector] _Cull("Cull", Float) = 2
         [HideInInspector] _ZWrite("Depth", Float) = 1
@@ -115,14 +118,15 @@ Shader "Siltline/Glazed atlas"
             SAMPLER(sampler_WallColour);
             #if defined(_ARMOUR)
             #define PLATE_SCAN
-            float4 _Plate; // repeats of the scan across the sheet, clean paint's luminance
+            #define PlateRepeats _ClearCoatMask
+            #define PlateClean _ClearCoatSmoothness
             float _OldPlate;
 
             // Worn sand paint. The vehicle's sheet says how much dirt and bare steel there is, a scan of painted
             // steel at its true size draws the edges and the grain that the sheet is too coarse for.
             void PlateScan(float2 uv, half up, inout SurfaceData surface)
             {
-                [branch] if (_Plate.x<=0 || _OldPlate>0) return;
+                [branch] if (PlateRepeats<=0 || _OldPlate>0) return;
                 // The same UVs ride with each moving plate. The ink strip and
                 // hatch lining share a constant UV, so they cannot take grain.
                 float2 dx=ddx(uv), dy=ddy(uv);
@@ -132,8 +136,8 @@ Shader "Siltline/Glazed atlas"
                 // The enamel sits between polished optics and matt rubber.
                 half enamel=smoothstep(.12h,.31h,surface.smoothness)*(1-smoothstep(.54h,.72h,surface.smoothness));
                 weight*=enamel;
-                float2 grain=uv*_Plate.x;
-                float2 gx=dx*_Plate.x, gy=dy*_Plate.x;
+                float2 grain=uv*PlateRepeats;
+                float2 gx=dx*PlateRepeats, gy=dy*PlateRepeats;
                 half light=SAMPLE_TEXTURE2D_ARRAY_GRAD(_WallColour,sampler_WallColour,grain,7,gx,gy).r;
                 half3 relief=SAMPLE_TEXTURE2D_ARRAY_GRAD(_WallNormal,sampler_WallColour,grain,7,gx,gy).xyz*2-1;
                 half rough=SAMPLE_TEXTURE2D_ARRAY_GRAD(_WallFinish,sampler_WallColour,grain,7,gx,gy).g;
@@ -147,7 +151,7 @@ Shader "Siltline/Glazed atlas"
                 // Only sand paint wears like this. Steel, olive boxes, black panels and orange lamps keep what they have.
                 half steel=SAMPLE_TEXTURE2D_LOD(_FinishMap,sampler_FinishMap,uv,3).b;
                 half hue=local.r/max(local.g,.001h);
-                half dirt=clamp(1-Luminance(local)/_Plate.y,0,.96h);
+                half dirt=clamp(1-Luminance(local)/PlateClean,0,.96h);
                 worn*=enamel*smoothstep(1.08h,1.22h,hue)*(1-smoothstep(1.7h,2.1h,hue))
                     *(1-smoothstep(.12h,.3h,steel))*(1-smoothstep(.76h,.88h,dirt));
                 half edge=lerp(dirt,smoothstep(.34h,.66h,dirt+.45h*height),.7h);
@@ -156,7 +160,7 @@ Shader "Siltline/Glazed atlas"
                 half low=(1-abs(up))*smoothstep(.4h,.85h,dirt);
                 half ledge=smoothstep(.6h,.95h,up)*(1-smoothstep(.6h,.97h,surface.occlusion));
                 half dust=worn*smoothstep(.38h,.72h,max(.75h*low,ledge)+.4h*height);
-                surface.albedo=lerp(surface.albedo,_Plate.y*half3(1.25h,.9375h,.5833h),.62h*dust);
+                surface.albedo=lerp(surface.albedo,PlateClean*half3(1.25h,.9375h,.5833h),.62h*dust);
                 surface.smoothness=lerp(surface.smoothness,.1h,dust);
                 // Where hands and boots go: bare steel inside a rim of primer.
                 half bare=step(.09h,surface.metallic), wear=surface.metallic+.3h*height;
@@ -405,13 +409,16 @@ Shader "Siltline/Glazed atlas"
                 half cloud=SkyCloud(data.positionWS,ray);
                 half3 light=lerp(half3(.41,.58,.63),half3(.105,.26,.38),saturate(h*.8));
                 light+=cloud*half3(.29,.255,.21);
-                half3 reflection=lerp(half3(.043,.092,.091)*(1+.6*ridge),light,sky);
+                // Below the ridge the pane shows the ground outside, in the colour and brightness this land gives back.
+                half3 ground=SampleSH(float3(0,-1,0))*(1+.6*ridge)*(1-sky);
+                half3 reflection=light*sky;
                 // Fine bevel and a broad travelling highlight across angled panels.
                 half shine=1-smoothstep(.015,.14,abs(p.x+.43*p.y+.54*ray.x-.67));
                 reflection+=shine*half3(.084,.107,.12)+.078*(1-smoothstep(.018,.034,border.y));
                 surface.albedo*=.29*tint;
                 surface.smoothness=lerp(.34,surface.smoothness,seal);
-                surface.emission=SkyFill()*reflection*mirrored*tint*(.24+.76*seal);
+                // The ground is lit already, by day and by night. Only the painted sky follows the light here.
+                surface.emission=(SkyFill()*reflection+ground)*mirrored*tint*(.24+.76*seal);
                 #if defined(_VEHICLES)
                     if (tint>.7)
                     {

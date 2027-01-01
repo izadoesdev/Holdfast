@@ -1213,7 +1213,7 @@ namespace Siltline
             // ------------------------------------------------------------ legs
 
             // Level boot: x to his left, y down the instep, z up it.
-            static readonly Quaternion FootBind=Turn.Unit(Turn.Basis(Vector3.right,
+            internal static readonly Quaternion FootBind=Turn.Unit(Turn.Basis(Vector3.right,
                 new Vector3(0,-.466f,-.885f).normalized,new Vector3(0,.885f,-.466f).normalized));
             static readonly Quaternion SoleBind=Turn.Inv(FootBind);
 
@@ -1441,7 +1441,7 @@ namespace Siltline
             {
                 bool was=easy;
                 easy=wary<.15f && !stows && AtEase(cue,use);
-                hears=(heard-=cue.Dt)<0 && heard>-(1.7f+1.8f*Own(96)) && easy;
+                hears=(heard-=cue.Dt)<0 && heard>-Listens && easy;
                 if (!easy) { sheltering=false; return; }
                 // Men of one squad first seen together are not all on their feet.
                 if (cue.Fresh) ease=cue.Rest!=0 ? cue.Rest : FirstRest(place);
@@ -1540,10 +1540,20 @@ namespace Siltline
             // A shot somewhere: as soon as he has noticed it his head goes round to it.
             float heard=-9,heardWay;
             bool hears;
+            float Listens => 1.7f+1.8f*Own(96);
             public void Hear(Vector3 from,float delay)
             {
-                heardWay=Turn.Bearing((from-root).Ground());
-                heard=delay+.236f+.2f*(Own(95)-.5f); // Head onset to a sound: 236 ms, deviation 57 ms.
+                float way=Turn.Bearing((from-root).Ground());
+                float due=delay+.236f+.2f*(Own(95)-.5f); // Head onset to a sound: 236 ms, deviation 57 ms.
+                // Burst after burst must not swing him back and forth: the first is still on its way to him,
+                if (heard>0) { heard=Mathf.Min(heard,due); return; }
+                // or he is looking already, and holds still while the fire goes on over there. Elsewhere waits its turn.
+                if (heard>-Listens)
+                {
+                    if (Mathf.Abs(Turn.Wrap(way-heardWay))<1) heard=-.001f;
+                    return;
+                }
+                (heard,heardWay)=(due,way);
             }
 
             // Turn away and shield the face after the visual reaction delay (275 ± 37 ms).

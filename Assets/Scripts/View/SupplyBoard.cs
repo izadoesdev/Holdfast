@@ -177,6 +177,8 @@ namespace Siltline
                     g.Order==Intent.Move && g.ActiveOrder ? g.Destination : null);
             }
             string to=line.Recipient, from=line.Source?.Name;
+            if (line.Done && line.Wait!=SupplyWait.Contact && !line.Blocked)
+                return new("Returning",Join("To ",from),cargo,capacity,false,TruckFix.None,line.Bay??line.Source?.Position);
             // Priority changes take effect on the board even with the clock stopped.
             if (line.Destination!=null && !Game.CanSupplyTo(line.Destination))
                 return new("Destination lost",Join(to," unavailable"),cargo,capacity,true,TruckFix.Reassign);
@@ -247,7 +249,7 @@ namespace Siltline
                 SupplyLine selected=null;
                 foreach (var route in shuttles)
                 {
-                    if (route.Destination!=site || route.Target!=group) continue;
+                    if (route.Done || route.Destination!=site || route.Target!=group) continue;
                     count++;
                     if (site!=null && !route.Loading && !Report(route.Truck).Waiting)
                         coming+=Mathf.Max(0,route.Truck.ReportedSupply.stock);
@@ -850,6 +852,7 @@ namespace Siltline
             float wide=Points(460,300);
             var r=new Rect(card.width>0?card.x:(w-wide)*.5f,(card.width>0?card.y:h-78)-112,wide,104);
             Plate(r,smoke,rim);
+            reserved.Add(r);
             Portrait(Picture(driver.Stats),r.x+10,r.y+3,70,driver.Equipment);
             Sign("ack",new Vector2(r.x+93,r.y+21),Signs.Small,friendlyMark);
             Text(Join(driver.Call," assigned"),r.x+110,r.y+21,Letters.Body,white,Type.Heavy,max:237);

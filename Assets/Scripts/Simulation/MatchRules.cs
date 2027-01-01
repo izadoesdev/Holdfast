@@ -99,7 +99,9 @@ namespace Siltline
     // The first three ordinals are persisted in existing player preferences.
     public enum Faction { Union, Frontier, FreeTowns, China }
     public enum Difficulty { Easy, Regular, Veteran }
-    public enum Ending { None, BasesLost, BasesTaken, AlderLost, ThornTaken, Held, Expired, TownsWon, TownsLost }
+    // The weather of a battle as it is chosen: left to the draw, a clear day, or the land's own fog or dust wall for certain.
+    public enum Sky { Drawn, Clear, Foul }
+    public enum Ending { None, BasesLost, BasesTaken, AlderLost, ThornTaken, Held, Expired, TownsWon, TownsLost, GaveUp }
 
     public readonly struct MatchRules
     {
@@ -110,6 +112,7 @@ namespace Siltline
             Faction.FreeTowns => "Rebels", Faction.China => "China"
         };
         public readonly BattleMode Mode;
+        public readonly Sky Sky;
         internal Skirmish.Contest Contest => Skirmish.Contest.Of(Mode);
         public readonly Difficulty Rival;
         public readonly bool Versus;
@@ -121,6 +124,8 @@ namespace Siltline
         public int TeamCount => 2+extraTeams;
         public readonly int AiMask;
         internal readonly int PreviousOpening;
+        // Made for Learn to play.
+        internal readonly bool Guided;
         internal bool RemembersOpening => Towns && TeamCount==2 && IsAI(-1);
         public bool FreeTowns => AlderFaction==Faction.FreeTowns;
         public static int SideAt(int index) => index switch { 0=>1, 1=>-1, 2=>2, 3=>-2, _=>0 };
@@ -172,18 +177,20 @@ namespace Siltline
         }
 
         public MatchRules With(BattleMode? mode=null, int? minutes=null, int? supplies=null, Difficulty? rival=null,
-            int? townTarget=null, bool? versus=null, Faction? alderFaction=null, Faction? thornFaction=null, int? previousOpening=null) =>
+            int? townTarget=null, bool? versus=null, Faction? alderFaction=null, Faction? thornFaction=null, int? previousOpening=null,
+            Sky? sky=null) =>
             new(mode??Mode, minutes??ChosenMinutes,
                 supplies??Supplies, rival??Rival, townTarget??TownPreset,
                 versus??Versus, alderFaction??AlderFaction, TeamCount, versus.HasValue ? -1 : AiMask,
-                thornFaction ?? (alderFaction.HasValue && !Versus ? (Faction?)null : thorn), birch, flint, Pairs, previousOpening??PreviousOpening);
+                thornFaction ?? (alderFaction.HasValue && !Versus ? (Faction?)null : thorn), birch, flint, Pairs, previousOpening??PreviousOpening, Guided,
+                sky??Sky);
 
         internal MatchRules Armies(int count,int ai,bool pairs=false) =>
-            new(Mode,Minutes,Supplies,Rival,TownPreset,ai!=2,AlderFaction,count,ai,thorn,birch,flint,pairs,PreviousOpening);
+            new(Mode,Minutes,Supplies,Rival,TownPreset,ai!=2,AlderFaction,count,ai,thorn,birch,flint,pairs,PreviousOpening,Guided,Sky);
 
         internal MatchRules WithFaction(int side,Faction faction) =>
             new(Mode,Minutes,Supplies,Rival,TownPreset,Versus,side==1?faction:AlderFaction,TeamCount,AiMask,
-                side==-1?faction:thorn,side==2?faction:birch,side==-2?faction:flint,Pairs,PreviousOpening);
+                side==-1?faction:thorn,side==2?faction:birch,side==-2?faction:flint,Pairs,PreviousOpening,Guided,Sky);
 
         public const Difficulty DefaultDifficulty=Difficulty.Regular;
         public static int DefaultMinutes(BattleMode mode) => Skirmish.Contest.Of(mode).DefaultMinutes;
@@ -197,10 +204,10 @@ namespace Siltline
         {
             Difficulty.Easy=>.31f, Difficulty.Regular=>.63f, _=>1
         };
-        // An Easy computer gets few people. It opens without the carrier, like the guided battle.
-        internal bool FullOpening => TeamCount==2 && (AiMask==0 || Rival!=Difficulty.Easy);
-        internal bool OpeningCarrier(Vale layout) => FullOpening && Contest.Carrier(layout);
-        internal bool OpeningLauncher(Vale layout) => FullOpening && Contest.Launcher(layout);
+        // An Easy computer gets few people and no carrier. Neither side of the guided battle does.
+        internal bool FullOpening(int side) => TeamCount==2 && !Guided && DifficultyFor(side)!=Difficulty.Easy;
+        internal bool OpeningCarrier(Vale layout,int side) => FullOpening(side) && Contest.Carrier(layout);
+        internal bool OpeningLauncher(Vale layout,int side) => FullOpening(side) && Contest.Launcher(layout);
         internal int OpeningRecruits => Supplies>=DefaultSupplies(Mode) ? DeliverySchedule.YardBeds :
             Supplies>=Profile.Roster[(int)Role.Line].Cost ? DeliverySchedule.FirstRecruits : 0;
         internal int OpeningSquads(int side) => Contest.OpeningSquads(this,side);
@@ -222,11 +229,13 @@ namespace Siltline
         public MatchRules(BattleMode mode, int? minutes = null, int? supplies = null, Difficulty rival = Difficulty.Veteran,
             int townTarget = Town.Default, bool versus = false, Faction alderFaction = Faction.Union,
             int teamCount=2, int aiMask=-1, Faction? thornFaction=null, Faction birchFaction=Faction.FreeTowns,
-            Faction flintFaction=Faction.China, bool pairs=false, int previousOpening=-1)
+            Faction flintFaction=Faction.China, bool pairs=false, int previousOpening=-1, bool guided=false, Sky sky=Sky.Drawn)
         {
             if (teamCount is <2 or >4) throw new System.ArgumentOutOfRangeException(nameof(teamCount));
             extraTeams=teamCount-2;
             Pairs=pairs && teamCount==4;
+            Guided=guided;
+            Sky=sky;
             TownPreset=townTarget is Town.Short or Town.Medium or Town.Long ? townTarget : Town.Standard;
             TownTarget=Town.GoalFor(TownPreset,Pairs ? 2 : teamCount);
             Versus = versus || teamCount>2;

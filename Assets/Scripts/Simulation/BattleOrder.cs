@@ -13,12 +13,15 @@ namespace Siltline
         Medic, Care, Base, Rally, ClearRally, Recruit, Fleet, Refund,
         Priority, Deliver, Assign, Detach, CallAir, RecallAir, Strike,
         ForceTarget, HoldFire, FireAtWill, Board, Unload, HireRunner, Patrol, DroneStrike, Field, Tempo, Withdraw, Assault, DropOff,
-        ToggleWeapon, TakeDown, Fly, ControlGun, Place, TakeAway, Restage, StartArmies, StayLow, DropStop, Fetch
+        ToggleWeapon, TakeDown, Fly, ControlGun, Place, TakeAway, Restage, StartArmies, StayLow, DropStop, Fetch, Concede
     }
 
     internal struct Receipt
     {
-        internal const string WithdrawalSent="Fall back order sent", FlyingHome="Flying home", ForTheWounded="Going for the wounded";
+        internal const string WithdrawalSent="Retreat order sent", FlyingHome="Flying home", ForTheWounded="Going for the wounded";
+        internal static string FireState(bool held) => held ? "Holding fire" : "Fire at will";
+        internal static string WeaponState(bool held) => held ? "This weapon holds its fire" : "This weapon fires again";
+        internal static string FireRate(bool faster) => faster ? "Squads fire faster" : "Squads choose how fast to fire";
         internal OrderCheck Check;
         internal string Error { readonly get=>Check.Error; set=>Check=new OrderCheck(value); }
         internal string Confirmation;
@@ -182,7 +185,7 @@ namespace Siltline
                 foreach (var group in Teams)
                     if (group.Side!=side) return new Receipt { Error="Team belongs to another side" };
             if (ForArrival) return new Receipt { Error=ValidArrival ? game.ArrivalOrder(force,this) : Stale };
-            if (Kind is Request.Place or Request.TakeAway or Request.Restage or Request.StartArmies && !Valid(game)) return new Receipt { Error=Stale };
+            if (Kind is Request.Place or Request.TakeAway or Request.Restage or Request.StartArmies or Request.Concede && !Valid(game)) return new Receipt { Error=Stale };
             if (Kind==Request.ControlGun)
                 return new Receipt { Error=Valid(game) ? game.ControlGun(this) : Stale };
             if (TracksTruck && !CurrentTruck) return new Receipt { Error=Stale };
@@ -222,17 +225,22 @@ namespace Siltline
                     break;
                 case Request.Move: result.Error=game.DirectedMove(Unit,Point,Flag,Heading,Value); break;
                 case Request.Hold: result.Error=game.HoldOrder(Unit); break;
-                case Request.ToggleWeapon: result.Error=game.ToggleWeapon(Unit,Value,out result.HoldingFire); break;
+                case Request.ToggleWeapon:
+                    result.Error=game.ToggleWeapon(Unit,Value,out result.HoldingFire);
+                    if (result.Ok) result.Confirmation=Receipt.WeaponState(result.HoldingFire);
+                    break;
                 case Request.ForceTarget: case Request.HoldFire: case Request.FireAtWill:
                     // Resolve a toggle in command order, including two presses before a guest gets a reply.
                     result.Selected=MemberCount;
                     result.HoldingFire=Kind==Request.HoldFire && (!Flag || game.ShouldHoldFire(Teams));
                     result.Error=game.DirectFire(Teams,Kind==Request.ForceTarget ? Value : null,
                         result.HoldingFire,out result.Directed,out result.Left,advance:Kind==Request.ForceTarget && Flag);
+                    if (result.Ok && Kind!=Request.ForceTarget) result.Confirmation=Receipt.FireState(result.HoldingFire);
                     break;
                 case Request.Posture: result.Error=game.PostureOrder(Unit,Value<0 ? null : (Stance)Value); break;
                 case Request.Suppress:
                     result.Error=game.SuppressionOrder(Teams,out result.Suppressing);
+                    if (result.Suppressing is bool faster) result.Confirmation=Receipt.FireRate(faster);
                     break;
                 case Request.Mission: result.Error=game.FireMission(Unit,Point,Flag); break;
                 case Request.Board: result.Error=game.Board(Unit,Target); break;
@@ -243,10 +251,11 @@ namespace Siltline
                     break;
                 case Request.Unload: result.Error=game.Unload(Unit); break;
                 // A rider drag sends two absolute points, or a stop and a house.
-                case Request.DropOff: result.Error=game.DropOff(Unit,Teams,Point,Heading,House,Flag,Path); break;
+                // Value marks a driver who was only asked along for these squads.
+                case Request.DropOff: result.Error=game.DropOff(Unit,Teams,Point,Heading,House,Flag,Path,lent:Value==1); break;
                 case Request.Fly: result.Error=game.FlyOrder(Unit,(FlightAct)Value,Point,Heading,House,Target,Connect,Ticket); break;
                 case Request.DropStop: result.Error=game.DropStop(Unit,Value,Point); break;
-                case Request.Garrison: result.Error=game.GarrisonOrder(Unit,House); break;
+                case Request.Garrison: result.Error=game.GarrisonOrder(Unit,House,Heading); break;
                 case Request.Assault:
                     result.Error=House==null && Heading!=default ? game.TownOrder(Teams,Point,Heading) :
                         game.AssaultOrder(Teams,House ?? (IStrongpoint)game.TrenchAt(Point),Heading);
@@ -312,6 +321,7 @@ namespace Siltline
                     break;
                 case Request.Detach: game.CancelSupply(Unit); break;
                 case Request.StartArmies: game.StartArmies((BattleStart)Value); break;
+                case Request.Concede: game.Concede(side); break;
                 case Request.Place:
                     result.Error=game.Place(MatchRules.SideAt(Ticket/MatchRules.FactionCount),(Faction)(Ticket%MatchRules.FactionCount),
                         Profile.Orders[Value],Point);
@@ -415,7 +425,7 @@ namespace Siltline
                 var point=Place(w,game.Map.Size,w.Reading ? default : o.Path[i]);
                 if (w.Reading) o.Path.Add(point);
             }
-            Wire.Check(!w.Reading || (o.Kind!=Request.StartArmies || solo) && o.Valid(game));
+            Wire.Check(!w.Reading || (o.Kind is not (Request.StartArmies or Request.Concede) || solo) && o.Valid(game));
             return o;
         }
 
@@ -433,7 +443,7 @@ namespace Siltline
                     // Only the pilot flies it.
                     if (Unit.Stats.Helicopter && Heading!=default) return false;
                     if (DriveToPoint) return !Flag && Value==-1 && Heading==default && Yaw==0;
-                    return (Ticket==0 || TriggerReleased && Yaw==0) && Value>=-1 && (Yaw==0 || Flag && Value==-1 && Yaw>0) && Axis(Heading.x) && Axis(Heading.y);
+                    return (Ticket==0 || TriggerReleased && Yaw==0) && Value>=-1 && (Yaw==0 || Flag && Yaw>0) && Axis(Heading.x) && Axis(Heading.y);
                 case Request.Mission: return Unit!=null && Profile.Indirect(Unit.Role) && (!Flag || Unit.Stats.CanScreen);
                 case Request.Field: return Unit!=null && Skirmish.FieldJob.Of((FieldOp)Value)!=null && Ticket>=0 &&
                     game.Map.Size.Inside(Point) && MemberCount==0 && NoTargetOrFlags;
@@ -461,7 +471,7 @@ namespace Siltline
                     (House==null ? game.Map.Size.Inside(Heading) : Heading==default) &&
                     (Path==null || House==null && Heading==default && Path.Count==MemberCount &&
                         Path.TrueForAll(p=>game.Map.Size.Inside(p))) &&
-                    Target==null && Site==null && Source==null && Ticket==0 && Value==0 && !Connect && Yaw==0;
+                    Target==null && Site==null && Source==null && Ticket==0 && (Value==0 || Value==1 && !Unit.Stats.Helicopter) && !Connect && Yaw==0;
                 case Request.Fly: return Unit?.Stats.Helicopter==true && (uint)Value<=(uint)FlightAct.Attack && (Target!=null)==(Value==(int)FlightAct.Pickup) &&
                     Target?.Stats.Human!=false && game.Map.Size.Inside(Point) && (House==null ? game.Map.Size.Inside(Heading) : Heading==default) &&
                     MemberCount==0 && Site==null && Source==null && (Value==(int)FlightAct.Attack ? Ticket>=0 : Ticket==0) && !Flag && Yaw==0;
@@ -497,8 +507,10 @@ namespace Siltline
                 case Request.CallAir: return Ticket>=0;
                 case Request.RecallAir: return Ticket>0;
                 case Request.Strike: return Ticket>0 && Value>=0;
+                case Request.Concede: return !game.Rules.Contest.Sandbox && game.Winner==0 && NoTargetOrFlags && Unit==null &&
+                    MemberCount==0 && Ticket==0 && Value==0 && Point==default;
                 case Request.StartArmies: return game.Ticks==0 && Issuer==1 && NoTargetOrFlags && Unit==null && MemberCount==0 &&
-                    Ticket==0 && Point==default && (BattleStart)Value is BattleStart.Helicopters or BattleStart.Artillery or BattleStart.LastStand;
+                    Ticket==0 && Point==default && (BattleStart)Value is BattleStart.Storm or BattleStart.Helicopters or BattleStart.Artillery or BattleStart.LastStand;
                 case Request.Place: return game.Rules.Contest.Sandbox && NoTargetOrFlags && Unit==null && MemberCount==0 && game.Map.Size.Inside(Point) &&
                     (uint)Ticket<game.Rules.TeamCount*MatchRules.FactionCount && (uint)Value<Profile.Orders.Length &&
                     !Profile.Orders[Value].Attached && Profile.Orders[Value].Serves((Faction)(Ticket%MatchRules.FactionCount));

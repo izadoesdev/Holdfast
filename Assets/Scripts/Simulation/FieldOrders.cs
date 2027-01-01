@@ -161,9 +161,10 @@ namespace Siltline
         // What a rule answers when the order is right and only the unit isn't ready for it yet. A player's order then stands:
         // the unit goes there, waits and begins by itself. A planner reads it as "not now".
         const string Distant="Goes there first", Occupied="Finishes other work first", UnderFire="Waiting for the fire to stop",
-            Cooling="Jammer cooling down", NextFlare="Waiting for the next flare", NoWay="There is no way to a place to work from";
+            Cooling="Jammer cooling down", NextFlare="Waiting for the next flare", NoWay="There is no way to a place to work from",
+            Tended="Another crew is at work here", Rolling="Waiting for the vehicle to stop";
 
-        static bool Later(string answer) => answer is Distant or Occupied or UnderFire or Cooling or NextFlare or
+        static bool Later(string answer) => answer is Distant or Occupied or UnderFire or Tended or Rolling or Cooling or NextFlare or
             Force.NoSupplies or Force.NoPeople or Force.InLine;
 
         // A field order on its way: a new order to the unit ends it.

@@ -559,7 +559,8 @@ namespace Siltline
             else if (over && action is Action.WorkSite or Action.PlanWatch)
                 hint=WorkHint(Game.Own.WorkByTicket(id)) ?? (action==Action.PlanWatch ?
                     "Choose which teams this outpost gets" : "Click to see the work, find the crew or cancel");
-            else if (over && action==Action.Care) hint=CareInfo(Game.Sites[id]);
+            else if (over && action==Action.Care)
+                hint=Game.Sites[id].Plan.Medical ? CareInfo(Game.Sites[id]) : Game.Sites[id].Plan.Description;
             else if (over && action==Action.SupplySite) hint=StockReport(Game.Sites[id]);
             else if (over && action==Action.SupplyUnit) hint=UnitStores(Game.OwnGroups[id]);
             else if (over && action==Action.Unit && FieldLayer==MapLayer.Supply && Game.OwnGroups[id].ReportedSupply.capacity>0)
@@ -754,6 +755,34 @@ namespace Siltline
             }
         }
 
+        // Where a friend points, and the squads a friend has just ordered, with who did it.
+        void FriendSigns(bool map)
+        {
+            if (!play.Lan.Active) return;
+            float now=FilmTime.Now;
+            for (int seat=0;seat<play.Points.Length;seat++)
+                if (now<play.Points[seat].until) FriendSign(map,play.Points[seat].at,seat,30);
+            foreach (var (unit,seat,until) in play.FriendOrders)
+                if (now<until && OnMap(unit) && unit.LostAt<0) FriendSign(map,unit.Position,seat,44,FieldGame.UnitRise(unit));
+        }
+
+        void FriendSign(bool map,Vector2 place,int seat,float size,float rise=0)
+        {
+            Vector2 at;
+            if (map)
+            {
+                at=MapPoint(place);
+                if (!chart.Contains(at)) return;
+                if (!ExpandedMap) size*=.5f;
+            }
+            else if (!Project(place.World(Game.Map.Elevation(place)+rise+.2f),out at)) return;
+            Dot(at,size,mateMark,ring:true);
+            Dot(at,size*.2f,mateMark);
+            // The small map has no room for a name, and nobody needs their own.
+            if ((!map || ExpandedMap) && seat!=play.Lan.LocalSeat && play.Lan.Seats[seat].Name is { } name)
+                Tag(name,new Vector2(at.x,at.y-size*.5f-8),mateMark,Letters.Small);
+        }
+
         void ContactIcons()
         {
             if (signDepth<1) play.View.ShownContacts(contacts,play.OpenRoofs);
@@ -946,7 +975,7 @@ namespace Siltline
             if (moments.Count>0 && !ExpandedMap && !play.Aiming) fieldPanels.Add(momentBox=MomentBox(moments[0]));
             reserved.AddRange(fieldPanels);
             if (play.Mode==Tool.Select && play.Message!=null && play.House==null)
-                reserved.Add(TagBox(play.Message,ToastAt,Letters.Body,FeedbackArea));
+                reserved.Add(TagBox(play.Message,ToastAt,Letters.Head,FeedbackArea));
         }
 
         // A nearer house can hide the foot of the open one. Check both ends
@@ -1156,7 +1185,7 @@ namespace Siltline
         void SupportMark(Group team)
         {
             if (ShowSupport(team)) return;
-            if (team.Role==Role.Drone && Game.DronePose(team,play.View.tickFraction,out var aircraft))
+            if (team.Role==Role.Drone && team.Id!=play.LensDrone && Game.DronePose(team,play.View.tickFraction,out var aircraft))
                 DroneBadge(aircraft,LabelArea,false,team.Scouting ? paper : white);
             if (!Profile.Indirect(team.Role) || !(Game.MissionPoint(team) is Vector2 target)) return;
             if (!Project(target.World(Game.Map.Natural(target)+.2f),out var spot) || !LabelArea.Contains(spot)) return;
@@ -1229,9 +1258,10 @@ namespace Siltline
                 {
                     Works.ForwardBase=>Action.Base, Works.Outpost=>Action.Outpost,
                     Works.Depot when site.Host==null=>Action.Depot,
-                    _ when site.Plan.Pad=>Action.LocateBase, Works.Clinic=>Action.Care, _=>Action.Block
+                    _ when site.Plan.Pad=>Action.LocateBase, Works.Clinic=>Action.Care,
+                    _ when PlainService(site)=>Action.Care, _=>Action.Block
                 };
-                if (action==Action.Care && status==null)
+                if (action==Action.Care && site.Plan.Medical && status==null)
                 {
                     var ward=Game.Wards.Of(site);
                     status=ward.Treating>0?Phrase("{0} in care",ward.Treating):ward.Requested?ward.Status:"Ready";

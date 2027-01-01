@@ -63,7 +63,15 @@ namespace Siltline
         Lift LiftOf(Group vehicle) => TripOf(vehicle) as Lift;
 
         // The trip this squad has a seat on.
-        Lift SeatOf(Group squad) => trips.Find(trip=>trip is Lift lift && lift.Riders.Exists(rider=>rider.squad==squad)) as Lift;
+        // Asked many times in every review: plain loops, so asking makes nothing to sweep up.
+        Lift SeatOf(Group squad)
+        {
+            foreach (var trip in trips)
+                if (trip is Lift lift)
+                    foreach (var rider in lift.Riders)
+                        if (rider.squad==squad) return lift;
+            return null;
+        }
         bool Riding(Group squad) => SeatOf(squad)!=null;
         internal bool RidingTo(int squad,int town) => SeatOf(desk.Units[squad])?.Town==town;
 
@@ -78,7 +86,7 @@ namespace Siltline
         // Reinforcements on their way in from the road, still without an order.
         static bool Arriving(Group g) => g.EnRoute && g.Issued==0 && !g.Order.HasValue && g.Stats.Human;
 
-        static bool FitToRide(Group g)
+        internal static bool FitToRide(Group g)
         {
             foreach (ref readonly var p in g.Reports)
                 if (p.Condition==Condition.Unable) return false;
@@ -136,9 +144,14 @@ namespace Siltline
 
         // A squad that is being made up, or on its way to be, counts on this one: on an ambulance for its wounded, on a
         // truck for people, rounds and the ride back. Whoever else stands near is free to go.
-        bool Refilling(Group vehicle) => desk.Units.Exists(g=>g.Ready && g.Stats.Human && Notes(g).Recovering is { } visit &&
-            (g.Wounded>0 && Treats(visit.at,out var station) && station==vehicle ||
-             (g.Wounded==0 || g.Dead>0 || g.LowAmmo) && Serves(visit.at,false,out var truck) && truck==vehicle));
+        bool Refilling(Group vehicle)
+        {
+            foreach (var g in desk.Units)
+                if (g.Ready && g.Stats.Human && Notes(g).Recovering is { } visit &&
+                    (g.Wounded>0 && Treats(visit.at,out var station) && station==vehicle ||
+                     (g.Wounded==0 || g.Dead>0 || g.LowAmmo) && Serves(visit.at,false,out var truck) && truck==vehicle)) return true;
+            return false;
+        }
 
         // Set down beside the post, or well short of a town that is not quiet. Both armies reach the
         // crossroads together, so stop where the junction and the road beyond it have no view of the truck.
@@ -163,7 +176,12 @@ namespace Siltline
             Vector2.MoveTowards(towns[index].Center,EnemyYard(towns[index].Center),20) : null;
 
         // A new squad can wait several reviews for its first destination and safe drop.
-        bool HasMountedSquad(Group carrier) => desk.Units.Exists(squad=>squad.Riding==carrier && squad.Ready && squad.Issued==0);
+        bool HasMountedSquad(Group carrier)
+        {
+            foreach (var squad in desk.Units)
+                if (squad.Riding==carrier && squad.Ready && squad.Issued==0) return true;
+            return false;
+        }
 
         bool MountedArrival(Group g) => g.Issued==0 && g.Ready && g.Riding is Group carrier &&
             carrier.AllowsDispatch && !PlayerOrder(carrier) && LiftOf(carrier)==null;
@@ -523,7 +541,9 @@ namespace Siltline
             // The driver has stopped and they are getting out, there or because somebody shot at them.
             if (vehicle.Purpose==MovePurpose.Unload) { LetOut(lift); return; }
             bool paused=vehicle.Details.Pause==OrderPause.RoadClosed;
-            if (!paused) lift.Since=now;
+            // Stopped by what the driver sees himself, the riders wait no longer than the walk would take.
+            bool covered=vehicle.Details.Pause==OrderPause.Watched;
+            if (!paused && !covered) lift.Since=now;
             bool direct=lift.Via==lift.Drop;
             if (stopped && !paused && direct)
             {
@@ -532,6 +552,11 @@ namespace Siltline
                 return;
             }
             if (vehicle.Stats.Lift) return;
+            if (covered && now-lift.Since>=Walk(lift.Riders[0].squad,vehicle.Position,Goal(lift))*Production.TicksPerSecond)
+            {
+                LetOut(lift);
+                return;
+            }
 
             bool safe=!Watched(vehicle.Position,lift.Via) && (!direct || picture.OutOfSight(lift.Drop,Tailgate));
             if (!safe && !picture.OutOfSight(vehicle.Position))
@@ -626,7 +651,12 @@ namespace Siltline
             return free>0;
         }
 
-        bool BoundFor(int town) => trips.Exists(trip=>trip is Lift lift && lift.Town==town && lift.Leg!=Leg.Return);
+        bool BoundFor(int town)
+        {
+            foreach (var trip in trips)
+                if (trip is Lift lift && lift.Town==town && lift.Leg!=Leg.Return) return true;
+            return false;
+        }
 
         // Nothing of the enemy's keeps the ring open.
         bool CanClose(int index) => HeldGround!=null && !towns[index].Disputed(HeldGround);

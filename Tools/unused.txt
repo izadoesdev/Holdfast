@@ -30,7 +30,6 @@ dead	Profile.PhoneCrew
 write-only	Profile.WreckHalf
 parameter	Person.TurnToRoad(Routes, Vector2, float, float, int) next
 write-only	VehicleSpec.TruckSweep
-write-only	VehicleReference.RatedRpm
 write-only	Blueprint.Icon
 write-only	Blueprint.ByHand
 dead	Blueprint.CanLead(Role)
@@ -42,12 +41,9 @@ write-only	Blueprint.Base
 write-only	Blueprint.BaseReach
 write-only	Blueprint.Radio
 write-only	Blueprint.MendsVehicles
-write-only	Blueprint.TakesSquadsIn
 write-only	Blueprint.Pad
 write-only	BattleReport.Record.Summary
 dead	FieldHud.nextEstimate
-dead	FieldHud.updateEta
-dead	FieldHud.updateSpeed
 parameter	FieldView.Performer.TakePost(FieldView.Bar, FieldView.Bar, FieldView.PostKind, float, bool, Vector3, Vector2) eyepiece
 parameter	FieldView.Performer.Covering(int, float, float) hand
 enum	Grain.Cloth

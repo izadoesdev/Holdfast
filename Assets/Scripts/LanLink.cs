@@ -41,13 +41,16 @@ namespace Siltline
                 ip.AddressFamily == AddressFamily.InterNetwork && ip.ToString() == address;
         }
 
+        // The letter under an accent: é is e. The sheet and the discovery packets have no small accented letters.
+        internal static char Plain(char c) => char.IsSurrogate(c) ? c : c.ToString().Normalize(NormalizationForm.FormD)[0];
+
         internal static string CleanName(string name)
         {
             if (string.IsNullOrEmpty(name)) return "Player";
             var chars = name.Substring(0, Math.Min(NameLength, name.Length)).ToCharArray();
             for (int i = 0; i < chars.Length; i++)
             {
-                char c = chars[i];
+                char c = chars[i] = Plain(chars[i]);
                 if (!(c is >= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9' or ' ' or '.' or '_' or '-'))
                     chars[i] = '-';
             }

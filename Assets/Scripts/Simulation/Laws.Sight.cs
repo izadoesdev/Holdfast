@@ -155,11 +155,17 @@ namespace Siltline
             float squared=delta.sqrMagnitude;
             float distance=Mathf.Sqrt(squared);
             float reach=new Look(eye,tick).Recognise(target,delta,squared,Silhouette(target,tick),false,search:true);
+            reach*=LeafShare(eye,eye.Aperture,target,tick);
             float speed=Mathf.Abs(delta.x*target.Velocity.y-delta.y*target.Velocity.x)*Mathf.Rad2Deg/(squared*Person.FootScale);
             const float still=4.5f; // Beintema et al. (2011), fig. 8
             float conspicuity=still+37.5f*(1-BattleMath.Exp(-speed/.83f));
             return SearchSeconds(reach/distance)*Production.TicksPerSecond*still/conspicuity;
         }
+
+        // What the leaves leave of his reach from there to that man, both out of doors.
+        internal static float LeafShare(Person eye,Vector2 at,Person target,int tick) => eye.Inside || target.Inside ? 1 :
+            eye.Team.Field.LeafShare(at,eye.EyeHeight(eye.Team.Field,tick),
+                target.Aperture,target.EyeHeight(eye.Team.Field,tick,target:true)+target.Lift);
 
         // ACQUIRE, one field per look. Invert Johnson's P∞ directly so close targets never overflow. Beyond about twice
         // the cycles needed the outline itself draws the eye, the sooner the larger it is: 6.8 s over N/N50.
@@ -225,6 +231,12 @@ namespace Siltline
             reach*=Mathf.Lerp(Transmission[i],Transmission[i+1],x-i);
             return distanceSquared<=reach*reach;
         }
+
+        // Leaves hide and stop nothing. exp(-G LAD m) of a look gets through m metres of them, G = 0.5 for leaves turned
+        // every way (Beer and Lambert), and the drawn hedges and hawthorns hold about 2.8 m² of leaf in a cubic metre.
+        // The eye's reach goes with the root of the share it sees, as through a window.
+        const float LeafDensity=2.8f;
+        internal static float LeafShare(float metres) => BattleMath.Exp(-.25f*LeafDensity*metres);
 
         // Visible fraction of a standing silhouette. The opening, not the floor
         // number, limits what can be resolved through it.

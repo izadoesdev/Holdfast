@@ -178,9 +178,9 @@ namespace Siltline
         internal static bool Wait(this Skirmish game,Func<bool> done,int seconds) =>
             game.AdvanceUntil(seconds*Production.TicksPerSecond,done);
 
-        // Against an easy computer nobody rides out at once: both squads and an idle truck stand in the yard.
+        // The guided opening: nobody rides out at once, both squads and an idle truck stand in the yard.
         internal static MatchRules InTheYard(int supplies=100,Faction alder=Faction.Union) =>
-            new(BattleMode.Conquest,supplies:supplies,rival:Difficulty.Easy,alderFaction:alder);
+            new(BattleMode.Conquest,supplies:supplies,rival:Difficulty.Easy,alderFaction:alder,guided:true);
 
         // Two players and no computer commander.
         internal static Skirmish Duel(this Vale land,Faction alder=Faction.Union,Faction? thorn=null,int seed=0) =>

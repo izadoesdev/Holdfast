@@ -13,8 +13,14 @@ namespace Siltline
             // How many losses it had reported before, and whether it is too worn to attack.
             internal int Losses;
             internal bool LightDuty;
+            // One more than the order it had when it was last told to lie in wait.
+            internal int Lain;
             // Sent to be made up: where, and until when while nothing gets better.
             internal (Vector2 at,int until)? Recovering;
+            // Since when another place has looked better than the one it is on its way to.
+            internal int? Elsewhere;
+            // Until when it counts as just turned round.
+            internal int TurnedUntil;
             // A vehicle's visit to the fitters. Until the retry it is not sent again.
             internal (int hull,float gap,int progress,int retry,int serial)? Repair;
             // Where a supporting weapon covers from.
@@ -49,6 +55,8 @@ namespace Siltline
         }
 
         const int Patience=30*Production.TicksPerSecond;
+        // How long another stop has to be the better one before a squad turns round for it.
+        const int Settling=20*Production.TicksPerSecond;
         // Who has not come closer after so long won't come.
         const int StuckAfter=45*Production.TicksPerSecond;
         readonly List<SquadNotes> allNotes=new();

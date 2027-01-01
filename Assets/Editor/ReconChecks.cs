@@ -73,6 +73,27 @@ namespace Siltline.Editor
             Require(game.ReconOrder(unit,road.Position,true)!=null,"lost team accepted a new watch");
             PostedScout();
             ArrivalWatch();
+            Dust();
+        }
+
+        // A moving hull that nobody has made out shows its trail; one that stands, or that is seen itself, is left alone.
+        static void Dust()
+        {
+            var game=CheckTerrain.Flat().Duel();
+            var squad=game.StageQuiet(1,Role.Line,game.Map.Size.Center);
+            var truck=game.StageCheck(-1,Role.Hauler,squad.Position+Vector2.up*120);
+            var desk=game.Desk(1);
+            int Calls() { int count=0; foreach (var line in desk.Log) if (line.Text.Contains("Dust to the")) count++; return count; }
+            game.SightDust();
+            Require(!desk.Plumes.Contains(truck) && Calls()==0,"a standing truck raised dust");
+            truck.Leader.Velocity=Vector2.right*8;
+            game.SightDust();
+            game.SightDust();
+            Require(desk.Plumes.Contains(truck) && Calls()==1,$"a moving truck was called {Calls()} times");
+            Require(game.AdvanceUntil(60*20,()=>desk.Contacts.ContainsKey(truck.Leader.Key)),"the truck was never made out");
+            truck.Leader.Velocity=Vector2.right*8;
+            game.SightDust();
+            Require(!desk.Plumes.Contains(truck),"a hull in plain sight was still told by its dust");
         }
 
         static void ArrivalWatch()

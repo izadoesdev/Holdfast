@@ -334,7 +334,9 @@ namespace Siltline.Editor
 
             WatchGround(vale);
             UnreportedArmour(vale);
+            HeldMedic(vale);
             foreach (int side in new[]{ 1,-1 }) foreach (bool full in new[]{ false,true }) TankDrivesUp(vale,side,full);
+            foreach (int side in new[]{ 1,-1 }) foreach (bool retreat in new[]{ false,true }) RunsAsTold(vale,side,retreat);
             foreach (int side in new[]{ 1,-1 }) IntoTheHouse(vale,side);
             foreach (int side in new[]{ 1,-1 }) StormWithoutRounds(vale,side);
             foreach (int side in new[]{ 1,-1 }) foreach (bool faced in new[]{ false,true }) TakesTheStreet(side,faced);
@@ -411,6 +413,30 @@ namespace Siltline.Editor
             Require(squad.PausedFor==OrderPause.None && squad.Destination==post,"lost the march after the tank left");
         }
 
+        // A casualty the tank has in sight waits. His card and the medic's say why, and the log says it once.
+        static void HeldMedic(Vale flat)
+        {
+            const int second=Production.TicksPerSecond;
+            var game=flat.Duel();
+            foreach (int each in new[]{ 1,-1 }) foreach (var team in game.Teams(each)) team.Isolated=true;
+            var at=new Vector2(150.5f,165.5f);
+            var desk=game.Desk(1);
+            var squad=game.StageCheck(1,Role.Line,at);
+            var medic=game.StageCheck(1,Role.Medic,at+Vector2.left*40);
+            var tank=game.StageCheck(-1,Role.Tank,at+Vector2.right*90);
+            tank.HoldFire=true;
+            tank.Leader.Facing=tank.Leader.TurretFacing=Vector2.left;
+            squad.People[1].Wound(true,game.Ticks,99);
+            Require(game.AdvanceUntil(60*second,()=>desk.Units[squad.Id].AidWait!=null),"nobody said why the casualty was left");
+            var waiting=desk.Units[medic.Id];
+            Require(waiting.AidWait!=null && waiting.AidWait.EndsWith(desk.Units[squad.Id].Call),"the medic's card gave no reason: "+waiting.AidWait);
+            game.AdvanceUntil(10*second,()=>false);
+            string told=desk.Units[squad.Id].Call+" / Wounded wait";
+            int lines=0;
+            foreach (var line in desk.History) if (line.Kind==DeskUpdate.HoldingBack && line.Text.StartsWith(told)) ++lines;
+            Require(lines==1,"the wait was logged "+lines+" times");
+        }
+
         // It comes down the road beside their house and drives on round it. They run once it sees them, say they are out of its sight only
         // when they are, and stay away from the road while it drives about there. When the house is full they run behind it, and on round it.
         static void TankDrivesUp(Vale flat,int side,bool full)
@@ -461,7 +487,11 @@ namespace Siltline.Editor
                 if (any && seen<0) seen=game.Ticks;
                 if (ran<0 && squad.PausedFor==OrderPause.Breaking) ran=game.Ticks;
                 bool safe=squad.PausedFor==OrderPause.Outgunned;
-                if (safe && hidden<0) hidden=game.Ticks;
+                if (safe && hidden<0)
+                {
+                    hidden=game.Ticks;
+                    Require(game.Desk(side).Units[squad.Id].KeptBy is { Shape:Role.Tank },who+" never learnt which gun held them");
+                }
                 open=safe && any ? open+1 : 0;
                 Require(open<2*second,who+" called themselves out of sight and lay in front of the tank");
                 if (ran>=0 && !squad.Hiding) back=game.Ticks;
@@ -470,6 +500,34 @@ namespace Siltline.Editor
             Require(hidden>=0 && hidden-ran<15*second,$"{who} took {(hidden-ran)/(float)second} s to get out of its sight");
             float gap=Vector2.Distance(tank.Position,squad.Position);
             Require(back<0 ? full : gap>Town.SearchRadius && squad.Destination==goal,$"{who} went back at {back/second} s with the tank {gap:F0} m away");
+        }
+
+        // A squad beside a house with a tank looking at it is told to run or to retreat. The house is no excuse to stop on the way.
+        static void RunsAsTold(Vale flat,int side,bool retreat)
+        {
+            const int second=Production.TicksPerSecond;
+            string who=$"the squad of side {side} told to {(retreat ? "retreat" : "run")}";
+            var game=flat.Duel();
+            foreach (int each in new[]{ 1,-1 }) foreach (var team in game.Teams(each)) team.Isolated=true;
+            var at=new Vector2(150.5f,165.5f);
+            game.Map.Raise(at+Vector2.up*9,at);
+            var squad=game.StageCheck(side,Role.Line,at);
+            var tank=game.StageCheck(-side,Role.Tank,at+new Vector2(80,-6));
+            tank.HoldFire=true;
+            tank.Leader.Facing=tank.Leader.TurretFacing=Vector2.left;
+            game.Desk(side).Contacts[tank.Leader.Key]=new Sighting(tank.Leader,game.Ticks,"Scout");
+            var record=game.Desk(side).Units[squad.Id];
+            int before=squad.LastOrder;
+            string refused=retreat ? game.Withdraw(record) :
+                game.Move(record,at+Vector2.left*40,run:true) ? null : "no way";
+            Require(refused==null,$"no order for {who}: {refused}");
+            Require(game.AdvanceUntil(10*second,()=>squad.LastOrder!=before),who+" never heard the order");
+            var goal=squad.Destination;
+            Require(game.AdvanceUntil(60*second,()=>
+            {
+                Require(!squad.Hiding && squad.Destination==goal,who+" broke for cover of their own");
+                return Array.TrueForAll(squad.People,p=>!p.Mobile || !p.TravelPending);
+            }) && (squad.Position-goal).sqrMagnitude<64,who+" never got there");
         }
 
         // Ordered into a house while a tank fires past their ears. Nobody lies down, crawls or looks for cover of his own on the way.

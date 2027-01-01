@@ -719,7 +719,11 @@ namespace Siltline
             // roles on demand through the same prefab and uniform caches.
             clock.Restart();
             JudgeShapes();
-            foreach (var force in game.Armies) Fit(CrewSkin(force.Faction));
+            foreach (var force in game.Armies)
+            {
+                Fit(CrewSkin(force.Faction));
+                effects.LoadAircraft(force.Faction);
+            }
             foreach (var profile in Profile.Orders)
             {
                 foreach (var force in game.Armies)
@@ -1090,6 +1094,8 @@ namespace Siltline
                     if ((!unit.Helicopter || part.name.EndsWith("_Glass",System.StringComparison.Ordinal)) &&
                         part.gameObject.layer is DetailLayer or RunningLayer) part.gameObject.layer=0;
                 f.Panels = Panels(model,f);
+                for (int i=0;i<f.Renderers.Length;i++)
+                    if (f.Renderers[i] is { } part) part.sharedMaterial=Own(part.sharedMaterial,f.Vehicle.Model,f.Panels[i]==WearPart.Hull);
                 // A figure starts opaque, so Opacity would skip a clean hull and leave its paint unset.
                 PaintWear(f,f.Opacity);
             }
@@ -1943,6 +1949,7 @@ namespace Siltline
         public void Display(Camera camera,float dt,float phase,float fraction,Dictionary<int,Sighting> picture,HashSet<int> open,FieldGame owner=null)
         {
             BeginPicture(camera,fraction,owner);
+            effects.BurningOutside.Clear();
             LocalTraverse(owner,dt,fraction);
             long t=Timings.Now;
             var (survey,real)=DrawGround(camera,phase,fraction,dt,owner);
@@ -1979,10 +1986,11 @@ namespace Siltline
             displayed=camera;
             lowView=owner?.Rig.LowView==true;
             AirFeed=owner!=null && owner.InAir;
+            LensDrone=owner?.LensDrone ?? -1;
             Frame.Part(this,static v => v.game.VisibleEnemyDrones(v.tickFraction,v.AirFeed,v.SeenDrones));
             // Compensate for the moving light in broad steps. Repaint only
             // when a visible rig actually crosses a step or changes mode.
-            through.Begin(camera,game.Ticks+fraction,!lowView && !AirFeed);
+            through.Begin(camera,game.Ticks+fraction,!lowView && !AirFeed && LensDrone<0);
             thermalGain=AirFeed && owner.Infrared ?
                 Mathf.Clamp(Mathf.Round(8/Mathf.Max(.4f,RenderSettings.sun.intensity)),2,18) : 0;
             footing.Begin();
@@ -2041,7 +2049,12 @@ namespace Siltline
                         if (incoming!=null && incoming.Person.Key!=recruit.Key) DestroyFigure(incoming);
                         current=incoming?.Person.Key==recruit.Key ? incoming : Register(group.Member(slot),recruit.Key,recruit.Kit);
                     }
-                    else bodies.Add(Register(group.Member(slot),key,pose.Kit));
+                    else
+                    {
+                        var body=Register(group.Member(slot),key,pose.Kit);
+                        Dress(body,key,pose.Kit,game.BattleEvents.Face(key));
+                        bodies.Add(body);
+                    }
                 }
                 Overview.Reserve(People+bodies.Count+Count);
             }
@@ -2108,7 +2121,13 @@ namespace Siltline
                         int key=human ? people[i].Key : g.Reports[i].Key;
                         bool gone=!human && game.People[key].Scrapped;
                         if (pose.Recovered || gone && v.RevealEnemies || v.Deserted && !pose.Dead) { Show(f,false); return; }
-                        if (human && f.Person.Key!=key) Outfit(f,key,pose.Kit);
+                        if (human)
+                        {
+                            // The roster can name a veteran after his figure was first dressed.
+                            int look=game.BattleEvents.Face(key);
+                            if (f.Person.Key!=key) Outfit(f,key,pose.Kit,look);
+                            else if (f.Person.Look!=look) Dress(f,key,pose.Kit,look);
+                        }
                         if (!human) v.ClearCamp(pose.Position,pose.Facing,Routes.WreckSize(g));
                         DrawMember(v,g,i,f,key,pose,frame,fraction,phase,dt,gone);
                     },static (x,i) => Frame.Of(x.g,i),static (x,i) => Show(x.team[i],false));
@@ -3916,6 +3935,8 @@ namespace Siltline
 
         bool revealEnemies,airLastFrame;
         internal bool AirFeed { get; private set; }
+        // The scout team whose drone the player looks through, or -1. That picture is the side's own, from another eye.
+        internal int LensDrone { get; private set; }=-1;
         internal bool Thermal => thermalGain>0;
         internal Town.Observation Observe(Town town) => RevealEnemies ? town.Live : town.Watched(game.Viewer,game.Ticks);
         bool lowView;
@@ -5074,6 +5095,7 @@ namespace Siltline
             foreach (var paint in previewMaterials.Values) Object.Destroy(paint);
             foreach (var veil in veils.Values) Object.Destroy(veil);
             foreach (var paint in thinned.Values) Object.Destroy(paint);
+            foreach (var paint in owned.Values) Object.Destroy(paint);
             foreach (var paint in apartments) if (paint) Object.Destroy(paint);
             footing.Dispose();
             foreach (var piece in casualtyParts.Values) Object.Destroy(piece);

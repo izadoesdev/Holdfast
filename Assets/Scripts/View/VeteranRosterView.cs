@@ -12,15 +12,32 @@ namespace Siltline
 
     public sealed partial class FieldHud
     {
+        // The survivors and the dead of earlier battles. Today's dead stand before them, each with a way to the moment.
         readonly List<(string name,string state,string story,bool fell)> roll=new();
+        readonly List<(string story,string help)> fallenRows=new();
         readonly List<(BattleEvent entry,string name,string deed,bool fell)> deeds=new();
-        internal BattleEvent? DeedAt(int i) => (uint)i<deeds.Count ? deeds[i].entry : null;
+        // The deeds of the page first, then the fallen.
+        internal BattleEvent? DeedAt(int i) => (uint)i<deeds.Count ? deeds[i].entry :
+            (uint)(i-deeds.Count)<fallenRows.Count ? report.Fallen[i-deeds.Count].entry : null;
 
         void MusterRoll()
         {
             PickDeeds();
             roll.Clear();
+            fallenRows.Clear();
             var roster=play.Veterans;
+            var seen=new HashSet<VeteranRoster.Veteran>();
+            var dead=new HashSet<int>();
+            foreach (var (e,cause) in report.Fallen)
+            {
+                var man=e.Victim;
+                var v=roster?.At(man.Key) ?? roster?.At(man.Key,e.Seat);
+                if (v!=null) seen.Add(v);
+                dead.Add(man.Key);
+                string story=Join(v!=null ? $"{Profile.Grades[v.Rank].name} {v.Name}" : man.Name," · ",
+                    Join(man.Call," · ",Join(cause ?? "Cause unknown"," · ",BattleFilm.PlaceName(Game,e.At))));
+                fallenRows.Add((story,v is { Battles:>0 } ? Join(story," · ",v.Bio) : story));
+            }
             if (roster?.Summary==null)
             {
                 // LAN and older recordings have only the battle record.
@@ -28,12 +45,12 @@ namespace Siltline
                     if (team.Stats.Human)
                         foreach (var p in team.People)
                         {
+                            if (dead.Contains(p.Key)) continue;
                             bool fell=p.Health==Condition.Dead;
                             roll.Add((p.Name,fell?"Fell":team.Surrendered?"Missing":"Back",team.Call,fell));
                         }
                 return;
             }
-            var seen=new HashSet<VeteranRoster.Veteran>();
             void Add(VeteranRoster.Veteran v,string state)
             {
                 if (!seen.Add(v)) return;
@@ -58,9 +75,9 @@ namespace Siltline
             var log=Game.BattleEvents;
             var eligible=log.Where(e=>e.Actor.Side==Game.Viewer && BattleReport.Deed(Game,e) &&
                 Profile.Roster[(int)e.Actor.Role.Value].Human).ToArray();
-            var turn=report.Turn<0 ? default : report.Handovers[report.Turn];
-            bool Nearby(BattleEvent e) => report.Turn>=0 && Mathf.Abs(e.Tick-turn.Tick)<=60*Production.TicksPerSecond &&
-                (e.At-turn.At).sqrMagnitude<=Town.SearchRadius*Town.SearchRadius;
+            var turn=report.Turned;
+            bool Nearby(BattleEvent e) => turn is { } t && Mathf.Abs(e.Tick-t.tick)<=60*Production.TicksPerSecond &&
+                (e.At-t.at).sqrMagnitude<=Town.SearchRadius*Town.SearchRadius;
             bool Add(BattleEvent e)
             {
                 var actor=e.Actor;
@@ -97,7 +114,7 @@ namespace Siltline
                 bool hot=MenuHit(tile,Action.FilmClip,~i,Join(name," · ",deed));
                 if (hot) Paint(tile,fieldHover);
                 float y=tile.center.y,x=tile.x+size+Gap,room=tile.xMax-x-Gap;
-                SoldierPicture(new Rect(tile.x,y-size/2,size,size),e.Actor.Equipment,e.Actor.Key,e.Actor.Role,e.Actor.Slot,true);
+                SoldierPicture(new Rect(tile.x,y-size/2,size,size),e.Actor.Equipment,(play.Film?.Record ?? Game).BattleEvents.Face(e.Actor.Key),e.Actor.Role,e.Actor.Slot,true);
                 Sign("play",new Vector2(x+Cell(Signs.Small)/2,y-dy),Signs.Small,paper);
                 Text(Join(Moment(e.Tick),fell ? "  ·  FALLEN" : ""),x+Cell(Signs.Small)+Gap,y-dy,Letters.Small,plain,Type.Heavy);
                 Text(name,x,y,small ? Letters.Body : Letters.Head,white,Type.Heavy,max:room);
@@ -109,18 +126,30 @@ namespace Siltline
         {
             float pitch=ControlHeight*unit;
             int lines=Mathf.Clamp((int)((h-2*Edge-2*DeskPad)/pitch)-2,1,12);
-            int start=Mathf.Min(ReportPage-1,(roll.Count-1)/lines)*lines;
+            int fallen=fallenRows.Count,count=fallen+roll.Count;
+            int start=Mathf.Min(ReportPage-1,(count-1)/lines)*lines;
             var panel=new Rect(Edge,Edge,Mathf.Min(w-2*Edge,960*unit),(lines+2)*pitch+2*DeskPad);
             Plate(panel,desk,rim);
             var line=new Rect(panel.x+DeskPad,panel.y+DeskPad,panel.width-2*DeskPad,pitch);
             Text("Full roll",line.x,line.center.y,Letters.Head,white,Type.Heavy);
             Text(play.Veterans?.Summary ?? "This battle",line.xMax,line.center.y,Letters.Body,paper,align:Align.Right);
-            for (int i=start;i<Mathf.Min(roll.Count,start+lines);i++)
+            float status=Points(184,152);
+            for (int i=start;i<Mathf.Min(count,start+lines);i++)
             {
-                var entry=roll[i];
                 line.y+=pitch;
                 Block(line.x,line.y,line.width,Hairline,fieldRule);
-                float status=Points(184,152);
+                if (i<fallen)
+                {
+                    var (story,help)=fallenRows[i];
+                    var e=report.Fallen[i].entry;
+                    var man=e.Victim;
+                    if (MenuHit(line,Action.FilmClip,~(deeds.Count+i),help)) Paint(line,fieldHover);
+                    SoldierPicture(new Rect(line.x,line.y+1,pitch-2,pitch-2),man.Equipment,man.Key,man.Role,man.Slot,true);
+                    Text(story,line.x+pitch+Gap,line.center.y,Letters.Body,white,max:line.width-pitch-status-2*Gap);
+                    Text(Join("Fell ",Moment(e.Tick)),line.xMax,line.center.y,Letters.Body,paper,align:Align.Right,max:status);
+                    continue;
+                }
+                var entry=roll[i-fallen];
                 Text(entry.story,line.x,line.center.y,Letters.Body,white,max:line.width-status-Gap);
                 Text(entry.state,line.xMax,line.center.y,Letters.Body,entry.fell?muted:paper,align:Align.Right,max:status);
                 Hitbox(line,Action.Block,entry.story);
@@ -131,7 +160,7 @@ namespace Siltline
             line.x+=line.width+Gap;
             Button(line,"Back to report",Action.ReportPage,true);
             line.x+=line.width+Gap;
-            Button(line,"Next",start+lines>=roll.Count?Action.Block:Action.ReportPage,id:ReportPage+1);
+            Button(line,"Next",start+lines>=count?Action.Block:Action.ReportPage,id:ReportPage+1);
         }
 
         void VeteranHint(Group group)

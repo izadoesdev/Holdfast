@@ -1343,7 +1343,7 @@ namespace Siltline
                 for (int i=force.Works.Count-1;i>=0;--i)
                 {
                     var job=force.Works[i];
-                    if (job.Building==b && !b.AcceptsWork(job.Type)) Cancel(job);
+                    if (job.Building==b && !b.AcceptsWork(job.Type)) Cancel(job,why:b.Collapsed ? "building lost" : "building already in use");
                 }
         }
 
@@ -1529,12 +1529,12 @@ namespace Siltline
 
         public bool Garrison(Group g,Structure b) => GarrisonOrder(g,b)==null;
 
-        internal string GarrisonOrder(Group g,Structure b)
+        internal string GarrisonOrder(Group g,Structure b,Vector2 toward=default)
         {
             if (!Registered(g) || !g.Stats.Human) return "Select infantry first";
             if (UnitError(g,aboard:true) is string error) return error;
             if (b is not { Holdable:true }) return "This building can't be used";
-            HoldPosition(Team(g),b);
+            HoldPosition(Team(g),b,toward:toward.normalized);
             return null;
         }
 
@@ -1630,7 +1630,7 @@ namespace Siltline
             NextCheck=Mathf.Min(NextCheck,tick+1);
         }
         internal int Relief => relief;
-        internal bool CrossingDoor => Inside && (exiting ? !Underway || course[step]<=0 : relief<0 && behind<0);
+        internal bool CrossingDoor => Inside && (exiting ? Underway ? course[step]<=0 : !BySill : relief<0 && behind<0);
         internal string IndoorPosition => !Inside ? null : exiting || leaving ? "Leaving" :
             behind<0 ? "Entering" : Underway && Building.StopAt(course[step]).y!=Lift ? "Stairs" :
             Building.Collapsed ? "Ground" : Lift>=Building.RoofLevel ? "Roof" : Lift>=Building.Pitch ? "Upstairs" :
@@ -1709,21 +1709,39 @@ namespace Siltline
             else if (!BeginRound(safe,regardless:held>Urgency)) ++held;
         }
 
-        public bool Hold(Battlefield map, Structure building, int number)
+        public bool Hold(Battlefield map, Structure building, int number, bool turned=false)
         {
             if (number < LastOrder || !building.Holdable) return false;
             LastOrder = number;
             localHome=null;
-            if (!Mobile && !Inside) return false;
+            // Who lies dead on a floor takes no order: it would send him looking for another window.
+            if (!Mobile && (!Inside || Health==Condition.Dead)) return false;
             Goal = building.Door;
             if (Inside)
             {
-                if (Building == building) StayInside();
-                else { after = building; Exit(); }
+                if (Building != building) { after = building; Exit(); }
+                else
+                {
+                    StayInside();
+                    if (turned) WatchAnew(map);
+                }
                 return true;
             }
+            if (turned && Building==building) YieldReservation();
             Claim(map,building);
             return ApproachPost(map,int.MaxValue);
+        }
+
+        // Told another way to watch, he goes to the window that is worth more now. It is an order, so Hold Fire doesn't keep
+        // him where he is. Whoever is busy just now moves over later, on his watch.
+        void WatchAnew(Battlefield map)
+        {
+            int tick=map.Routes.Game?.Ticks ?? 0;
+            nextWatch=tick;
+            if (!AtPost || !Mobile || leaving || Helper!=null || Team.Work!=null || Building.Serves(this) ||
+                !HandsFree(tick) || !CanChangeWatch(tick)) return;
+            var (best,gain)=Building.Improves(this,map);
+            if (gain>=Structure.Settled) BeginRound(best);
         }
 
         // Where he had gone to ground by himself he doesn't stay behind.
@@ -1838,6 +1856,7 @@ namespace Siltline
                 Abandon();
                 return false;
             }
+            if (Health==Condition.Dead) return true;
             if ((at-Position).sqrMagnitude < .01f && !Raiding) StayInside();
             else { after = null; Exit(); }
             return true;
@@ -1863,7 +1882,8 @@ namespace Siltline
         }
 
         // Back the way he came in, down the stairs and out through the door. Nobody walks into a fight for the
-        // door or into people coming up the same stairs. He stays of use where he is until they are through.
+        // door or into people coming up the same stairs. Told to leave then, he goes over the sill of a back window if
+        // there is one. Otherwise he stays of use where he is until they are through.
         void Exit(bool forced=false)
         {
             displaced=forced;
@@ -1875,8 +1895,10 @@ namespace Siltline
             bool deck=Building.LeavesByRoof(this);
             int rope=deck ? Building.RopePost(this) : -1;
             if (deck && rope<0) { leaving=true; return; }
-            route=route[..(deck ? Toward(route,Building.Mark(rope)) : Out(route))];
-            leaving=!(forced && held>Urgency || (forced || !Building.Contested || Post<0) && WayClear(route));
+            int sill=!forced && !deck && Team.Garrison!=Building && Health==Condition.Fit && !Pinned && Building.Besieged(Team.Side) &&
+                Building.Raid.Inside==0 && !Building.OutFront(Goal) ? Building.BackWindow(Mathf.Max(0,At),out _) : -1;
+            route=route[..(deck || sill>=0 ? Toward(route,Building.Mark(deck ? rope : sill)) : Out(route))];
+            leaving=!(forced && held>Urgency || (forced || sill>=0 || !Building.Contested || Post<0) && WayClear(route));
             if (leaving) return;
             relief=-1;
             held=0;
@@ -2157,7 +2179,7 @@ namespace Siltline
             // He stays on the place he answers fire from while he ducks, reloads or is pinned between two bursts.
             var at=Target==null && !DirectedTarget.HasValue && !Team.SuppressArea.HasValue && AnswerLine ? Team.Answer.Fire?.at ?? report?.point : report?.point;
             Vector2 toward=Target!=null && tick<LookUntil ? LookFacing :
-                at is Vector2 point && Building.Faces(Post,point) ? point-ContactPoint(point) : Vector2.zero;
+                at is Vector2 point && Building.Faces(Post,point) ? point-ContactPoint(point) : Team.Watches(Building);
             bool ahead=Vector2.Dot(toward,outward)>0;
             // Eyes and head do the looking. The body comes round for what the rifle no longer reaches from here, and then all
             // the way. Once it has been quiet he squares up to the window again.
@@ -2177,7 +2199,8 @@ namespace Siltline
         // His eyes go from corner to corner while his body stays where it is. For the picture only.
         internal Vector3 LookRound(int tick)
         {
-            if (Pinned || LastWord(tick).HasValue || UnderFire(tick)) return default;
+            // Nor does he look round where he was told which way to watch and his window looks that way.
+            if (Pinned || LastWord(tick).HasValue || UnderFire(tick) || Vector2.Dot(Building.Facing(Post),Team.Watches(Building))>0) return default;
             int glance=(tick+ScanTurn*37)/(60+ScanTurn*7%41);
             return Rotate(Building.Facing(Post),(glance&1)==0 ? 0 : ((glance&2)==0 ? -1 : 1)*(23+(ScanTurn+glance*7)%20)).World(0);
         }
@@ -2227,7 +2250,7 @@ namespace Siltline
                 Team.LastOrder!=reliefOrder || Building.Holders[relief]!=null || !Building.SafePost(relief) ||
                 Building.Shelled(this,relief)))) Return();
             if (exiting && after==Building) Return();
-            else if (exiting && !displaced && Building.Contested && Building.SafePost(Post))
+            else if (exiting && !displaced && !BySill && Building.Contested && Building.SafePost(Post))
             {
                 // The way out leads into that fight. Back to his window until it is decided.
                 var next=after;
@@ -2245,6 +2268,7 @@ namespace Siltline
             else if (resumeAfterAid) Return();
             // Done with his comrade, he waits beside him until the way out or back to his window is clear.
             if (resumeAfterAid && !exiting) { gait=0; Velocity=Vector2.zero; return; }
+            if (!Underway && BySill) { ClimbOut(map,tick); return; }
             if (Underway)
             {
                 if (!Walk(tick,out bool landing)) return;
@@ -2259,14 +2283,15 @@ namespace Siltline
                 }
                 if (turning) { TurnOff(map,tick); return; }
                 // Fired at on the way in, he takes the first window that looks out on the gun, if they have an answer to it. His own
-                // place can wait.
-                if (Underway && Duty==Duty.Moving && !Pinned && !Team.RunsFromArmour && !ServesLauncher && FreeToShift && !DirectedTarget.HasValue &&
+                // place can wait. On the way out he goes on: turned back, he stayed in the house and its order was lost.
+                if (Underway && !exiting && Duty==Duty.Moving && !Pinned && !Team.RunsFromArmour && !ServesLauncher && FreeToShift && !DirectedTarget.HasValue &&
                     !Team.SuppressArea.HasValue && Shooter(tick) is Vector2 enemy && Building.First(this,enemy) is >=0 and int window) BeginRound(window,forGood:true);
                 if (Underway) return;
                 if (exiting)
                 {
                     if (behind==Structure.Street) ClearingDoor=Building;
-                    FinishExit(map,tick,displaced);
+                    if (BySill) ClimbOut(map,tick);
+                    else FinishExit(map,tick,displaced);
                     return;
                 }
                 // A long climb is not time spent on watch.
@@ -2321,6 +2346,42 @@ namespace Siltline
             Span<int> route=stackalloc int[Building.LongestCourse];
             SetOut(route[..Toward(route,Building.Mark(Post))]);
             if (!Building.SafePost(Post)) TakeRefuge();
+        }
+
+        // Over the sill, one man after the other.
+        void ClimbOut(Battlefield map,int tick)
+        {
+            gait=0;
+            Velocity=Vector2.zero;
+            int post=Building.BackWindow(At,out var way);
+            // The window is gone, or he can't get over it any more: back to his own, and out by the door when its turn comes.
+            if (post<0 || Building.Mark(post)!=At || Health!=Condition.Fit || Building.OutFront(Goal))
+            {
+                var next=after;
+                Return();
+                after=next;
+                leaving=!exiting;
+                return;
+            }
+            if (Pinned) return;
+            foreach (var mate in Team.People)
+                if (mate.Climbing && mate.WallLink.Wall?.Id==Building.SillId(post)) return;
+            var sill=Building.SillWall(post);
+            WallLink=new(sill,Position,way.foot);
+            ClimbStart=tick;
+            ClimbTicks=ClimbTime(sill.Material,false);
+            var over=(way.foot-Position).normalized;
+            FinishExit(map,tick,displaced);
+            Facing=over;
+            Stance=Stance.Stand;
+            Exposed=true;
+        }
+
+        // He stays on the floor where he fell, and his window is free for the living. So is the one he was on his way to.
+        internal void LieStill()
+        {
+            Building.Release(this,Post);
+            Post=relief=reliefOrder=-1;
         }
 
         // Retire only the old firing gesture. The round and its timing survive ejection.

@@ -252,11 +252,12 @@ namespace Siltline
         {
             string system=Environment.GetFolderPath(Environment.SpecialFolder.System);
             using var self=System.Diagnostics.Process.GetCurrentProcess();
+            // Stock Windows runs no script file. This lets the one bundled here run, unless a Group Policy forbids it.
             var start=new System.Diagnostics.ProcessStartInfo
             {
                 FileName=Path.Combine(system,"WindowsPowerShell","v1.0","powershell.exe"),
                 UseShellExecute=false, CreateNoWindow=true, WorkingDirectory=folder,
-                ArgumentList={"-NoLogo","-NoProfile","-NonInteractive","-File",
+                ArgumentList={"-NoLogo","-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",
                     Path.Combine(Application.streamingAssetsPath,"InstallWindows.ps1"),
                     stage,folder,update.ArchivePath,update.Sha256,update.Version,self.Id.ToString(),update.ArchiveFormat}
             };

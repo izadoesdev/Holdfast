@@ -50,7 +50,9 @@ namespace Siltline
             var lead=crew.Leader;
             if (EngineeringContact(lead) || lead.InCare)
             {
-                if (!crew.WorkPaused && !crew.PauseOrder(OffWork(lead),Ticks,after:OrderPause.Supplies)) return false;
+                // Contact on the crew itself counts before whatever else it was waiting for.
+                var waits=crew.PausedFor==OrderPause.VehicleBusy ? OrderPause.VehicleBusy : OrderPause.Supplies;
+                if (!crew.WorkPaused && !crew.PauseOrder(OffWork(lead),Ticks,after:waits)) return false;
                 if (lead.Duty==Duty.Working) lead.Duty=Duty.Waiting;
                 return true;
             }
@@ -202,7 +204,7 @@ namespace Siltline
             string Refusal(Group unit,Vector2 at,bool clearance=false)
             {
                 if (!game.Able(unit) || !unit.Stats.FieldRepairs && !(clearance && unit.Role==Role.Line))
-                    return clearance ? "Select engineers, riflemen or an excavator" : "Select engineers or an excavator";
+                    return clearance ? "Select engineers, riflemen or a digger" : "Select engineers or a digger";
                 if (!game.Map.Size.Inside(at)) return "Choose a point on the field";
                 return null;
             }
@@ -277,8 +279,12 @@ namespace Siltline
                 if (target==null || !game.Able(target,allowDisabled:true)) return NoVehicle;
                 var vehicle=game.Team(target);
                 if (vehicle.Leader.RepairPoints<=0) return "Hull undamaged";
-                if (Working(target) || vehicle.AwaitingOrder(target) || vehicle.InboundOrder ||
-                    !Repairable(vehicle)) return UnderFire;
+                foreach (var work in Jobs)
+                    if (work.Vehicle==target) return Tended;
+                // A digger at its own work has to leave it first.
+                if (Working(target) || vehicle.AwaitingOrder(target) || vehicle.InboundOrder || vehicle.Work!=null || vehicle.Leader.Airborne ||
+                    vehicle.Leader.TurningHull || !Parked(vehicle)) return Rolling;
+                if (!game.RepairReady(vehicle)) return UnderFire;
                 if (Beginning(unit,vehicle.Position,hull:vehicle.Leader) is string reach) return reach;
                 int price=vehicle.RepairCost;
                 if (apply) Begin(unit,new FieldWork { Vehicle=target,VehicleOrder=target.Issued,
@@ -460,16 +466,32 @@ namespace Siltline
                     else if (vehicle==null)
                         result=OrderCheck.Cost(crew.Company,work.Price).Error ?? OutOfReach(crew,work.At,work.Rubble);
                     else if (vehicle.Leader.RepairPoints==0) result="Hull repaired";
-                    else if (vehicle.LastReceived!=work.VehicleOrder || !Repairable(vehicle))
+                    else if (vehicle.LastReceived!=work.VehicleOrder || vehicle.Wiped || vehicle.Isolated || !vehicle.Leader.Mobile ||
+                        DistanceSquared(vehicle.Position,work.At)>Production.VehicleRadius*Production.VehicleRadius)
                         result="The vehicle drove off or can't be repaired";
+                    else if (!Repairable(vehicle))
+                    {
+                        // The job waits. Uncounted, it doesn't stop the hull backing out of the fire.
+                        work.Elapsed=0;
+                        if (onFoot)
+                        {
+                            foreach (var p in crew.People)
+                                if (p.RepairPoint.HasValue) p.LeaveRepair(work.Order);
+                            if (game.WaitForWork(crew)) continue;
+                        }
+                        else if (lead.Duty==Duty.Working) lead.Duty=Duty.Waiting;
+                        crew.PauseOrder(OrderPause.VehicleBusy,game.Ticks,after:OrderPause.Supplies);
+                        continue;
+                    }
                     else if (crew.Company.Supplies<work.Price)
                     {
-                        crew.PauseOrder(OrderPause.Supplies,game.Ticks);
+                        crew.PauseOrder(OrderPause.Supplies,game.Ticks,after:OrderPause.VehicleBusy);
                         continue;
                     }
                     else
                     {
                         crew.ResumeOrder(OrderPause.Supplies,game.Ticks);
+                        crew.ResumeOrder(OrderPause.VehicleBusy,game.Ticks);
                         result=onFoot ? WorkAtHull(crew,vehicle,work) : OutOfReach(crew,work.At,hull:vehicle.Leader);
                     }
 

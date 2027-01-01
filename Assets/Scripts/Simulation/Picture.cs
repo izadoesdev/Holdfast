@@ -265,7 +265,12 @@ namespace Siltline
             }
 
             // Our people were hit round here, and whoever did it has probably not left.
-            internal bool Bled(Vector2 at) => Scars.Exists(scar=>scar.CloseTo(at,Now));
+            internal bool Bled(Vector2 at)
+            {
+                foreach (var scar in Scars)
+                    if (scar.CloseTo(at,Now)) return true;
+                return false;
+            }
 
             internal float Danger(Vector2 p,bool againstArmour=false)
             {

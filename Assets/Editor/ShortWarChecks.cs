@@ -97,7 +97,12 @@ namespace Siltline.Editor
                 Require(war.RecordResult(last,lastRoll),"final result lost");
                 war=new ShortWar(path);
                 Require(war.Finished && !war.Active && war.Won(2) && !war.Won(1) && !war.Won(0) &&
-                    war.Abandon() && !File.Exists(path) && !war.Active,"final comeback or abandon failed");
+                    war.Abandon() && !File.Exists(path) && !File.Exists(path+".bak") && !war.Active,"final comeback or abandon failed");
+                Require(war.Start(rules,17) && war.Start(rules,18),"cannot start over");
+                File.WriteAllText(path,"");
+                war=new ShortWar(path);
+                Require(war.Active && war.Seed==17 && war.Problem!=null && war.Abandon() && !new ShortWar(path).Active,
+                    "a damaged war did not come back from the copy before it");
                 ChosenYard(path,rules);
                 return name+" lost Fallujah after winning twice. Custom yard survived. "+Lessons(path,rules);
             }
@@ -164,8 +169,24 @@ namespace Siltline.Editor
             loaded.Flush();
             Require(loaded.Open?.War!=null,"film lost the opening");
             var replay=new BattleReplay(loaded.Open,tick);
-            Require(replay.Rebuild(game.Map.Layout) && replay.Match.StateHash()==state,
+            // A continued war battle records its result only if rules and seed come back as they were.
+            Require(replay.Rebuild(game.Map.Layout) && replay.Match.StateHash()==state &&
+                replay.Match.Rules.Equals(game.Rules) && replay.Match.MatchSeed==game.MatchSeed,
                 "the film changed the opening");
+            File.WriteAllText(path,"damaged");
+            var lost=new BattleFile(path,desk);
+            lost.Flush();
+            Require(lost.Open==null && lost.Problem!=null && !File.Exists(path),"a damaged save went without a word");
+            string folder=path+".away";
+            var unwritten=new BattleFile(Path.Combine(folder,"battle.silt"),desk);
+            unwritten.Write(save);
+            unwritten.Flush();
+            Require(unwritten.Failed && unwritten.Problem==BattleFile.Unwritten,"a failed save went without a word");
+            Directory.CreateDirectory(folder);
+            unwritten.Write(save);
+            unwritten.Flush();
+            Require(!unwritten.Failed && unwritten.Problem==null,"a later good save kept the warning");
+            Directory.Delete(folder,true);
         }
 
         static void CheckTown(Skirmish game)

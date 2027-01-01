@@ -42,12 +42,21 @@ namespace Siltline
         internal int Held(int side) => Live.Held(side);
 
         internal int FriendlyGround { get; private set; }
+        internal int EnemyGround { get; private set; }
+
+        // Why one block is no longer enough, for the call and the label: the enemy, or else a way in nobody covers.
+        internal string SecondBlockReason(int side) =>
+            ((FriendlyGround|EnemyGround)&(1<<MatchRules.IndexOf(side)))==0 ? "open approach" : "enemy near";
 
         internal void Survey(ControlHistory[] armies)
         {
-            FriendlyGround=0;
+            FriendlyGround=EnemyGround=0;
             for (int i=0;i<armies.Length;i++)
-                if (Surrounded(armies[i])) FriendlyGround|=1<<MatchRules.IndexOf(layout.Alliance(MatchRules.SideAt(i)));
+            {
+                int bit=1<<MatchRules.IndexOf(layout.Alliance(MatchRules.SideAt(i)));
+                if (Surrounded(armies[i])) FriendlyGround|=bit;
+                if (Disputed(armies[i])) EnemyGround|=bit;
+            }
         }
 
         internal int RequiredBlocks(int side,int forecast=-1) => Live.Required(side,forecast);

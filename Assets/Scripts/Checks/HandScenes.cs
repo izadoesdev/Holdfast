@@ -96,6 +96,7 @@ namespace Siltline
             //   press, press right         down and held, release lets go. drag <place> [seconds] is to with the button held
             //   key Shift+F                one stroke. order FieldPick Smoke strokes the key this order has in the settings
             //   wheel -3 [seconds]         notches
+            //   turn .25 -.05 [seconds]    at the wheel: the mouse goes that far, in widths of the picture. keep W D holds keys down until the next keep
             //   look 612 498 [60] [1.5]    the view glides there. look <squad> [60] [1.5] goes to a squad, follow <squad> 6 [60] stays with it
             //   hold LeftArrow .8          a key kept down that long
             //   wait 1.2                   say <words> puts a line under the film for whoever watches it, say alone takes it away
@@ -109,6 +110,8 @@ namespace Siltline
                 readonly System.IO.StreamWriter table;
                 Vector2 spot;
                 float wheel;
+                Vector2 slide;
+                Key[] kept=Array.Empty<Key>();
                 bool left,right;
                 Key[] held=Array.Empty<Key>();
                 string stroke="", line="";
@@ -141,9 +144,10 @@ namespace Siltline
                 {
                     picture=i;
                     wheel=0;
+                    slide=default;
                     steps.MoveNext();
-                    Point(spot,wheel,left,false,right);
-                    SendKeys(held);
+                    Point(spot,wheel,left,false,right,slide);
+                    SendKeys(held.Concat(kept).ToArray());
                     string Cell(float v) => v.ToString("F1",System.Globalization.CultureInfo.InvariantCulture);
                     table.WriteLine(string.Join("\t",i,Cell(spot.x),Cell(lens.pixelHeight-spot.y),left ? 1 : 0,right ? 1 : 0,stroke,line));
                 }
@@ -193,6 +197,8 @@ namespace Siltline
                             var key=field.Prefs.Keys.Physical(action,id);
                             return field.Prefs.Keys.Shifted(action,id) ? Stroke(new[]{Key.LeftShift,key},"Shift "+key) : Stroke(new[]{key},key.ToString());
                         }
+                        case "turn": return Slide(new Vector2(Number(word[1]),Number(word[2]))*lens.pixelWidth,word.Length>3 ? Number(word[3]) : .5f);
+                        case "keep": kept=word[1..].Select(Named).ToArray(); return Wait(1/30f);
                         case "wheel": return Roll(Number(word[1]),word.Length>2 ? Number(word[2]) : .4f);
                         case "look": case "follow": return Turn(word);
                         default: throw new InvalidOperationException($"{film.name}: the hand knows no {word[0]}");
@@ -247,6 +253,16 @@ namespace Siltline
                     (held,stroke)=(new[]{key},key.ToString().Replace("Arrow",""));
                     for (int n=Mathf.RoundToInt(seconds*30);n>0;n--) yield return null;
                     (held,stroke)=(Array.Empty<Key>(),"");
+                }
+
+                IEnumerator Slide(Vector2 way,float seconds)
+                {
+                    int count=Mathf.Max(1,Mathf.RoundToInt(seconds*30));
+                    for (int i=1;i<=count;i++)
+                    {
+                        slide=way*(Mathf.SmoothStep(0,1,i/(float)count)-Mathf.SmoothStep(0,1,(i-1)/(float)count));
+                        yield return null;
+                    }
                 }
 
                 IEnumerator Roll(float notches,float seconds)

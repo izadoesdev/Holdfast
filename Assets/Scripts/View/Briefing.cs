@@ -41,7 +41,8 @@ namespace Siltline
         // One control on a page is lit: the one Enter presses. The others are steel.
         void Button(Rect box,string text,Action action,bool emphasis=false,int id=0,string key=null)
         {
-            if ((play.Menu is Panel.Setup or Panel.Lan or Panel.Report or Panel.War or Panel.Army or Panel.Guide) && menuKey!=default)
+            if ((play.Menu is Panel.Setup or Panel.Lan or Panel.Report or Panel.War or Panel.Army or Panel.Guide or Panel.Leave or Panel.Confirm or Panel.GiveUp) &&
+                menuKey!=default)
                 emphasis=(action,id)==menuKey;
             if (!emphasis && key=="Enter") key=null;
             bool dead=action==Action.Block, hot=!dead && MenuHit(box,action,id,key==null ? null : text,key);
@@ -181,21 +182,29 @@ namespace Siltline
                 case Panel.Report: AfterAction(); break;
                 default: Question(); break;
             }
-            if (play.Menu is Panel.Setup or Panel.Lan or Panel.Report or Panel.Guide or Panel.War or Panel.Army) ShowMenuKey();
+            if (play.Menu is Panel.Setup or Panel.Lan or Panel.Report or Panel.Guide or Panel.War or Panel.Army or Panel.Leave or Panel.Confirm or Panel.GiveUp)
+                ShowMenuKey();
             MenuHelp();
         }
+
+        WrappedLine stake;
 
         // Asked before something is lost. What it is about stays in sight around the plate.
         void Question()
         {
-            var ask=new Rect(w*.5f-DeskWidth*.5f,h*.5f-92,DeskWidth,184);
+            bool leave=play.Menu==Panel.Leave,beaten=play.Menu==Panel.Eliminated,giveUp=play.Menu==Panel.GiveUp;
+            bool lobby=leave && play.Lan.Hosting && !play.Lan.Active;
+            // What is at stake is never cut: it takes a second line, and the plate grows by it.
+            var (first,second)=stake.Fit(this,beaten?"Your people are going home." : lobby?"Everyone in it is disconnected." :
+                leave && play.Lan.Active?(play.Lan.Hosting?"Leaving ends the battle for every player.":play.Lan.FriendGuest ? "If you quit Holdfast, you can’t rejoin this battle." : "You can rejoin at this address until you quit Holdfast.") :
+                giveUp ? "It counts as a defeat." : play.WarBattle && !leave ? "This battle will start over." : "Battle progress will be lost.",DeskWidth-2*DeskPad);
+            float more=second==null?0:ParagraphPitch(Letters.Body);
+            var ask=new Rect(w*.5f-DeskWidth*.5f,h*.5f-92-more*.5f,DeskWidth,184+more);
             Dusk(ask.center.x,ask.center.y,DeskWidth,260,.8f);
             PanelPlate(ask,desk);
-            bool leave=play.Menu==Panel.Leave,beaten=play.Menu==Panel.Eliminated;
-            Text(beaten?"HQ is lost for good":leave?"Leave the battle?":"Restart the battle?",ask.center.x,ask.y+38,Letters.Head,white,Type.Heavy,Align.Center);
-            Text(beaten?"Your people are going home." :
-                leave && play.Lan.Active?(play.Lan.Hosting?"Leaving ends the battle for every player.":play.Lan.FriendGuest ? "If you quit Holdfast, you can’t rejoin this battle." : "Play continues. Rejoin at the same LAN address.") :
-                play.WarBattle ? "This battle will start over." : "Battle progress will be lost.",ask.center.x,ask.y+72,Letters.Body,muted,align:Align.Center,max:ask.width-2*DeskPad);
+            Text(beaten?"HQ is lost for good":lobby?"Close the lobby?":leave?"Leave the battle?":giveUp?"Give up the battle?":"Restart the battle?",ask.center.x,ask.y+38,Letters.Head,white,Type.Heavy,Align.Center);
+            Text(first,ask.center.x,ask.y+72,Letters.Body,muted,align:Align.Center,max:ask.width-2*DeskPad);
+            if (second!=null) Text(second,ask.center.x,ask.y+72+more,Letters.Body,muted,align:Align.Center,max:ask.width-2*DeskPad);
             float half=(ask.width-2*DeskPad-Gap)*.5f;
             var no=new Rect(ask.x+DeskPad,ask.yMax-DeskPad-PlayHeight,half,PlayHeight);
             var yes=new Rect(no.xMax+Gap,no.y,half,PlayHeight);
@@ -207,7 +216,7 @@ namespace Siltline
                 return;
             }
             Button(no,"Cancel",Action.Back,key:"Esc");
-            Button(yes,leave?"Leave battle":"Restart",leave?Action.Main:Action.Confirm);
+            Button(yes,lobby?"Close lobby":leave?"Leave battle":giveUp?"Give up":"Restart",leave?Action.Main:giveUp?Action.GiveUp:Action.Confirm);
         }
 
         // Until the camp on the chosen land stands, the painted map of that land fills the screen.
@@ -323,6 +332,7 @@ namespace Siltline
             Action.Guide,Action.Options,Action.Quit,Action.WhatsNew},action=>action!=Action.Lan || LanLink.Supported);
         static readonly Action[] browserLinks={Action.Deploy,Action.Setup,Action.Training,Action.Guide,Action.Options,Action.WhatsNew};
         static readonly Action[] pauseLinks={Action.Back,Action.Options,Action.Guide,Action.ToggleHud,Action.Restart,Action.Leave};
+        static readonly Action[] concedeLinks={Action.Back,Action.Options,Action.Guide,Action.ToggleHud,Action.Restart,Action.GiveUp,Action.Leave};
         static readonly Action[] lanLinks={Action.Back,Action.Options,Action.Guide,Action.ToggleHud,Action.Leave};
         static readonly Action[] mainLinks=Application.platform==RuntimePlatform.WebGLPlayer ? browserLinks : titleLinks;
         static readonly Action[] firstLinks=mainLinks.Append(Action.Summaries).ToArray();
@@ -331,7 +341,7 @@ namespace Siltline
         Action[] MenuLinks => play.Menu==Panel.Main
             ? play.HasLastBattle ? play.Prefs.OffersSummaries ? firstReplayLinks : replayLinks
                 : play.Prefs.OffersSummaries ? firstLinks : mainLinks
-            : play.Lan.Active ? lanLinks : pauseLinks;
+            : play.Lan.Active ? lanLinks : play.CanGiveUp ? concedeLinks : pauseLinks;
         internal int MenuFocus;
         bool UpdateWaits => play.Updates.State is DesktopUpdate.Phase.Available or DesktopUpdate.Phase.Downloading or DesktopUpdate.Phase.Ready;
         // A battle that waits takes the place of a new one, an update that waits the place of the news. Leaving asks
@@ -568,6 +578,7 @@ namespace Siltline
                     Action.Guide=>("guide","Field guide"),
                     Action.Options=>("settings","Settings"),
                     Action.Restart=>("restart","Restart"),
+                    Action.GiveUp=>("flag","Give up"),
                     Action.ToggleHud=>("eye","Hide interface"),
                     Action.Quit=>("quit","Quit"),
                     Action.Main=>("quit","Save and leave"),
@@ -603,22 +614,22 @@ namespace Siltline
 
         static readonly (string topic,int picture,string title,string first,string second,string third)[] news =
         {
-            ("Highlights",Blueprint.Of(Works.Outpost).Picture,"Three new maps and a fourth army",
-                "Fight in Foundry, Rimewater and Fallujah as well as Red Salt.",
-                "China joins the U.S., Russia and the Rebels.",
-                "The playground lets you set up any battle for free."),
+            ("Highlights",Blueprint.Of(Works.Outpost).Picture,"Clearer orders and a smarter enemy",
+                "Aim a move to see the way, in red where the enemy can fire.",
+                "Enemy commanders bring an army of their own.",
+                "Hedges hide soldiers, and crews and veterans have names."),
             ("Helicopters",Picture(Role.Apache),"Fly in and fly out",
                 "Build a helipad, then buy an attack or a transport helicopter.",
                 "Right-click a squad to pick it up anywhere in the field.",
                 "Fly along with an attack helicopter and fire its gun yourself."),
-            ("Rebels",Picture(Profile.FieldBus),"Play as the Rebels",
-                "You can choose them in solo and LAN battles.",
-                "Support has a command bus and air support for them.",
-                "The bus carries squads. Parked, it speeds up your orders."),
-            ("Bases",Blueprint.Of(Works.ForwardBase).Picture,"Taking and losing bases",
-                $"A combat squad takes an empty base in {Site.CaptureSeconds} seconds.",
-                "With twice as many soldiers as the defenders, it takes a minute.",
-                "You can't recruit while enemies are in your base."),
+            ("Driving",Picture(Role.Tank),"Drive and fire it yourself",
+                "Select an armed vehicle and press U to take the wheel.",
+                "The view is steadier, and your own smoke clears sooner.",
+                "Press U again to give it back to the crew."),
+            ("Replays",Blueprint.Of(Works.ForwardBase).Picture,"Fight on from any moment",
+                "Watch a finished solo battle from the report.",
+                "Choose Fight from here to take it over at that moment.",
+                "Click a fallen soldier on the roll to see how it happened."),
             ("LAN",Blueprint.Of(Works.Relay).Picture,"Co-op, split armies or free-for-all",
                 "Up to four players can share an army or each lead their own.",
                 "The host picks the armies. The computer plays the free ones.",
@@ -628,7 +639,7 @@ namespace Siltline
                 "You take a town, use a house, stop a tank and call supplies.",
                 "You can go back to any lesson in the field guide."),
             ("Building",Blueprint.Of(Works.Trench).Picture,"Dig a trench where you want it",
-                "Choose Trench and drag a line. Your excavator goes there and digs.",
+                "Choose Trench and drag a line. Your digger goes there and digs.",
                 "Right-click the line with infantry and they help.",
                 "Click its sign to find the diggers or to cancel."),
             ("Recruiting",Bust(Role.Line),"What to recruit first",
@@ -883,7 +894,7 @@ namespace Siltline
         static readonly string[] fairness=new string[System.Enum.GetValues(typeof(Difficulty)).Length];
         string FairLine(Difficulty rival) => fairness[(int)rival]??=string.Concat(
             "Each computer sees only what its soldiers report. On ",difficulties[(int)rival]," it gets ",
-            MatchRules.SupplyFraction(rival)==1 ? "the same units and supplies as you." : Share(MatchRules.SupplyFraction(rival))+" your units and supplies.");
+            MatchRules.SupplyFraction(rival)==1 ? "as much in units and supplies as you." : Share(MatchRules.SupplyFraction(rival))+" your units and supplies.");
 
         void BattleSetup()
         {
@@ -993,13 +1004,13 @@ namespace Siltline
             Text("OPENING",opening.x,opening.center.y,Letters.Small,plain);
             StartChoices(Row(.141f));
             var note=Row(.063f);
-            string advice=play.OpenBattle==null ? startHints[(int)play.StartChoice] :
+            string advice=play.OpenBattle==null || rules.Contest.Sandbox ? startHints[(int)play.StartChoice] :
                 Join("Deploying ends your open battle in ",Vale.Title(play.OpenBattle.Map),".");
             Text(advice,note.x,note.center.y,Letters.Small,paper,max:note.width);
             var settings=Row(.126f);
             Block(settings.x,settings.y,settings.width,Hairline,fieldRule);
-            float third=settings.width/3;
-            Rect Setting(int i)=>new(settings.x+i*third,settings.y,third,settings.height);
+            float quarter=settings.width/4;
+            Rect Setting(int i)=>new(settings.x+i*quarter,settings.y,quarter,settings.height);
             if (rules.Deadline>0) PickValue(Setting(0),"Minutes",Number(rules.Minutes),Action.Duration,DurationOptions(rules),rules.Minutes);
             else if (rules.Towns) PickValue(Setting(0),"Goal",Join(Number(rules.TownTarget)," pts"),Action.TownGoal,goalOptions,rules.TownPreset,rules.LastGoal);
             else PickValue(Setting(0),"Time",NoLimit,Action.Block,null,0,rules.Contest.Sandbox?"Until you stop":ConquestTime(rules));
@@ -1007,6 +1018,10 @@ namespace Siltline
             else if (play.StartChoice==BattleStart.LastStand) PickValue(Setting(1),"Supplies","0",Action.Block,null,0);
             else PickValue(Setting(1),"Supplies",Number(rules.Supplies),Action.Stock,stockOptions,rules.Supplies);
             PickValue(Setting(2),"Difficulty",difficulties[(int)rules.Rival],Action.Rival,levelsOfPlay,(int)rules.Rival,FairLine(rules.Rival));
+            // A storm opening has its weather already.
+            var skies=SkyNames(land.Land);
+            if (play.StartChoice==BattleStart.Storm) PickValue(Setting(3),"Weather",skies[(int)Sky.Foul],Action.Block,null,0);
+            else PickValue(Setting(3),"Weather",skies[(int)rules.Sky],Action.Weather,skyOptions,(int)rules.Sky);
             var go=Row(.114f);
             go.yMin+=4;
             if (MyArmy.Solo(rules))
@@ -1020,6 +1035,9 @@ namespace Siltline
         }
 
         static readonly int[] levelsOfPlay=Enumerable.Range(0,difficulties.Length).ToArray();
+        static readonly int[] skyOptions={(int)Sky.Drawn,(int)Sky.Clear,(int)Sky.Foul};
+        static readonly string[] dustSkies={"Random","Clear","Dust"}, fogSkies={"Random","Clear","Fog"};
+        static string[] SkyNames(Land land) => land.Desert ? dustSkies : fogSkies;
         void PickValue(Rect box,string name,string value,Action action,int[] choices,int selected,string help=null)
         {
             Text(Upper(name),box.center.x,box.y+box.height*.23f,Letters.Small,plain,align:Align.Center);
@@ -1030,7 +1048,8 @@ namespace Siltline
             {
                 var cell=new Rect(box.x+4+i*step,box.y,step,box.height);
                 int id=choices[i];
-                string option=action==Action.Rival ? difficulties[id] : Number(action==Action.TownGoal ? Town.GoalFor(id,play.Setup.Parties) : id);
+                string option=action==Action.Rival ? difficulties[id] : action==Action.Weather ? SkyNames(play.SelectedLayout.Land)[id] :
+                    Number(action==Action.TownGoal ? Town.GoalFor(id,play.Setup.Parties) : id);
                 bool hot=MenuHit(cell,action,id,help==null ? option : Join(option," · ",help));
                 Dot(new Vector2(cell.center.x,cell.y+box.height*.86f),id==selected ? 10 : hot ? 8 : 5,id==selected?friendlyMark:hot?white:muted);
             }
@@ -1092,7 +1111,7 @@ namespace Siltline
             bool wide=Length(goal,Letters.Body,Type.Heavy)>inner;
             string foot=LobbyStatus;
             float said=Paragraph(foot,0,0,inner,Letters.Body,default);
-            int rows=rules.AiMask==0 ? 4 : 5;
+            int rows=rules.AiMask==0 ? 5 : 6;
             float pitch=Mathf.Max(25,ParagraphPitch(Letters.Body));
             float copy=wide ? Paragraph(goal,0,0,inner,Letters.Body,default) : pitch+Paragraph(detail,0,0,inner,Letters.Body,default);
             float aim=Mathf.Max(71,copy+2*Gap);
@@ -1144,6 +1163,7 @@ namespace Siltline
                     StepRow(Row(),NoLimit,estimate,0,0,Action.Block);
                 }
                 StepRow(Row(),"Supplies",Number(rules.Supplies),stockOptions,rules.Supplies,Set(Action.Stock));
+                StepRow(Row(),"Weather",SkyNames(layout.Land)[(int)rules.Sky],skyOptions,(int)rules.Sky,Set(Action.Weather));
                 if (rules.AiMask!=0) StepRow(Row(),"Difficulty",difficulties[(int)rules.Rival],difficulties.Length,(int)rules.Rival,Set(Action.Rival));
                 SeatingRow(Row());
             }

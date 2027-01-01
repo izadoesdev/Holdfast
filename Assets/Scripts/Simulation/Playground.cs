@@ -50,9 +50,14 @@ namespace Siltline
             internal override (string,string) Story(Skirmish game,BattleReport report,Func<int,string> who,Func<int,string> at) => default;
         }
 
+        // What StartArmies was last given. A continued battle gets it back from its replay, for Restart.
+        internal BattleStart Started { get; private set; }
+
         // A solo opening is recorded before the first step, so a film or a reset gets the same units.
         internal void StartArmies(BattleStart start)
         {
+            Started=start;
+            if (start==BattleStart.Storm) SetWeather();
             foreach (var f in sides)
             {
                 if (start==BattleStart.Helicopters) Deploy(f,Role.Apache);

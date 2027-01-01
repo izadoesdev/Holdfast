@@ -17,6 +17,7 @@ namespace Siltline.Editor
             AutomaticPosts(flat);
             SharedTrench(flat);
             CoveredRoute(flat);
+            ShownWay(flat);
             OccupiedPost(false);
             OccupiedPost(true);
             LostPlace(flat);
@@ -34,7 +35,10 @@ namespace Siltline.Editor
             GroupCover(flat);
             RiflesAgainstCarrier(flat);
             DrawnFront();
+            RetreatStays();
             MountAndRoll();
+            RideRoundWater();
+            AskedRide();
             RideOut();
             BoxedIn();
             WayClearAgain();
@@ -53,6 +57,7 @@ namespace Siltline.Editor
             ReportedBehindBank();
             OneWayToShot();
             InterruptedMarch();
+            RestingWounded();
             GatherMarch();
             ArmorWait();
             Recovery(flat);
@@ -142,6 +147,64 @@ namespace Siltline.Editor
                 if (man.Position.x<mid.x && game.Map.AtBags(man.Position)) ++screened;
             }
             Require(screened>=4,"missed the narrow strip beside the click");
+        }
+
+        // The line there is less than half the road there, so only the road shows that riding is quicker.
+        static void RideRoundWater()
+        {
+            var game=new Skirmish(Vale.Load(District.Fallujah),new MatchRules(BattleMode.TownControl),3);
+            var (_,rifles)=game.Stage(1,Role.Line,new Vector2(216.2f,461.2f));
+            var (_,truck)=game.Stage(1,Role.Hauler,new Vector2(191.1f,477.5f));
+            var places=new System.Collections.Generic.List<MovePlace>();
+            game.MovePlaces(new[]{truck,rifles},new Vector2(572.5f,570.5f),Vector2.right,places);
+            game.PlanRides(places);
+            Require(places[1].Ride==places[0],"rifles walked the long way round with a truck beside them");
+        }
+
+        // Ordered alone, a squad takes the truck standing idle beside it. The truck stays where it let them out, and does not
+        // leave at all if they are told to run instead.
+        static void AskedRide()
+        {
+            foreach (bool run in new[]{false,true})
+            {
+                var game=CheckTerrain.Flat().Duel(seed:17);
+                var park=game.Map.Size.Center;
+                var goal=park+Vector2.right*300;
+                var (_,truck)=game.Stage(1,Role.Hauler,park);
+                var (squad,rifles)=game.Stage(1,Role.Line,park-Vector2.right*16);
+                game.Tick();
+                var places=new System.Collections.Generic.List<MovePlace>();
+                var lent=new System.Collections.Generic.List<MovePlace>();
+                var front=game.MovePlaces(new[]{rifles},goal,Vector2.right,places);
+                game.PlanRides(places,lent:lent);
+                Require(lent.Count==1 && lent[0].Unit==truck && places[0].Ride==lent[0],"the idle truck was not asked for a ride");
+                var drop=lent[0].TravelOrder(places,front,false);
+                drop.Value=1;
+                Require(LanStateChecks.Transfer(game,game,places[0].TravelOrder(places,front,false)).Apply(game).Ok &&
+                    LanStateChecks.Transfer(game,game,drop).Apply(game).Ok,"asked ride refused");
+                var parked=truck.Position;
+                if (run)
+                {
+                    Require(new BattleOrder(Request.Move,rifles,flag:true) { Point=goal }.Apply(game).Ok,"run refused");
+                    game.Wait(()=>false,20);
+                    Require((truck.Position-parked).magnitude<2 && squad.Carrier==null,"the asked truck drove off with nobody aboard");
+                }
+                else
+                {
+                    Require(game.Wait(()=>squad.Carrier==null && !squad.HasPassenger && Skirmish.At(squad.Position,places[0].Point),120),
+                        "the asked truck did not bring the squad");
+                    var stopped=truck.Position;
+                    game.Wait(()=>false,20);
+                    Require((truck.Position-stopped).magnitude<2 && (stopped-goal).magnitude<60,"the asked truck did not stay where it let them out");
+                    Require(game.CanHaul(truck),"the asked truck takes no supply orders afterwards");
+                }
+                Require(new BattleOrder(Request.Hold,truck).Apply(game).Ok && game.Wait(()=>truck.Holding,20),"hold refused");
+                var (_,others)=game.Stage(1,Role.Line,truck.Position-Vector2.right*16);
+                game.Tick();
+                game.MovePlaces(new[]{others},goal+Vector2.right*250,Vector2.right,places);
+                game.PlanRides(places,lent:lent);
+                Require(lent.Count==0 && places[0].Ride==null,"a truck told to hold was asked for a ride");
+            }
         }
 
         static void MountAndRoll()
@@ -282,6 +345,7 @@ namespace Siltline.Editor
             walker.Position=walker.Previous=walker.Goal=at;
             Set("closedStep",at+Vector2.right*.8f);
             Set("closedUntil",game.Ticks+400);
+            Set("retries",5);
             var goal=at+Vector2.right*20;
             int starts=0;
             bool walked=false;
@@ -293,6 +357,7 @@ namespace Siltline.Editor
                 walked=walker.Walking;
             }
             Require((walker.Position-goal).magnitude<=1 && starts==1,$"{(walker.Position-goal).magnitude:F1} m short after {starts} starts on a clear way");
+            Require(walker.Trace(game.Map.Routes).Contains("(retries 0)"),"old hold-ups still slow the next try: "+walker.Trace(game.Map.Routes));
         }
 
         // They march across the front of a squad that fires at them. Whoever wants to fire back stops for it. A slow step or a crawl
@@ -367,6 +432,33 @@ namespace Siltline.Editor
                     System.Linq.Enumerable.Any(p.Places,m=>m.CoverFront==front),"a squad left its stretch of wall");
                 Require(game.DirectedMove(p.Unit,p.Point,false,front,p.Escort)==null && p.Unit.Destination==p.Point,
                     "issued a different point than the one drawn");
+            }
+        }
+
+        // Pulled out of a fight, a squad shoots from where it gets to. It is not sent back up on its own for a better shot.
+        static void RetreatStays()
+        {
+            var land=Vale.Load(District.Foundry);
+            foreach (int seed in new[]{ 1,2,4 })
+            {
+                var game=land.Duel(seed:seed);
+                game.StageEncounter(seed);
+                var near=game.Map.Size.Center+new Vector2((seed%3-1)*60,(seed/3)*50-20);
+                Require(game.Map.Routes.NearestReachable(near,near,Travel.Foot,out var at,30),"no ground for the squad");
+                var squad=game.StageCheck(1,Role.AntiArmor,at);
+                Vector2 foe=default;
+                for (int i=0;i<96 && foe==default;i++)
+                {
+                    var toward=at+(Vector2)(Quaternion.Euler(0,0,i%24*15)*Vector2.right)*(80-i/24*15);
+                    if (game.Map.Size.Inside(toward) && game.Map.Routes.NearestReachable(toward,toward,Travel.Foot,out var open,6) &&
+                        game.Map.ClearSight(open,2,at,2,smoke:false)) foe=open;
+                }
+                game.StageCheck(-1,Role.Line,foe);
+                game.AdvanceSeconds(5);
+                var unit=game.Groups[squad.Id];
+                Require(new BattleOrder(Request.Withdraw,unit).Apply(game).Ok,"retreat refused");
+                int order=unit.Issued;
+                Require(!game.Wait(()=>unit.Issued!=order,120),$"walked off again after Retreat, start {seed}: {unit.Destination}");
             }
         }
 
@@ -1091,6 +1183,38 @@ namespace Siltline.Editor
                 s.PausedFor==OrderPause.None,"failed to finish the same run when armour cleared");
         }
 
+        // While a wounded man catches his breath the others are down on a knee and the card says why. Told to run, they get on.
+        static void RestingWounded()
+        {
+            foreach (bool run in new[]{false,true})
+            {
+                var game=CheckTerrain.Flat().Duel();
+                var goal=new Vector2(350,300);
+                var (s,g)=game.Stage(1,Role.Line,new Vector2(150,300));
+                game.Tick();
+                var hurt=s.People[3];
+                hurt.Wound(false);
+                hurt.Fatigue=.8f;
+                var fit=Array.FindAll(s.People,p=>p!=hurt);
+                Require(game.Move(g,goal,run) && game.AdvanceUntil(3600,()=>hurt.Duty==Duty.Resting),"the wounded man took no breather");
+                game.AdvanceTicks(10*Production.TicksPerSecond);
+                Require(hurt.Duty==Duty.Resting,"he got up too soon for this to show anything");
+                if (run)
+                {
+                    Require(game.AdvanceUntil(3600,()=>Array.FindAll(fit,p=>(p.Position-goal).sqrMagnitude<144).Length>=4 &&
+                        hurt.Duty==Duty.Resting),"told to run, they stood by him all the same");
+                    continue;
+                }
+                var at=Array.ConvertAll(fit,p=>p.Position);
+                game.AdvanceTicks(5*Production.TicksPerSecond);
+                for (int i=0;i<fit.Length;i++)
+                    Require((fit[i].Position-at[i]).sqrMagnitude<1 && fit[i].Stance==Stance.Crouch,
+                        $"slot {fit[i].Slot} did not wait on a knee: {fit[i].Stance} {at[i]} -> {fit[i].Position}");
+                Require(g.Activity=="Resting the wounded",$"the card does not say why they wait: {g.Activity}");
+                Require(game.Wait(()=>(s.Position-goal).sqrMagnitude<144,240),"they never went on");
+            }
+        }
+
         static void GatherMarch()
         {
             var flat=CheckTerrain.Flat();
@@ -1131,6 +1255,121 @@ namespace Siltline.Editor
                 Require(rear.UnderFire(game.Ticks) && rear.Walking && rear.LastOrder==order,
                     "an alert kept a fit straggler from rejoining the march");
             }
+            StrandedMarch();
+            RoundTheWall();
+            ShutWay();
+            Column();
+        }
+
+        // Four tanks sent with one click across a town drive there as a column. They stopped for one another, and whoever stood
+        // behind one that waited went round it by another street, so that all waited for him: 430 s and 1,700 m for a run of 270 m.
+        static void Column()
+        {
+            var game=Vale.Load(District.Fallujah).Duel();
+            game.StageEncounter(0);
+            foreach (var force in game.Armies)
+                foreach (var team in game.Teams(force.Side).Skip(1)) team.Safe=true;
+            Vector2 from=new Vector2(408.5f,965.5f), to=new Vector2(202.5f,784.34f);
+            var axis=(to-from).normalized;
+            var tanks=Enumerable.Range(0,4).Select(k=>
+            {
+                game.Map.Routes.NearestReachable(from,from+Vector2.Perpendicular(axis)*((k-1.5f)*9),Travel.Wheel,out var at,8);
+                var tank=game.StageCheck(1,Role.Tank,at);
+                tank.Leader.Facing=axis;
+                return tank;
+            }).ToArray();
+            game.Tick();
+            var places=new System.Collections.Generic.List<MovePlace>();
+            var front=game.MovePlaces(tanks.Select(t=>game.Desk(1).Units[t.Id]).ToArray(),to,default,places);
+            foreach (var place in places) Require(place.TravelOrder(places,front,false).Apply(game).Ok,"tank order refused");
+            var last=tanks.Select(t=>t.Position).ToArray();
+            var drove=new float[4];
+            var there=new bool[4];
+            Require(game.Wait(()=>{
+                for (int i=0;i<4;i++)
+                {
+                    drove[i]+=(tanks[i].Leader.Position-last[i]).magnitude;
+                    last[i]=tanks[i].Leader.Position;
+                    there[i]|=(last[i]-tanks[i].Destination).magnitude<8 && (tanks[i].Destination-to).magnitude<45;
+                }
+                return Array.TrueForAll(there,done=>done);
+            },260) && drove.Max()<550,"the four tanks didn't drive there together: "+string.Join(", ",drove.Select((d,i)=>$"{d:F0} m, there {there[i]}")));
+        }
+
+        // The way closes in front of a truck: it comes as near as the ground allows, says why and drives on once it opens.
+        static void ShutWay()
+        {
+            var game=CheckTerrain.Flat().Duel();
+            var routes=game.Map.Routes;
+            var s=game.StageCheck(1,Role.AFV,new Vector2(100,160));
+            game.Tick();
+            var g=game.Groups[s.Id];
+            var goal=new Vector2(330,160);
+            void Wall(bool open)
+            {
+                for (float y=0;y<game.Map.Height;y+=.8f) routes.Block(new Vector2(200,y),.8f,Travel.Wheel,open);
+            }
+            Require(game.Move(g,goal),"truck order refused");
+            game.AdvanceTicks(3*Production.TicksPerSecond);
+            Wall(false);
+            Require(game.Wait(()=>s.Position.x>160 && !s.Leader.Walking && g.Reply==OrderReply.Short,60),
+                $"it did not come up to the closed way: {s.Position} {g.Reply} {g.Feedback}");
+            Wall(true);
+            Require(game.Wait(()=>(s.Position-goal).magnitude<6,90),$"it did not drive on by itself: {s.Position} {g.Feedback}");
+
+            // Two sent together to a place some way past the wire both get a place on our side of it.
+            game=CheckTerrain.Flat().Duel();
+            routes=game.Map.Routes;
+            var pair=new[]{140,180}.Select(y=>game.StageCheck(1,Role.AFV,new Vector2(100,y))).ToArray();
+            game.Tick();
+            Wall(false);
+            var places=new System.Collections.Generic.List<MovePlace>();
+            game.MovePlaces(pair.Select(t=>game.Groups[t.Id]).ToArray(),new Vector2(235,160),Vector2.right,places);
+            Require(places.TrueForAll(p=>p.Refusal==null && p.Point.x<200),
+                "no places this side of the wire: "+string.Join(", ",places.Select(p=>$"{p.Refusal} {p.Point}")));
+        }
+
+        // Sent off together round a long wall: who has the longer road is never the one told to wait.
+        static void RoundTheWall()
+        {
+            var game=CheckTerrain.Flat().Duel();
+            for (float y=40;y<=330;y+=.8f) game.Map.Routes.Block(new Vector2(200,y),.8f,Travel.Wheel,false);
+            var goal=new Vector2(260,160);
+            var teams=new[]{new Vector2(150,140),new Vector2(150,180)}.Select(p=>game.StageCheck(1,Role.AFV,p)).ToArray();
+            game.Tick();
+            foreach (var s in teams) Require(game.Move(game.Groups[s.Id],goal+Vector2.up*(s.Position.y-160)),"truck order refused");
+            Require(game.Wait(()=>{
+                for (int i=0;i<2;i++)
+                    Require(teams[i].PausedFor!=OrderPause.Together || teams[i].Leader.RouteLeft<teams[1-i].Leader.RouteLeft+1,
+                        $"the rear truck waited with {teams[i].Leader.RouteLeft:F0} m to go against {teams[1-i].Leader.RouteLeft:F0}");
+                return Array.TrueForAll(teams,s=>s.Position.x>240 && !s.Leader.Walking);
+            },200),"they never got round the wall");
+        }
+
+        // One man can't get to his station. The others don't stand waiting for him, and he joins them once he can.
+        static void StrandedMarch()
+        {
+            var game=new Skirmish(CheckTerrain.Flat());
+            var start=new Vector2(25.5f,139.5f);
+            var (s,g)=game.Stage(1,Role.Line,start);
+            game.Tick();
+            Require(game.Move(g,start+Vector2.up*90) && game.AdvanceUntil(180,()=>s.LastOrder>0 &&
+                Array.TrueForAll(s.People,p=>p.HasTeamOrder)),"squad did not set out");
+            int order=s.LastOrder;
+            var lost=s.People[5];
+            var pen=lost.Previous=lost.Position=start-Vector2.up*Skirmish.LocalReach;
+            void Pen(bool remove)
+            {
+                for (int i=0;i<24;i++)
+                    game.Map.Routes.Block(pen+new Vector2(Mathf.Cos(i*Mathf.PI/12),Mathf.Sin(i*Mathf.PI/12))*3,.8f,Travel.Foot,remove);
+            }
+            Pen(false);
+            var others=Array.FindAll(s.People,p=>p!=lost);
+            Require(game.Wait(()=>Array.TrueForAll(others,p=>!p.TravelPending && (p.Position-p.Goal).sqrMagnitude<25),120) &&
+                lost.Short && s.PausedFor==OrderPause.None,"the file stood waiting for a man who can't come");
+            Pen(true);
+            Require(game.Wait(()=>(lost.Position-lost.Goal).sqrMagnitude<25,150) && s.LastOrder==order &&
+                s.PausedFor==OrderPause.None,"a freed man did not join the others");
         }
 
         static void InterruptedMarch()
@@ -1289,6 +1528,42 @@ namespace Siltline.Editor
             Require(!KnownFire.StraightWalk(nav,from,to,squad.Leader.Fears(to),bypass),"cut back through reported fire");
             game.Desk(1).Contacts.Clear();
             Require(KnownFire.StraightWalk(nav,from,to,squad.Leader.Fears(to),bypass),"kept the bypass after the gun cleared");
+        }
+
+        // What a move shows before and after the order: the way there, red where a reported gun sees it, and the same play.
+        static void ShownWay(Vale flat)
+        {
+            var game=new Skirmish(flat);
+            game.StageEncounter(0);
+            var mid=game.Map.Size.Center;
+            var from=mid-36*Vector2.right;
+            var to=mid+38*Vector2.right;
+            var squad=game.StageCheck(1,Role.Line,from);
+            var group=game.Groups[squad.Id];
+            game.Tick();
+            var none=new System.Collections.Generic.List<Group>();
+            Skirmish.WayIn Show(Vector2 goal)
+            {
+                var way=game.Entering(group,null,goal);
+                for (int i=0;i<500 && (way.Seconds<0 || way.To!=goal);i++,way=game.Entering(group,null,goal)) game.UpdateCourses(none);
+                Require(way.Seconds>0 && way.Road.Count>1 && (way.Road[^1]-goal).magnitude<2,"no way shown to open ground");
+                return way;
+            }
+            var before=game.StateHash();
+            var quiet=Show(to);
+            Require(quiet.UnderFire.Count==0 && game.StateHash()==before,"red without a report, or the preview changed play");
+            float seconds=quiet.Seconds;
+            Require(game.Entering(group,null,to+Vector2.up*.5f).To==to,"looked again inside one cell of the map of danger");
+            game.Desk(1).Receive(new Sighting(501,game.Ticks,"Gun",mid+65*Vector2.up,-Vector2.up,Role.Guard),game.Ticks);
+            game.Entering(null,null);
+            before=game.StateHash();
+            var watched=Show(to);
+            Require(watched.UnderFire.Count>0 && watched.Seconds>0 && seconds>0 && game.StateHash()==before,
+                "a reported gun left the way unmarked, or the preview changed play");
+            Require(game.Move(group,to),"move refused");
+            game.AdvanceTicks(40);
+            game.UpdateCourse(group);
+            Require(group.CourseFire.Count>0,"the issued way lost its marks");
         }
 
         static void AutomaticPosts(Vale flat)
@@ -2522,7 +2797,7 @@ namespace Siltline.Editor
             var start=new Vector2(54.5f,155.5f);
             var goal=start+Vector2.right*16;
             // Close as the crow flies, but a long walk around the end of a wall.
-            for (int y=-155;y<=180;y++) nav.Block(start+new Vector2(8,y),.51f,Travel.Foot);
+            for (int y=-155;y<=700;y++) nav.Block(start+new Vector2(8,y),.51f,Travel.Foot);
             var squad=new Section(1,-1,Role.Line,"Queue",start,-1,map,100);
             squad.LastOrder=squad.MarchOrder=1;
             var leader=squad.Leader;
@@ -2559,7 +2834,8 @@ namespace Siltline.Editor
                 nav.NewTick(ticks+2,(ticks&1)==0 ? 180 : 6);
                 ++ticks;
                 Require(nav.WalkSlice==slice && nav.FootSpent<=slice,"crowd size changed foot scheduling");
-                Require(nav.Expanded>expanded,"queued search stalled");
+                // Laying the guide looks at no cells, but it is paid from the same walking.
+                Require(nav.Expanded>expanded || nav.FootSpent>0,"queued search stalled");
             }
             Require(nav.Expanded==2*full,$"resumed search repeated or skipped cells: {nav.Expanded}, full {full}, searches {nav.Searches}, ticks {ticks}");
             Require(leader.StepsLeft>=path.Count && squad.People[1].StepsLeft>1,"did not finish deferred paths");

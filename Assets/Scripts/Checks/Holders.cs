@@ -115,7 +115,7 @@ namespace Siltline
                 for (int i=0;i<200 && game.Winner==0;i++) game.Tick();
                 yield return null;
             }
-            while (field.Menu!=Panel.Report || field.HandsOff>0 || field.Film is not { Ready: true } || !field.FilmLaid) yield return null;
+            while (field.Menu!=Panel.Report || field.Holding || field.HandsOff>0 || field.Film is not { Ready: true } || !field.FilmLaid) yield return null;
             yield return Frames(60);
             sample("report");
             for (int run=1;run<=2;run++)

@@ -22,6 +22,7 @@ namespace Siltline.Editor
             WitnessedLoss();
             PictureHistory();
             Turrets();
+            RestingTurret();
             ArmorEngagements();
             MountedGuns();
             FiniteLoads();
@@ -2234,6 +2235,20 @@ namespace Siltline.Editor
                 var high=p.Position.World(1.5f);
                 game.Blast(new Grenade(high,high,-1,game.Ticks-Grenade.Life),null);
                 Require(p.Injuries==1 && p.Mobile==p.Team.Armored,"Cab unreasonably protected by the blast floor");
+            }
+        }
+
+        // With nobody reported the crew of a standing vehicle leaves the gun where it is.
+        static void RestingTurret()
+        {
+            var game=new Skirmish(CheckTerrain.Flat());
+            var tank=game.StageCheck(1,Role.Tank,new Vector2(60.5f,120.5f)).Leader;
+            game.AdvanceTicks(40*Production.TicksPerSecond);
+            var laid=tank.TurretFacing;
+            for (int i=0;i<120*Production.TicksPerSecond;i++)
+            {
+                game.Tick();
+                Require(Vector2.Angle(laid,tank.TurretFacing)<1,$"the parked turret swung {Vector2.Angle(laid,tank.TurretFacing):F0} degrees for nothing");
             }
         }
 

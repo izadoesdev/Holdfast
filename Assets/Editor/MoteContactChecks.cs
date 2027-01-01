@@ -622,6 +622,11 @@ namespace Siltline.Editor
             Check(Landscape.Deflection(near,.13f,5).x>0 && Landscape.Deflection(near*4,.13f,5)==Vector2.zero &&
                 Landscape.Deflection(near,.44f,5).x<0 && Landscape.Deflection(near,.7f,5)==Vector2.zero,
                 "foliage must bend outwards, travel, spring back and settle");
+            // A Black Hawk in the hover: peak 13.1 m out, 22 m/s there.
+            Check(Landscape.Lay(near*13,13.1f,22,0).x>.8f && Landscape.Lay(near*40,13.1f,22,0).x is >0 and <.5f &&
+                Landscape.Lay(near,13.1f,22,0)==Vector2.zero && Landscape.Lay(near*60,13.1f,22,0)==Vector2.zero &&
+                Landscape.Lay(near*13,13.1f,4,0)==Vector2.zero,
+                "foliage must lie away from a rotor, less with distance, and stand under its middle and beyond its reach");
             var layout=Vale.Load(District.RedSalt);
             layout.props=Array.Empty<Vale.Prop>();
             // Keep the apron loose and give falling scrap a hard road and

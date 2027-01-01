@@ -11,6 +11,9 @@ namespace Siltline
         internal int Revision { get; private set; }
         internal int ClaimHash { get; private set; }
         internal List<(int cell,int strength)> Seeds=new(256);
+        // What a town has read off the field as it stands. A review asks hundreds of times and the field changes a few
+        // times a second, so every change of it drops the answers.
+        [LanLocal("Answers kept, the same every time")] internal readonly Dictionary<Town,bool> Disputes=new();
 
         // Each sweep reads its preceding cell and three cells in the preceding row.
         // Revisit short runs in that order until their outputs stop changing.
@@ -43,6 +46,7 @@ namespace Siltline
         internal void ClearClaims()
         {
             System.Array.Clear(claims,0,claims.Length);
+            Disputes.Clear();
             for (int i=0;i<Strength.Length;i++)
                 HoldGround(ref claims[i],Strength[i].own,Strength[i].foe);
         }
@@ -68,6 +72,7 @@ namespace Siltline
 
         void ClearSweeps()
         {
+            Disputes.Clear();
             System.Array.Clear(forward,0,forward.Length);
             System.Array.Clear(Strength,0,Strength.Length);
             foreach (var (cell,_) in previous) sources[cell]=default;
@@ -114,6 +119,7 @@ namespace Siltline
             ++Revision;
             Spread(outward,cost,sources,forward);
             Spread(-outward,cost,forward,Strength);
+            Disputes.Clear();
             return true;
         }
 

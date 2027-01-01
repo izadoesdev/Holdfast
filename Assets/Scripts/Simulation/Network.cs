@@ -88,14 +88,6 @@ namespace Siltline
             Desk(site.Side).LogAt(Ticks,DeskUpdate.Info,$"Supply road to {site.Name} {(priority==Urgency.Paused ? "paused" : "resumed")}");
         }
 
-        public void CyclePriority(int index)
-        {
-            var sites=Of(1).Sites;
-            if (index<=0 || index>=sites.Count) return;
-            var site=sites[index];
-            SetPriority(site,site.Priority==Urgency.Normal ? Urgency.Paused : Urgency.Normal);
-        }
-
         bool RadioUp(Force f,Site post)
         {
             if (RadioOverride(f.Side,post.Position) is bool linked) return linked;
@@ -344,7 +336,20 @@ namespace Siltline
                 HoldPosition(team,post.Host,staffing:request);
                 return;
             }
+            if (ReplacementWaits(request,post)) return;
             request.Waiting=Purchase(Of(post.Side),Profile.Roster[(int)request.Role],post:post,request:request).Error;
+        }
+
+        // No team follows a lost one into the same guns. The next is bought once no enemy is on report there or at the site.
+        bool ReplacementWaits(StaffRequest request,Site site)
+        {
+            if (request.Team is not { Wiped:true } lost) return false;
+            if (Ticks<request.Due) return true;
+            var desk=Desk(site.Side);
+            if (!Contested(desk,site,Ticks) && !Contested(desk,lost.Position,Ticks,current:true)) return false;
+            request.Waiting="Waits until the enemy leaves";
+            request.Due=Ticks+5*Production.TicksPerSecond;
+            return true;
         }
 
         // Reserve seats from purchase until the garrison order takes over.
@@ -507,7 +512,7 @@ namespace Siltline
                 foreach (var truck in drivers)
                 {
                     var line=truck.Supply;
-                    if (line==asking || line.Blocked || truck.Wiped || truck.Safe ||
+                    if (line==asking || line.Blocked || line.Done || truck.Wiped || truck.Safe ||
                         line.Loading && line.Wait==SupplyWait.Inbound) continue;
                     load+=truck.Reserve>0 ? truck.Reserve : promised && line.Convoy && line.Loading && line.Stage!=SupplyStage.Waiting ? Load : 0;
                 }
@@ -561,18 +566,30 @@ namespace Siltline
                     site.Truck=null;
                     site.Opened=false;
                     site.TruckDue=game.Ticks+TruckReplacement;
-                    game.Desk(f.Side).LogAt(game.Ticks,DeskUpdate.TruckLost,$"{site.Name} / truck {(lost.Wiped ? "lost" : "disabled")} / replacement in {TimeLabel.Seconds(TruckReplacement/Production.TicksPerSecond)}",
+                    bool hunted=game.Stalked(f.Side,lost.Position,lost.Position);
+                    if (hunted) site.HuntedUntil=site.TruckDue+DriveTicks(lost.Vehicle,(site.Parent??root).SupplyPoint,site.SupplyPoint);
+                    var sends=hunted ? "the next waits until the enemy leaves the road" : $"replacement in {TimeLabel.Seconds(TruckReplacement/Production.TicksPerSecond)}";
+                    game.Desk(f.Side).LogAt(game.Ticks,DeskUpdate.TruckLost,$"{site.Name} / truck {(lost.Wiped ? "lost" : "disabled")} / {sends}",
                         true,game.Desk(f.Side).Units[lost.Id].Position);
                 }
                 if (site.Truck==null)
                 {
                     if (game.Ticks<site.TruckDue) return;
+                    // No truck follows one that armour or an aircraft destroyed into the same guns. While one of them covers
+                    // this base's road on report, and until none has for as long as the drive takes, its next one waits.
+                    if (f.Sites.Exists(other=>game.Ticks<other.HuntedUntil))
+                    {
+                        var load=(site.Parent??root).SupplyPoint;
+                        if (game.Stalked(f.Side,root.SupplyPoint,load) || game.Stalked(f.Side,load,site.SupplyPoint))
+                            site.HuntedUntil=game.Ticks+DriveTicks(Profile.Convoy.VehicleFor(f.Faction),load,site.SupplyPoint);
+                        if (game.Ticks<site.HuntedUntil) return;
+                    }
                     site.Truck=Orphan(f);
                     if (site.Truck==null)
                     {
                         bool docked=game.LoadingBay(f,root,site.SupplyPoint,out var at,out var outward);
                         if (!docked && !game.FindBay(f,Role.Hauler,out at,root.Position)) return;
-                        site.Truck=game.Add(f.Side,Profile.Convoy,game.NextCall(f,Role.Hauler,Profile.Convoy),at);
+                        site.Truck=game.Add(f.Side,Profile.Convoy,Skirmish.NextCall(f,Role.Hauler,Profile.Convoy),at);
                         if (docked) site.Truck.Leader.PreviousFacing=site.Truck.Leader.Facing=outward;
                     }
                 }
@@ -876,7 +893,11 @@ namespace Siltline
                     if (d>=near || !RunnerDoor(p.Position,s,out var at)) continue;
                     (near,door)=(d,at);
                 }
-                if (near<float.PositiveInfinity) p.Accept(game.Map,door,p.LastOrder);
+                if (near==float.PositiveInfinity) return;
+                // A crew on its own doesn't set out past weapons its side knows of. They wait and look again.
+                if (p.Team.Stats==Profile.Crewman && game.NearbyInfantry(p.Team,friendly:true)==null &&
+                    p.Known(p.Position,door)?.Quiet(p.Position,door)==false) return;
+                p.Accept(game.Map,door,p.LastOrder);
             }
 
             // Runners who lost their post and crews who lost their vehicle. At a base they count as staff again.

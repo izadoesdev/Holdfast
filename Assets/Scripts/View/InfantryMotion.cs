@@ -762,54 +762,283 @@ namespace Siltline
         internal static Vector3 DistantTip(Faction faction) => Resources.Load<GameObject>("Field/Models/"+Overview(faction))
             .transform.Find(Overview(faction)+"_Muzzle").localPosition;
 
+        // The far man is one still mesh. At load it is bent at hips, knees and ankles into a few moments of the recorded
+        // takes, so that men on the move step, kneel and crawl from high up too. The standing one stays as it was made.
+        internal readonly struct FarBend
+        {
+            // His kinds by their places in the list. A gait takes as many as its moments.
+            internal const int Standing=0,Walking=1,Kneeling=7,Creeping=8,Lying=12,Crawling=13,Kinds=17;
+            internal static readonly (string take,int first,int moments)[] Takings={
+                ("walk_a-0",Walking,6),("kneel_watch-2",Kneeling,1),("crouch_walk-0",Creeping,4),("prone_look-0",Lying,1),("crawl-0",Crawling,4) };
+            // Of the standing figure in the mesh (Art/rig.py, "Stand"): where his hips are, and from there to his neck.
+            static readonly Vector3 Pelvis=new(0,.914f,0),Trunk=new(0,.509f,-.045f);
+
+            readonly struct Leg
+            {
+                readonly Vector3 hip,knee,ankle,hipTo,kneeTo,ankleTo;
+                readonly Quaternion thigh,shin,boot;
+
+                // Bone is the take's thigh, and sole where the mesh has this ankle.
+                public Leg(Takes.Pose pose,int bone,Vector3 sole)
+                {
+                    hip=Pelvis+Takes.Offsets[bone];
+                    ankle=sole;
+                    var down=ankle-hip;
+                    float length=Mathf.Min(down.magnitude,Takes.Thigh+Takes.Shin-.001f);
+                    float along=(Takes.Thigh*Takes.Thigh-Takes.Shin*Takes.Shin+length*length)/(2*length);
+                    down=down.normalized;
+                    // The knee gives to the front, which is -z.
+                    var front=(Vector3.back-down*Vector3.Dot(Vector3.back,down)).normalized;
+                    knee=hip+down*along+front*Mathf.Sqrt(Mathf.Max(0,Takes.Thigh*Takes.Thigh-along*along));
+
+                    var root=pose.Local[Takes.Hips];
+                    var upper=Turn.Mul(root,pose.Local[bone]);
+                    var lower=Turn.Mul(upper,pose.Local[bone+1]);
+                    hipTo=pose.Hips+Turn.Rot(root,Takes.Offsets[bone]);
+                    kneeTo=hipTo+Turn.Rot(upper,Takes.Offsets[bone+1]);
+                    ankleTo=kneeTo+Turn.Rot(lower,Takes.Offsets[bone+2]);
+                    thigh=Turn.Between((knee-hip).normalized,(kneeTo-hipTo).normalized);
+                    shin=Turn.Between((ankle-knee).normalized,(ankleTo-kneeTo).normalized);
+                    boot=Turn.Mul(Turn.Mul(lower,pose.Local[bone+2]),Turn.Inv(Performer.FootBind));
+                }
+
+                public Vector3 Point(Vector3 p,out Quaternion turn)
+                {
+                    float below=Mathf.InverseLerp(knee.y+.06f,knee.y-.06f,p.y),foot=Mathf.InverseLerp(.17f,.1f,p.y);
+                    turn=Turn.Blend(Turn.Blend(thigh,shin,below),boot,foot);
+                    var at=Vector3.Lerp(hipTo+Turn.Rot(thigh,p-hip),kneeTo+Turn.Rot(shin,p-knee),below);
+                    return Vector3.Lerp(at,ankleTo+Turn.Rot(boot,p-ankle),foot);
+                }
+            }
+
+            readonly Leg left,right;
+            readonly Quaternion lean,look;
+            readonly Vector3 chest,chestTo,neckTo;
+            public readonly Vector3 Hips;
+
+            public FarBend(Takes.Pose pose,Vector3 soleL,Vector3 soleR)
+            {
+                left=new(pose,Takes.LegL,soleL);
+                right=new(pose,Takes.LegR,soleR);
+                Hips=pose.Hips;
+                var spine=Turn.Mul(pose.Local[Takes.Hips],pose.Local[Takes.Spine]);
+                var neck=Turn.Rot(pose.Local[Takes.Hips],Takes.Offsets[Takes.Spine])+Turn.Rot(spine,Takes.Offsets[Takes.Chest])+
+                    Turn.Rot(Turn.Mul(spine,pose.Local[Takes.Chest]),Takes.Offsets[Takes.Neck]);
+                lean=Turn.Between(Trunk.normalized,neck.normalized);
+                neckTo=Hips+neck;
+                look=Turn.Mul(Turn.Mul(spine,pose.Local[Takes.Chest]),Turn.Mul(pose.Local[Takes.Neck],pose.Local[Takes.Head]));
+                chest=Pelvis+Trunk*.62f;
+                chestTo=Hips+Turn.Rot(lean,chest-Pelvis);
+            }
+
+            public Vector3 Up => Turn.Rot(lean,Vector3.up);
+
+            public Vector3 Point(Vector3 p,out Quaternion turn)
+            {
+                // His hands and rifle stay level ahead of the chest, so that a man lying holds them out before him.
+                float ahead=p.y>.86f ? Mathf.InverseLerp(-.16f,-.28f,p.z) : 0;
+                turn=Turn.Blend(lean,Turn.None,ahead);
+                var at=Vector3.Lerp(Hips+Turn.Rot(lean,p-Pelvis),chestTo+(p-chest),ahead);
+                // His head looks where the take's does, not down with the trunk. Nothing else is this high.
+                float head=Mathf.InverseLerp(1.49f,1.56f,p.y);
+                if (head>0)
+                {
+                    at=Vector3.Lerp(at,neckTo+Turn.Rot(look,p-Pelvis-Trunk),head);
+                    turn=Turn.Blend(turn,look,head);
+                }
+                float leg=Mathf.InverseLerp(.98f,.84f,p.y)*(1-ahead);
+                if (leg>0)
+                {
+                    var bent=(p.x>0 ? left : right).Point(p,out var way);
+                    at=Vector3.Lerp(at,bent,leg);
+                    turn=Turn.Blend(turn,way,leg);
+                }
+                at.y=Mathf.Max(0,at.y);
+                return at;
+            }
+
+            // Where the mesh has its ankles: the middle of each boot's upper.
+            public static void Soles(Vector3[] points,out Vector3 left,out Vector3 right)
+            {
+                Vector3 l=default,r=default;
+                int lefts=0,rights=0;
+                foreach (var p in points)
+                {
+                    if (p.y<.06f || p.y>.14f) continue;
+                    if (p.x>0) { l+=p; lefts++; }
+                    else { r+=p; rights++; }
+                }
+                left=l/lefts;
+                right=r/rights;
+                left.y=right.y=Takes.Ankle;
+            }
+
+            // One stride of a take, from one forward swing of the left foot to the next.
+            public static (int from,int to) Stride(Takes takes,int clip,Takes.Pose pose)
+            {
+                int from=-1;
+                bool behind=false;
+                for (int f=0;f<takes.Clips[clip].Count-1;f++)
+                {
+                    takes.Sample(clip,f/(float)Takes.Fps,pose);
+                    float lead=Ankle(Takes.LegR).z-Ankle(Takes.LegL).z;
+                    if (lead<-.06f) behind=true;
+                    if (!behind || lead<=.06f) continue;
+                    behind=false;
+                    if (from>=0) return (from,f);
+                    from=f;
+                }
+                throw new System.InvalidOperationException("No stride in the take "+takes.Clips[clip].Name);
+
+                Vector3 Ankle(int bone)
+                {
+                    var turn=pose.Local[Takes.Hips];
+                    var at=pose.Hips;
+                    for (int i=bone;i<bone+3;i++)
+                    {
+                        at+=Turn.Rot(turn,Takes.Offsets[i]);
+                        turn=Turn.Mul(turn,pose.Local[i]);
+                    }
+                    return at;
+                }
+            }
+        }
+
         internal sealed class DistantSoldiers
         {
-            readonly Mesh person,pack;
+            readonly struct Shape
+            {
+                public readonly Mesh Person,Pack;
+                // Of the man it shows, in the mesh: the middle of his hips, half his length from there, the muzzle.
+                public readonly Vector3 Hip,Axis,Tip;
+                public Shape(Mesh person,Mesh pack,Vector3 hip,Vector3 axis,Vector3 tip) =>
+                    (Person,Pack,Hip,Axis,Tip)=(person,pack,hip,axis,tip);
+            }
+
+            // Each army's man is bent once. CrawlStride is the ground one stride of the crawl covers, at a height of 1.
+            static readonly System.Collections.Generic.Dictionary<Mesh,Shape[]> bent=new();
+            internal static float CrawlStride { get; private set; }
+
+            readonly Shape[] shapes;
             readonly Material paint;
-            readonly Vector3 tip;
-            Matrix4x4[] poses=new Matrix4x4[256];
-            int count,packed;
+            readonly Matrix4x4[][] poses=new Matrix4x4[FarBend.Kinds][];
+            readonly int[] count=new int[FarBend.Kinds],packed=new int[FarBend.Kinds];
+            int room=256;
+
+            public bool Posed => shapes.Length>1;
 
             public DistantSoldiers(FieldView view)
             {
                 var faction=view.PaintFaction(1);
                 var far=Resources.Load<GameObject>("Field/Models/"+Overview(faction));
-                tip=DistantTip(faction);
+                Mesh person=null,pack=null;
                 foreach (var part in far.GetComponentsInChildren<MeshFilter>())
                     if (part.name.EndsWith("_Pack")) pack=part.sharedMesh;
                     else person=part.sharedMesh;
                 paint=view.DressForWeather(view.Team(far.GetComponentInChildren<MeshRenderer>().sharedMaterial,1));
+                if (!bent.TryGetValue(person,out shapes) || !shapes[^1].Person)
+                    bent[person]=shapes=Bend(person,pack,DistantTip(faction));
+            }
+
+            static Shape[] Bend(Mesh person,Mesh pack,Vector3 tip)
+            {
+                var standing=new Shape(person,pack,Vector3.up*.94f,Vector3.up*.71f,tip);
+                // FieldArt.Prepare makes these meshes readable.
+                if (!person.isReadable || !pack.isReadable) return new[]{ standing };
+                var made=new Shape[FarBend.Kinds];
+                made[FarBend.Standing]=standing;
+                var takes=Takes.Shared;
+                var pose=new Takes.Pose();
+                var points=person.vertices;
+                FarBend.Soles(points,out var soleL,out var soleR);
+                foreach (var (name,first,moments) in FarBend.Takings)
+                {
+                    int clip=System.Array.FindIndex(takes.Clips,c => c.Name==name);
+                    if (clip<0) throw new System.InvalidOperationException("Missing soldier take "+name);
+                    var (from,to)=moments>1 ? FarBend.Stride(takes,clip,pose) : (takes.Clips[clip].Count/2,takes.Clips[clip].Count/2);
+                    if (first==FarBend.Crawling)
+                    {
+                        var a=takes.Root(clip,from/(float)Takes.Fps);
+                        var b=takes.Root(clip,to/(float)Takes.Fps);
+                        CrawlStride=Vector2.Distance(new(a.x,a.z),new(b.x,b.z));
+                    }
+                    for (int i=0;i<moments;i++)
+                    {
+                        takes.Sample(clip,(from+(to-from)*i/(float)moments)/Takes.Fps,pose);
+                        var bend=new FarBend(pose,soleL,soleR);
+                        var man=Copy(person,bend);
+                        bool down=first>=FarBend.Lying;
+                        // Upright his half length goes by his height. Down it lies along him.
+                        float height=down ? 1 : Mathf.Min(1,man.bounds.max.y/person.bounds.max.y);
+                        made[first+i]=new Shape(man,Copy(pack,bend),bend.Hips+Vector3.up*.03f,bend.Up*(.71f*height),bend.Point(tip,out _));
+                    }
+                }
+                return made;
+            }
+
+            static Mesh Copy(Mesh from,in FarBend bend)
+            {
+                var mesh=Object.Instantiate(from);
+                var points=from.vertices;
+                var normals=from.normals;
+                var tangents=from.tangents;
+                for (int i=0;i<points.Length;i++)
+                {
+                    points[i]=bend.Point(points[i],out var turn);
+                    if (normals.Length>0) normals[i]=Turn.Rot(turn,normals[i]);
+                    if (tangents.Length==0) continue;
+                    var way=Turn.Rot(turn,tangents[i]);
+                    tangents[i]=new Vector4(way.x,way.y,way.z,tangents[i].w);
+                }
+                mesh.vertices=points;
+                mesh.normals=normals;
+                mesh.tangents=tangents;
+                mesh.RecalculateBounds();
+                mesh.UploadMeshData(true);
+                return mesh;
             }
 
             public void Reserve(int people)
             {
-                if (people>poses.Length) poses=new Matrix4x4[Mathf.NextPowerOfTwo(people)];
+                if (people>room) room=Mathf.NextPowerOfTwo(people);
             }
 
-            public void Begin() => count=packed=0;
+            public void Begin()
+            {
+                System.Array.Clear(count,0,count.Length);
+                System.Array.Clear(packed,0,packed.Length);
+            }
 
             public void Add(Figure f,FieldLoad load,in Matrix4x4 pose)
             {
+                int kind=f.Distant.Shape;
+                ref var list=ref poses[kind];
+                if (list==null || list.Length<room) System.Array.Resize(ref list,room);
                 // Pack wearers occupy the prefix so both meshes use the same transforms.
-                int slot=count++;
+                int slot=count[kind]++;
                 if (load!=FieldLoad.NoPack)
                 {
-                    if (slot!=packed) poses[slot]=poses[packed];
-                    slot=packed++;
+                    if (slot!=packed[kind]) list[slot]=list[packed[kind]];
+                    slot=packed[kind]++;
                 }
-                poses[slot]=pose;
-                f.OverviewHip=pose.MultiplyPoint3x4(Vector3.up*.94f);
-                f.OverviewAxis=pose.MultiplyVector(Vector3.up*.71f);
-                f.OverviewMuzzle=pose.MultiplyPoint3x4(tip);
+                list[slot]=pose;
+                var shape=shapes[kind];
+                f.OverviewHip=pose.MultiplyPoint3x4(shape.Hip);
+                f.OverviewAxis=pose.MultiplyVector(shape.Axis);
+                f.OverviewMuzzle=pose.MultiplyPoint3x4(shape.Tip);
                 f.OverviewFrame=Time.frameCount;
             }
 
             public void Draw(Camera camera)
             {
-                if (count==0) return;
-                var batch=new RenderParams(paint) { camera=camera, receiveShadows=false };
-                Landscape.DrawInstances(batch,person,poses,count);
-                Landscape.DrawInstances(batch,pack,poses,packed);
+                // Unity leaves instanced things without a shadow unless asked. Far men stand on the ground like the near ones.
+                var batch=new RenderParams(paint) { camera=camera, shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.On, receiveShadows=true };
+                for (int kind=0;kind<shapes.Length;kind++)
+                {
+                    if (count[kind]==0) continue;
+                    Landscape.DrawInstances(batch,shapes[kind].Person,poses[kind],count[kind]);
+                    Landscape.DrawInstances(batch,shapes[kind].Pack,poses[kind],packed[kind]);
+                }
             }
         }
 
@@ -891,7 +1120,8 @@ namespace Siltline
         {
             internal const int Faces=12, Outfits=4;
             const int Cuts=6, Packs=2*PersonalKit.CrewPackGroups;
-            public readonly int Key, Face, Dress, Pack, Dye;
+            // Look is where face and build come from: the key, or a veteran's lasting number.
+            public readonly int Key, Look, Face, Dress, Pack, Dye;
             readonly PersonalKit kit;
             public FieldLoad Load => kit.Load;
             public byte? CrewPackGroup => kit.CrewPackGroup;
@@ -910,10 +1140,11 @@ namespace Siltline
                 return army==Faction.FreeTowns && raidSlot>=0 ? face-face%Outfits+raidSlot%Outfits : face;
             }
 
-            public Individual(int key,PersonalKit kit=default,int dyes=1,Faction army=default,int raidSlot=-1)
+            public Individual(int key,PersonalKit kit=default,int dyes=1,Faction army=default,int raidSlot=-1,int? look=null)
             {
                 Key=key;
-                Face=Head(key,army,raidSlot);
+                Look=look ?? key;
+                Face=Head(Look,army,raidSlot);
                 Dress=(int)(Cuts*SampleKey(key,0x2e39dc85u,0x10d39199u));
                 Dye=0;
                 if (dyes>1)
@@ -931,7 +1162,7 @@ namespace Siltline
                 // Pack3 and Pack5 need a vest. Load1 folds all stowage.
                 if (kit.Load==FieldLoad.NoVest && bag is 3 or 5) bag=kit.CrewPackGroup ?? 0;
                 Pack=kit.Load==FieldLoad.NoPack ? 0 : bag;
-                Height=Mathf.Lerp(Person.MinHeight,Person.MaxHeight,SampleKey(key,0x5e63152fu,0x76a5de43u));
+                Height=Mathf.Lerp(Person.MinHeight,Person.MaxHeight,SampleKey(Look,0x5e63152fu,0x76a5de43u));
                 // Choose mannerisms independently of the uniform.
                 uint bits=PersonalKit.MixKey(unchecked((uint)key));
                 Drive=(bits&255)*(2f/255)-1;
@@ -941,7 +1172,7 @@ namespace Siltline
             }
 
             // What he wears is settled once his army is known.
-            public Individual Dyed(int dyes,Faction army,int raidSlot) => new(Key,kit,dyes,army,raidSlot);
+            public Individual Dyed(int dyes,Faction army,int raidSlot) => new(Key,kit,dyes,army,raidSlot,Look);
 
             // Mean dressed width / overview width in the shared standing pose (FORMULAS).
             public float Width => Dress switch
@@ -1062,17 +1293,19 @@ namespace Siltline
             f.GogglesDown=down;
         }
 
-        internal static void Dress(Figure f,int key,PersonalKit kit)
+        // A figure dressed again as the same man keeps the look he has.
+        internal static void Dress(Figure f,int key,PersonalKit kit,int? look=null)
         {
             var previous=f.Person;
-            f.Person=new Individual(key,kit,f.Dyes?.Length ?? 1,f.Army,f.RaidSlot);
+            f.Person=new Individual(key,kit,f.Dyes?.Length ?? 1,f.Army,f.RaidSlot,
+                look ?? (f.Renderers!=null && previous.Key==key ? previous.Look : key));
             f.Stature=f.Person.Height;
             if (f.Renderers!=null) FitUniform(f,previous);
         }
 
-        static void Outfit(Figure f,int key,PersonalKit kit)
+        static void Outfit(Figure f,int key,PersonalKit kit,int? look=null)
         {
-            Dress(f,key,kit);
+            Dress(f,key,kit,look);
             f.Phase=MotionPhase(key);
             f.Listening=0;
             f.Retake=f.Signal=0;
@@ -1131,6 +1364,8 @@ namespace Siltline
             public int NextPass;
             public Vector2 Position;
             public float Clock, Cycle, Level, Sway, Turning, Seated;
+            // Which of the far man's meshes he is drawn with (FarBend).
+            public int Shape;
             public Takes.Use Rest;
             public bool Follows(int pass,float phase,float dt,Vector2 point) =>
                 NextPass==pass && phase>=Clock && phase-Clock<=dt+Skirmish.Step &&
@@ -1191,8 +1426,9 @@ namespace Siltline
                 last.Seated=Mathf.MoveTowards(last.Seated,seated,dt*3);
                 last.Level=Mathf.MoveTowards(last.Level,level,dt*(fallen ? 1.9f : 1.14f)/(1-prone));
                 last.Sway=Mathf.MoveTowards(last.Sway,sway,dt*6);
-                if (last.Sway>0)
-                    last.Cycle=Mathf.Repeat(last.Cycle+Vector2.Distance(pose.Position,last.Position)/(2*StepLength(pose,low,f.Stature)),1);
+                if (last.Sway>0 || low)
+                    last.Cycle=Mathf.Repeat(last.Cycle+Vector2.Distance(pose.Position,last.Position)/
+                        (low && DistantSoldiers.CrawlStride>0 ? DistantSoldiers.CrawlStride*f.Stature : 2*StepLength(pose,low,f.Stature)),1);
             }
             last.Clock=phase;
             last.NextPass=wearPass+1;
@@ -1221,14 +1457,26 @@ namespace Siltline
                 }
             }
             float down=Mathf.InverseLerp(KneeDepth,1,last.Level);
-            float stature=Mathf.Lerp(Mathf.Lerp(1,crouch-.2f*last.Seated,last.Level/KneeDepth),prone,down);
+            // The bent meshes are for a man at rest in his height, standing, on a knee or lying. On the way from one
+            // to another, seated or felled, the standing one is squashed and tipped.
+            last.Shape=FarBend.Standing;
+            if (groups.Overview.Posed && !fallen && last.Seated==0)
+            {
+                bool steps=last.Sway>.08f;
+                if (last.Level==0) { if (steps) last.Shape=Moment(FarBend.Walking,6,last.Cycle); }
+                else if (last.Level==KneeDepth) last.Shape=steps ? Moment(FarBend.Creeping,4,last.Cycle) : FarBend.Kneeling;
+                else if (last.Level==1) last.Shape=pose.Speed>0 && (pose.Crawling || SlowCrawl(pose,pose.Speed)) ?
+                    Moment(FarBend.Crawling,4,last.Cycle) : FarBend.Lying;
+            }
+            bool posed=last.Shape!=FarBend.Standing;
+            float stature=posed ? 1 : Mathf.Lerp(Mathf.Lerp(1,crouch-.2f*last.Seated,last.Level/KneeDepth),prone,down);
             if (down>0 && room==null)
             {
                 if (f.SampleTilt.w==0)
                     surface.Sample(game.Map,f.DisplayPoint,false,f.SampleWeight,true);
                 bearing=Quaternion.Slerp(Quaternion.identity,f.ProneTilt(surface),down)*bearing;
             }
-            if (last.Sway>0)
+            if (last.Sway>0 && !posed)
             {
                 // One weight transfer per stride, one compression per footfall.
                 float side=Mathf.Cos(last.Cycle*(2*Mathf.PI));
@@ -1244,7 +1492,7 @@ namespace Siltline
             if (fallen && pose.Health==Condition.Unable && !pose.Unconscious && !pose.BeingDragged)
                 stature+=down*(.085f+.041f*Mathf.Sin(phase*2.4f+f.Phase*6));
             var matrix=Matrix4x4.TRS(draw,bearing,new Vector3(f.Person.Width,stature,1)*f.Stature);
-            if (down>0)
+            if (down>0 && !posed)
             {
                 // Pivot at the mesh's .94 m hip. The two landing clips in Art/rig.py face opposite ways.
                 bool onBack=fallen && !f.Hit.FaceDown;
@@ -1254,8 +1502,10 @@ namespace Siltline
                 matrix.SetColumn(3,matrix.GetColumn(3)+back*((onBack ? -.15f : .23f)-.94f*reach));
             }
             // At full contact the spine must extend farther along the ground than it rises.
-            Debug.Assert(down<1 || matrix.MultiplyVector(Vector3.up).Ground().sqrMagnitude>matrix.m11*matrix.m11);
+            Debug.Assert(posed || down<1 || matrix.MultiplyVector(Vector3.up).Ground().sqrMagnitude>matrix.m11*matrix.m11);
             return matrix;
+
+            static int Moment(int first,int moments,float cycle) => first+(int)(cycle*moments)%moments;
         }
     }
 }

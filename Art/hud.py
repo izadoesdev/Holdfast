@@ -82,7 +82,7 @@ NATIONAL_PORTRAITS = ("RivalTank","ChinaTank","FreeTank","RivalIFV","ChinaIFV","
                       *(national(prefix,"Bust"+role) for prefix in ("","Rival","Free","China")
                         for role in BUSTS))
 FREE_EDITOR = {"Free"+name for name in ("Branik","SPG9","Warden","Mole","Hauler","FieldBus",
-                "Command","Clinic","Barracks","Watchtower","Depot","Relay","Bunkhouse")}
+                "Command","Clinic","Depot","Relay","Bunkhouse")}
 FREE_EDITOR.update(name for name in NATIONAL_PORTRAITS if name.removeprefix("Bust").startswith("Free"))
 # Keep the editable render lists above intact. Only the live cells go into Print.
 CARDS = {name:i for i,name in enumerate(PORTRAITS) if name!=TEAM and name.removeprefix("Bust") not in

@@ -52,7 +52,7 @@ SOURCES = {"people": people.models, "machines": machines.models, "works": works.
            "streets": streets.models, "rival_people": lambda: people.models("russia"),
            "rival_machines": lambda: machines.models(rival=True),
            "free_people": lambda: people.models("rebels"), "china_people": lambda: people.models("china"),
-           "free_machines": free_machines, "free_aid": machines.aid, "camp": camp.models, "bivouac": bivouac.models,
+           "free_machines": free_machines, "camp": camp.models, "bivouac": bivouac.models,
            "flat_growth": lambda: import_module("flat_growth").models(),
            "falls": lambda names=None: import_module("falls").models(names)}
 
@@ -78,7 +78,7 @@ def selection():
 
 def vehicles(names):
     """The vehicles among the names, families taken apart."""
-    return [m.name for m in catalogue({n for n in names if n in machines.VEHICLES or n.endswith("machines") or n=="free_aid"})
+    return [m.name for m in catalogue({n for n in names if n in machines.VEHICLES or n.endswith("machines")})
             if m.name in machines.VEHICLES]
 
 

@@ -951,7 +951,7 @@ namespace Siltline
             Battlefield.SurveyMask survey,bool smoke,float reach,Stance stance=Stance.Crouch,bool search=false)
         {
             if (into!=null && post>=0)
-                return Through(map,into,post,eye,eyeHeight,smoke:smoke,reach:reach,survey:survey,stance:stance);
+                return Through(map,into,post,eye,eyeHeight,smoke:smoke,reach:reach,survey:survey,stance:stance,outside:true);
             return map.ClearSight(eye,eyeHeight,point,height+(into?.Floor ?? 0),null,into,survey,smoke,reach,search);
         }
 
@@ -959,24 +959,25 @@ namespace Siltline
         // inset position. Public planning uses static terrain without smoke.
         internal static bool Through(Battlefield map,Structure room,int post,Vector2 point,float height,
             Structure into=null,int other=-1,(Role role,Vector2 facing)? launch=null,float planning=0,bool fixedGun=false,bool smoke=true,float reach=0,
-            Battlefield.SurveyMask survey=null,Stance? stance=null) =>
-            Trace(map,room,post,point,height,into,other,launch,planning,out bool blocked,fixedGun,survey,smoke:smoke,reach:reach,stance:stance) && !blocked;
+            Battlefield.SurveyMask survey=null,Stance? stance=null,bool outside=false) =>
+            Trace(map,room,post,point,height,into,other,launch,planning,out bool blocked,fixedGun,survey,smoke:smoke,reach:reach,
+                stance:stance,outside:outside) && !blocked;
 
         // Whoever is up there gets up if that is what it takes to see the place.
         static bool Trace(Battlefield map,Structure room,int post,Vector2 point,float height,
             Structure into,int other,(Role role,Vector2 facing)? launch,float planning,out bool blocked,bool fixedGun=false,
-            Battlefield.SurveyMask survey=null,Person target=null,bool smoke=true,float reach=0,Stance? stance=null)
+            Battlefield.SurveyMask survey=null,Person target=null,bool smoke=true,float reach=0,Stance? stance=null,bool outside=false)
         {
             bool roof=stance==null && room.IsRoof(post);
-            return Lane(map,room,post,point,height,into,other,launch,planning,out blocked,fixedGun,survey,target,smoke,reach,stance ?? Stance.Crouch) && !(roof && blocked) ||
-                roof && Lane(map,room,post,point,height,into,other,launch,planning,out blocked,fixedGun,survey,target,smoke,reach,Stance.Stand);
+            return Lane(map,room,post,point,height,into,other,launch,planning,out blocked,fixedGun,survey,target,smoke,reach,stance ?? Stance.Crouch,outside) && !(roof && blocked) ||
+                roof && Lane(map,room,post,point,height,into,other,launch,planning,out blocked,fixedGun,survey,target,smoke,reach,Stance.Stand,outside);
         }
 
         internal static float PortLevel(Structure room,int post) => room.Floor+room.Storey(post)+room.PortHeight(post);
 
         static bool Lane(Battlefield map,Structure room,int post,Vector2 point,float height,
             Structure into,int other,(Role role,Vector2 facing)? launch,float planning,out bool blocked,bool fixedGun,
-            Battlefield.SurveyMask survey,Person target,bool smoke,float reach,Stance stance)
+            Battlefield.SurveyMask survey,Person target,bool smoke,float reach,Stance stance,bool outside)
         {
             blocked=false;
             bool Closed(Structure wall) => survey?.Reject(Obstruction.Window,wall) ?? false;
@@ -994,7 +995,7 @@ namespace Siltline
             height+=into?.Floor ?? 0;
             float eye=room.Floor+room.Storey(post)+room.PortHeight(post,stance);
             bool clear=planning>0 ? map.ClearView(start,eye,point,height,planning,OnMap(room),OnMap(into),survey) :
-                map.ClearSight(start,eye,point,height,room,into,survey,smoke,reach);
+                map.ClearSight(start,eye,point,height,room,into,survey,smoke,reach,eyeAtB:outside);
             if (!clear) return false;
             var a=start.World(map.SightBase(start,room,survey)+eye);
             var b=point.World(map.SightBase(point,into,survey)+height);
@@ -2683,14 +2684,16 @@ namespace Siltline
         internal float MovementAccuracy() => 1/(1+Velocity.sqrMagnitude/Mathf.Max(.01f,Team.Stats.Speed*Team.Stats.Speed));
 
         // The alarm bearing still guides posture. A new shot can arrive from the open side.
-        bool ScreenedFrom(Vector2 from)
+        bool ScreenedFrom(Vector2 from) => !Climbing && Shielded(Team.Field,Position,Inside ? Building : null,!Walking,from);
+
+        // Whether what is there screens a man from somebody at the other place: the walls of his house, a trench unless the fire
+        // runs along it, or cover on that side. A wall he only walks past does not. The move preview asks it about the enemy.
+        internal static bool Shielded(Battlefield map,Vector2 at,Structure house,bool still,Vector2 from,int side=0)
         {
-            if (Climbing) return false;
-            if (Inside) return !Building.Contains(from);
-            var map=Team.Field;
-            bool cover=map.Sheltered(Position,out bool floor);
-            if (floor) return !TrenchWalk.OnFloor(map,from,Position);
-            return (cover || !Walking && map.NearBarrier(Position)) && Screens(map,Position,from);
+            if (house!=null) return !house.Contains(from);
+            bool cover=map.Sheltered(at,out bool floor,side);
+            if (floor) return !TrenchWalk.OnFloor(map,from,at);
+            return (cover || still && map.NearBarrier(at)) && Screens(map,at,from,side);
         }
 
         void IncomingRound(int tick) => alarmUntil=tick+PressureMemory;
@@ -2907,6 +2910,8 @@ namespace Siltline
             Velocity=Vector2.zero;
             Health=Condition.Dead;
             if (!Inside) Abandon();
+            // On a floor he stays where he fell. In the doorway he is brought out of everybody's way.
+            else if (Staying) LieStill();
             else if (!Fighting) Eject(map);
             Duty=Duty.Recovering;
         }
@@ -4231,6 +4236,11 @@ namespace Siltline
                 p.Cover(Ticks);
                 if (p.Team.Stats.Human) { p.Settle(Ticks); p.Prime(); }
             }
+            if (Ticks%Person.ScanInterval==0)
+                foreach (var f in turns)
+                foreach (var team in Teams(f.Side))
+                    if (team.Lying) KeepAmbush(team);
+                    else if (team.HoldFire) CueAmbush(team);
             foreach (var f in turns)
             foreach (var team in Teams(f.Side))
             foreach (var p in team.People)
@@ -4256,7 +4266,8 @@ namespace Siltline
                 }
                 if (p.Team.Vehicle?.Gun!=null)
                 {
-                    if (p.AtGunControls && p.GunContact<0 && p.Trigger) { AimAtPoint(p); continue; }
+                    // Until the gunner has made out the one he was told to hit, the round goes where the player points.
+                    if (p.AtGunControls && p.Trigger && (p.GunContact<0 || p.Target?.Key==p.GunContact && Ticks<p.AcquiredAt)) { AimAtPoint(p); continue; }
                     if (p.Target!=null) p.RiseToGun(Ticks);
                     if (!p.AtGunControls && p.PicksSector(Ticks)) WatchSector(p);
                     if (!p.Traverse(Ticks,p.AtGunControls ? p.GunPoint-p.Position : default) || p.Ammo==0) continue;

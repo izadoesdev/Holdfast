@@ -1280,20 +1280,25 @@ namespace Siltline
         // half stay clear, and another review cannot halve the gap again.
         void RelieveLine(Section team)
         {
-            if (!team.Stats.Human || team.MarchOrder!=team.LastOrder || team.Work!=null ||
-                team.Garrison!=null || team.ArrivalOrder==team.LastOrder) return;
+            if (!team.Stats.Human || team.MarchOrder!=team.LastOrder || team.Work!=null || team.Garrison!=null) return;
+            var posts=team.TrenchOrder==team.LastOrder ? team.Accepted.TrenchPosts : null;
+            // A front the player drew keeps everybody where he put them. An empty post is still taken.
+            bool drawn=team.ArrivalOrder==team.LastOrder;
             foreach (var p in team.People)
             {
                 if (!p.CanRelieve(Ticks)) continue;
-                // A digger still clearing the bank may have occupied the reserve's place at delivery.
-                if (team.TrenchOrder==team.LastOrder && team.Accepted.TrenchPosts is { Length:>0 } posts &&
-                    p.MarchGoal==default && p.Mobile && !p.Sheltered)
+                if (posts is { Length:>0 } && p.MarchGoal==default && p.Mobile)
                 {
-                    var shelter=TrenchCover(p,posts[0],posts);
-                    if (shelter!=p.Position && Map.Sheltered(shelter)) p.Accept(Map,shelter,p.LastOrder);
+                    // A recruit, or whoever came without a post, takes the nearest one none of his mates holds.
+                    if (!TakeFreePost(p,posts) && !p.Sheltered)
+                    {
+                        // A digger still clearing the bank may have occupied the reserve's place at delivery.
+                        var shelter=TrenchCover(p,posts[0],posts);
+                        if (shelter!=p.Position && Map.Sheltered(shelter)) p.Accept(Map,shelter,p.LastOrder);
+                    }
                     continue;
                 }
-                if (!p.OnMarch || (p.Position-p.Goal).sqrMagnitude>=Person.AtPostSquared ||
+                if (drawn || !p.OnMarch || (p.Position-p.Goal).sqrMagnitude>=Person.AtPostSquared ||
                     !p.AtTrench && !Map.AtBags(p.Goal)) continue;
                 if (p.MarchThreat(Ticks) is Vector2 enemy && ShiftToSee(p,enemy)) return;
                 foreach (var lost in team.People)
@@ -1317,6 +1322,26 @@ namespace Siltline
                     return;
                 }
             }
+        }
+
+        bool TakeFreePost(Person p,Vector2[] posts)
+        {
+            Vector2 free=default;
+            float nearest=float.PositiveInfinity;
+            foreach (var post in posts)
+            {
+                float gap=DistanceSquared(p.Position,post);
+                if (gap>=nearest || !Map.RoomFor(p,post,reserved:true)) continue;
+                bool held=false;
+                foreach (var mate in p.Team.People) held|=mate!=p && mate.Health!=Condition.Dead && DistanceSquared(mate.MarchGoal,post)<1;
+                // Nobody is sent to stand on a man who lies there.
+                if (held || FallenAt(people,post)!=null) continue;
+                (free,nearest)=(post,gap);
+            }
+            if (free==default) return false;
+            p.MarchGoal=free;
+            p.Accept(Map,free,p.LastOrder);
+            return true;
         }
 
         // The alarm already turns a guard. Only leave a sound post if the report is masked here. Then he goes along
@@ -1677,14 +1702,15 @@ namespace Siltline
             return false;
         }
 
+        static Person FallenAt(List<Person> candidates,Vector2 point)
+        {
+            foreach (var b in candidates) if (b.LiesOn(point)) return b;
+            return null;
+        }
+
         // Only a casualty on the assigned post changes it. A blocked bend still gets a detour.
         void ReplaceBlockedPost(Person p)
         {
-            static Person FallenAt(List<Person> candidates,Vector2 point)
-            {
-                foreach (var b in candidates) if (b.LiesOn(point)) return b;
-                return null;
-            }
             var casualty=FallenAt(p.FallenNearby,p.Goal);
             if (casualty==null) return;
             // Inside a narrow cut, search from this side of the casualty.
@@ -2443,6 +2469,38 @@ namespace Siltline
             }
             return null;
         }
+
+        // A click names a place to dig, not a line. The cut shifts a few metres, facing as asked, then turns, until it lies
+        // clear of rocks, fences and walls. It turns past 45 degrees only when nothing flatter fits. Dragged lines stay as drawn.
+        internal List<Vector2> DigLine(Force owner,Vector2 at,Vector2 right,TrenchShape shape,List<Vector2> line)
+        {
+            // Of two turns alike, the one that faces the nearest known enemy comes first.
+            var front=Vector2.Perpendicular(right);
+            float lean=1, near=float.PositiveInfinity;
+            foreach (var seen in Desk(owner.Side).Contacts.Values)
+                if (seen.Located(Ticks) && DistanceSquared(at,seen.Position) is var far && far<near)
+                    (near,lean)=(far,BattleMath.SignedAngle(front,seen.Position-at)<0 ? -1 : 1);
+            void Lay(Vector2 middle,Vector2 along)
+            {
+                line.Clear();
+                line.Add(middle-along*4);
+                line.Add(middle+along*4);
+            }
+            // Turns in steps of 22.5 degrees. Places: the one asked for, then eight round it at 2, 4 and 6 m.
+            for (int from=0;from<=3;from+=from==0 ? 1 : 2)
+            for (int place=0;place<=24;place++)
+            for (int turn=from;turn<=(from==0 ? 0 : from+1);turn++)
+            for (int side=turn==0 ? 1 : -1;side<=1;side+=2)
+            {
+                var shift=place==0 ? default : Person.Rotate(right,(place-1)%8*45)*(2*(1+(place-1)/8));
+                Lay(at+shift,turn==0 ? right : Person.Rotate(right,-side*lean*turn*22.5f));
+                if (PlanLine(owner,Works.Trench,line,out _,out _,out _,digDraft,shape:shape)==null) return line;
+            }
+            // Nothing near fits: the line asked for says why.
+            Lay(at,right);
+            return line;
+        }
+        [LanLocal("preview")] readonly List<Vector2> digDraft=new(24);
 
         // Resolve geometry before pricing: having fewer supplies must never
         // change the physical path between preview and commission.

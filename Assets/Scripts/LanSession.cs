@@ -25,7 +25,7 @@ namespace Siltline
         enum Packet : byte
         {
             Hello, Setup, Roster, Ready, Side, Start, Loaded, Play, Frame, Ack, Ask, Commit,
-            Refused, Handover, Clock, Ping, Pong, Disconnect, Sync, Caught, Propose, Vote, ReturnAddress
+            Refused, Handover, Clock, Ping, Pong, Disconnect, Sync, Caught, Propose, Vote, ReturnAddress, Point
         }
         enum Ballot : byte { None, Open, Passed, Rejected, Expired, Cancelled }
         enum Reason : byte { Full, Started, Removed, Invalid, Version, Map, Timeout, History, Changed, Duplicate, Declined, Busy }
@@ -46,6 +46,7 @@ namespace Siltline
         internal const int MaxPlayers=LanLink.MaxPlayers;
         const string BrowsePrompt="Choose a game or type its address";
         const int Hz=(int)(1f/Skirmish.Step), MaxPlayLag=2*Hz;
+        internal const int MinuteTicks=60*Hz;
         // Even at 4x a guest can catch up through the normal connection timeout.
         const int LiveTimeout=15, MaxLiveLag=LiveTimeout*4*Hz;
         static double Now => (double)Stopwatch.GetTimestamp()/Stopwatch.Frequency;
@@ -183,6 +184,8 @@ namespace Siltline
                 EndEntry(false);
                 CloseInvite();
                 Set(Stage,InviteNotice=InviteEndpoint==null ? NoInvite : LostInvite);
+                // On the field only the menu shows the notice, and a friend who drops now can't return.
+                if (Active) Feedback?.Invoke(InviteNotice);
                 return false;
             }
             InvitePort=opened.LocalPort;
@@ -204,6 +207,7 @@ namespace Siltline
                 if (p.Invited && p.Seat>0) SendAddress(p);
             Set(Stage,InviteNotice=moved ? MovedInvite :
                 Lobby ? AddressNotice : "Friends can reconnect. Send the return code to anyone offline.");
+            if (moved && Active) Feedback?.Invoke(InviteNotice);
             return true;
         }
 
@@ -264,6 +268,8 @@ namespace Siltline
         internal bool NeedsBuild => Stage==LanStage.Loading && game==null;
         // Acknowledgements measure guest lag. They never gate the host clock.
         internal bool GuestBehind => Hosting && Active && !Finished && game.Ticks-Confirmed>=Hz;
+        // Nothing has come from the host for longer than a second and a half of battle.
+        internal bool HostQuiet => Guest && Active && !Finished && !Paused && !rejoining && arrivalGap>1.5f*Speed*Hz;
         internal int Confirmed
         {
             get
@@ -297,6 +303,10 @@ namespace Siltline
         internal bool Paused { get; private set; }
         internal float Speed { get; private set; }=1;
         internal event System.Action<string> Feedback;
+        // A place one friend shows the others, and a friend's order to the army they share. Only the view reads
+        // them: neither is part of the battle or of its history.
+        internal event System.Action<int,UnityEngine.Vector2> Pointed;
+        internal event System.Action<int,BattleOrder> Ordered;
         internal int Revision { get; private set; }
         // The controls can change without a settings revision, including a seat being reused.
         internal int MenuRevision { get; private set; }
@@ -386,8 +396,12 @@ namespace Siltline
             Set(LanStage.Idle,"");
         }
 
+        // The last failure ended a battle under way, not an attempt to get into one.
+        internal bool Dropped { get; private set; }
+
         void Fail(string message,bool retry=true)
         {
+            Dropped=Active;
             bool canRetry=Guest && retry;
 #if !UNITY_WEBGL
             if (joining!=null && message==FriendInvite.Unreachable && HasFriendSeat)
@@ -652,7 +666,7 @@ namespace Siltline
         // Only the selected battle options may change. Use the current seats and their armies.
         internal void ApplySettings(District map,MatchRules settings) =>
             Configure(map,Rules.With(settings.Mode,settings.Minutes,settings.Supplies,settings.Rival,settings.TownPreset,
-                alderFaction:settings.AlderFaction,thornFaction:Rules.FactionFor(-1)));
+                alderFaction:settings.AlderFaction,thornFaction:Rules.FactionFor(-1),sky:settings.Sky));
 
         void Configure(District map,MatchRules rules,bool moved=false,int? teams=null,bool? pairs=null)
         {
@@ -750,8 +764,8 @@ namespace Siltline
                 if (peers[i].Invited && peers[i].Seat<0) Drop(peers[i],Lobby ? Reason.Changed : Reason.Started);
         }
 
-        // The low four bits belong to the computer seats. Older readers reject the high bit.
-        const byte PairFlag=0x80;
+        // The low four bits belong to the computer seats. Older readers reject the two above them.
+        const byte PairFlag=0x80, GuidedFlag=0x40;
 
         static (District,MatchRules) Settings(Wire w,District map=default,MatchRules rules=default)
         {
@@ -762,15 +776,16 @@ namespace Siltline
             int supplies=w.Int(rules.Supplies,0);
             int preset=w.Int(rules.TownPreset);
             bool versus=w.Bit(rules.Versus);
+            var sky=(Sky)w.Byte((int)rules.Sky,(int)Sky.Foul);
             int previous=w.Byte(rules.PreviousOpening+1,Land.Of(map).Towns.Length)-1;
             int count=w.Byte(rules.TeamCount,MaxPlayers);
-            int seats=w.Byte(rules.AiMask | (rules.Pairs ? PairFlag : 0)), ai=seats & ~PairFlag;
-            bool pairs=(seats & PairFlag)!=0;
+            int seats=w.Byte(rules.AiMask | (rules.Pairs ? PairFlag : 0) | (rules.Guided ? GuidedFlag : 0)), ai=seats & ~(PairFlag|GuidedFlag);
+            bool pairs=(seats & PairFlag)!=0, guided=(seats & GuidedFlag)!=0;
             Faction Army(int index) => (Faction)w.Byte((int)rules.FactionFor(MatchRules.SideAt(index)),MatchRules.FactionCount-1);
             Faction alder=Army(0), thorn=Army(1), birch=Army(2), flint=Army(3);
             if (!w.Reading) return (map,rules);
             Check(count>=2 && ai<(1<<count)-1 && versus==(count>2 || ai!=2) && MatchRules.Supports(mode,count));
-            rules=new MatchRules(mode,minutes,supplies,rival,preset,versus,alder,count,ai,thorn,birch,flint,pairs,previous);
+            rules=new MatchRules(mode,minutes,supplies,rival,preset,versus,alder,count,ai,thorn,birch,flint,pairs,previous,guided,sky);
             Check(rules.TownPreset==preset && rules.Pairs==pairs && rules.PreviousOpening==previous);
             // Older saved district IDs still resolve to Red Salt.
             return (Vale.Normalize(map),rules);
@@ -965,6 +980,25 @@ namespace Siltline
             if (ValidSpeed(rate)) RequestClock(rate);
         }
 
+        // Where every player is on one side, nobody needs another's leave to stop the clock.
+        internal bool OneSide
+        {
+            get
+            {
+                int alliance=0;
+                for (int i=0;i<Rules.TeamCount;i++)
+                {
+                    int side=MatchRules.SideAt(i);
+                    if (Rules.IsAI(side)) continue;
+                    if (alliance!=0 && alliance!=Rules.Alliance(side)) return false;
+                    alliance=Rules.Alliance(side);
+                }
+                return true;
+            }
+        }
+
+        bool PausesAtOnce(float rate) => rate==0 && !Paused && OneSide;
+
         void RequestClock(float rate)
         {
             if (!Active || Finished || rate==Speed) return;
@@ -976,7 +1010,7 @@ namespace Siltline
                 else if (VotingOnPause!=(rate==0)) SendClock(Ballot.Open);
                 else SendClock(rate==ProposedRate ? Ballot.None : Ballot.Cancelled);
             }
-            else if (VoteId!=0)
+            else if (VoteId!=0 && !PausesAtOnce(rate))
             {
                 if (rate==ProposedRate) Answer(VoteId,true);
                 else Feedback?.Invoke("Finish the current vote first");
@@ -997,6 +1031,13 @@ namespace Siltline
 
         void Propose(int seat,float rate)
         {
+            if (PausesAtOnce(rate))
+            {
+                ApplyChange(rate);
+                // An open speed vote goes on.
+                SendClock(VoteId!=0 ? Ballot.Open : Ballot.None,pausedBy:seat+1);
+                return;
+            }
             if (VoteId!=0 || rate==Speed) return;
             proposer=seat;
             ProposedRate=rate;
@@ -1049,7 +1090,7 @@ namespace Siltline
 
         // Only the host sends clock snapshots. Advance the revision on resolution
         // so a request already in flight cannot start a second vote or undo a change.
-        void SendClock(Ballot result)
+        void SendClock(Ballot result,int pausedBy=0)
         {
             if (result!=Ballot.Open)
             {
@@ -1057,16 +1098,18 @@ namespace Siltline
                 FinishVote(result);
             }
             Publish();
-            Clock(Begin(Packet.Clock,game.Ticks),result);
+            Clock(Begin(Packet.Clock,game.Ticks),result,pausedBy);
             Broadcast();
         }
 
-        void Clock(Wire w,Ballot result=Ballot.None)
+        // pausedBy is one more than the seat that stopped the clock without a vote, so that the others read who did.
+        void Clock(Wire w,Ballot result=Ballot.None,int pausedBy=0)
         {
             Paused=w.Bit(Paused);
             Speed=w.Float(Speed);
             clockRevision=w.Int(clockRevision,min:clockRevision);
             result=(Ballot)w.Byte((int)result,(int)Ballot.Cancelled);
+            pausedBy=w.Byte(pausedBy,MaxPlayers);
             bool open=result==Ballot.Open;
             float remaining=0;
             if (open)
@@ -1077,13 +1120,56 @@ namespace Siltline
                 noVotes=w.Byte(noVotes,(1<<MaxPlayers)-1);
                 remaining=w.Float((float)Math.Max(0,voteEnds-Now),0,VoteDuration);
             }
-            if (!w.Reading) return;
-            w.End();
-            Check(ValidSpeed(Speed));
-            if (!open) { FinishVote(result); return; }
+            if (w.Reading)
+            {
+                w.End();
+                Check(ValidSpeed(Speed) && (pausedBy==0 || Paused && seats[pausedBy-1].Name!=null));
+                if (!open) FinishVote(result);
+            }
+            // After the vote's own notice, as the field shows only the last one.
+            if (pausedBy!=0 && pausedBy-1!=LocalSeat) Feedback?.Invoke(seats[pausedBy-1].Name+" paused");
+            if (!w.Reading || !open) return;
             Check(clockRevision>0 && (ProposedRate==0 || ValidSpeed(ProposedRate)) && ProposedRate!=Speed &&
                 (yesVotes&noVotes)==0 && (yesVotes&(1<<proposer))!=0);
             voteEnds=Now+remaining;
+        }
+
+        int SideOf(int seat) => seats[seat].Side==0 ? 1 : seats[seat].Side;
+        bool Allied(int a,int b) => Rules.Alliance(SideOf(a))==Rules.Alliance(SideOf(b));
+
+        // There is somebody on this side to show a place to.
+        internal bool CanPoint
+        {
+            get
+            {
+                if (!Active || Finished || LocalSeat<0) return false;
+                for (int i=0;i<MaxPlayers;i++)
+                    if (i!=LocalSeat && seats[i].Connected && Allied(i,LocalSeat)) return true;
+                return false;
+            }
+        }
+
+        internal void PointAt(UnityEngine.Vector2 at)
+        {
+            if (!CanPoint) return;
+            if (Hosting) { if (AllowOrder(LocalSeat,Now)) Relay(LocalSeat,at); return; }
+            Begin(Packet.Point).Point(at);
+            if (link.Send(Payload)) Pointed?.Invoke(LocalSeat,at);
+        }
+
+        // The host passes it to the sender's side and to nobody else.
+        void Relay(int seat,UnityEngine.Vector2 at)
+        {
+            Begin(Packet.Point).Byte(seat);
+            output.Point(at);
+            foreach (var p in peers)
+                if (p.Seat>=0 && p.Seat!=seat && !p.Rejoining && Allied(p.Seat,seat)) p.Link.Send(Payload);
+            if (Allied(LocalSeat,seat)) Pointed?.Invoke(seat,at);
+        }
+
+        void Tell(int seat,in BattleOrder order)
+        {
+            if (seat!=LocalSeat && order.Side==LocalSide) Ordered?.Invoke(seat,order);
         }
 
         internal Receipt Submit(BattleOrder order,OrderBatch batch=null)
@@ -1139,7 +1225,7 @@ namespace Siltline
             Begin(Packet.Commit,game.Ticks).Byte(seat);
             BattleOrder.Pass(output,game,order,solo:!Hosting);
             var result=order.Apply(game);
-            if (result.Ok) Broadcast(remember:true);
+            if (result.Ok) { Broadcast(remember:true); Tell(seat,order); }
             return result;
         }
 
@@ -1430,7 +1516,7 @@ namespace Siltline
             Packet.Ready or Packet.Side => !p.Rejoining && p.Hash==null && (Lobby || Stage==LanStage.Loading),
             Packet.Loaded => (Stage==LanStage.Loading || p.Rejoining) && p.Hash==null,
             Packet.Caught => Active && p.Rejoining,
-            Packet.Ack or Packet.Propose or Packet.Vote or Packet.Ask => Active && !p.Rejoining,
+            Packet.Ack or Packet.Propose or Packet.Vote or Packet.Ask or Packet.Point => Active && !p.Rejoining,
             _ => false
         } : type switch
         {
@@ -1443,7 +1529,7 @@ namespace Siltline
             Packet.Play => game!=null && (rejoining ? !playReceived : Stage==LanStage.Loading),
             Packet.Sync => game!=null && rejoining && !playReceived,
             Packet.Commit or Packet.Handover or Packet.Frame => Active || rejoining && game!=null,
-            Packet.Clock => Active || playReceived,
+            Packet.Clock or Packet.Point => Active || playReceived,
             Packet.Refused => Active,
             _ => false
         };
@@ -1516,6 +1602,17 @@ namespace Siltline
                     p.Link.Send(Payload);
                     return;
 #if !UNITY_WEBGL
+                case Packet.Point when Hosting:
+                    var shown=r.Last(r.Point());
+                    // A finger held down is bounded like a flood of orders.
+                    if (AllowOrder(p.Seat,Now)) Relay(p.Seat,shown);
+                    return;
+                case Packet.Point:
+                    int friend=r.Byte(max:MaxPlayers-1);
+                    var place=r.Last(r.Point());
+                    Check(seats[friend].Name!=null);
+                    Pointed?.Invoke(friend,place);
+                    return;
                 case Packet.ReturnAddress:
                     Check(FriendInvite.Decode(r.Last(r.Text()),out var route)==null);
                     joining=route;
@@ -1700,6 +1797,7 @@ namespace Siltline
                     Check(order.Side==seats[seat].Side);
                     var result=order.Apply(game);
                     if (seat==LocalSeat && Active) awaitingTick.Dequeue().Resolve(result);
+                    else if (Active && result.Ok) Tell(seat,order);
                     return;
                 case Packet.Clock:
                     Clock(r);
@@ -1804,7 +1902,7 @@ namespace Siltline
             catch (Exception e) when (Malformed(e)) { Fail(Reason.Invalid); return steps; }
             if (rejoining)
             {
-                if (steps>0) Status=$"Catching up / {game.Ticks} of {Math.Max(lastSent,goal)} ticks";
+                if (steps>0) Status=$"Catching up / minute {game.Ticks/MinuteTicks} of {Math.Max(lastSent,goal)/MinuteTicks}";
                 return steps;
             }
             // Poll stops reading replies once the winning frame has landed.

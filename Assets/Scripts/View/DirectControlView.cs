@@ -10,8 +10,12 @@ namespace Siltline
         internal Group LocalGun => Lan.Active && Lan.Guest && AtControls && !lastControl.DriveToPoint &&
             (wheelReply?.Pending==true || wheelReply?.Accepted>0 && lastControl.Value<0) ? lastControl.Unit : null;
         int controlTick;
-        // Rounds aboard when the button went down. Less than none: nobody holds it.
+        // Rounds aboard when the button went down. Less than none: no shot is asked for.
         int heldFrom=-1;
+        // A click a little too early still gets its round, one that is long over doesn't go off somewhere else.
+        const float ClickKeeps=1;
+        float letGoAt;
+        bool wheelHint;
         internal bool AtControls => lastControl.Unit!=null;
         Group wheelWanted;
         // He rode along before he took the wheel, so that is what he goes back to.
@@ -21,6 +25,10 @@ namespace Siltline
             (!First.Stats.Helicopter || First.Reports[0].FlightHeight>0 && !First.Reports[0].Crew.GunnerHurt);
         internal bool CanTakeWheel => CanDrive && !Paused && Following && Rig.Arrived && !Rig.InEyes;
         internal Vector2 GunAim => lastControl.Point;
+        // What is in the middle of the picture this frame. The order to the gun follows once a tick.
+        internal Vector3 SightMark { get; private set; }
+        // The mouse belongs to the view, and the sight is the middle of the picture.
+        internal bool Sighting => AtControls && CanTakeWheel && Rig.Laying;
         internal Vector2 Steering => lastControl.Heading;
         internal bool Aimed { get; private set; }
         internal bool GunOnEnemy => lastControl.Value>=0;
@@ -45,15 +53,6 @@ namespace Siltline
             PlaceFieldOrder(Game.Map.Size.Clamp(hull.Position+aim*(Skirmish.SmokeRange*.75f)));
         }
 
-        // The pointer near the left or right edge of the picture turns the view, faster the nearer it is.
-        const float LookMargin=.12f;
-        float LookAside()
-        {
-            var picture=Rig.Lens.pixelRect;
-            float across=(Pointer.x-picture.x)/picture.width;
-            return Mathf.Clamp01((across-1+LookMargin)/LookMargin)-Mathf.Clamp01((LookMargin-across)/LookMargin);
-        }
-
         // Only the button, Back or losing the unit ends control.
         internal static BattleOrder? WheelOrder(BattleOrder last,int elapsed,Group unit,Action action,
             Vector2 drive,Vector2 point,int? enemy,bool pressed,bool move=false,float height=0,bool letGo=false)
@@ -69,6 +68,19 @@ namespace Siltline
             return new BattleOrder(Request.ControlGun,unit,key,pressed){Point=point,Heading=drive,Yaw=height,Ticket=letGo && !pressed ? BattleOrder.LetGo : 0};
         }
 
+        void DriveAnswered(Receipt answer)
+        {
+            if (answer.Ok) return;
+            Notify(answer.Error);
+            OrderSound(false);
+        }
+
+        Vector2? SeenAt(int key)
+        {
+            foreach (var enemy in View.EnemyPoses) if (enemy.Key==key) return enemy.Motion.Position;
+            return null;
+        }
+
         void VehicleInput()
         {
             Aimed=false;
@@ -82,22 +94,22 @@ namespace Siltline
             // A pause leaves everything as it is.
             if (Paused && Following && CanDrive && now.Wheel is not (Action.TakeWheel or Action.Back)) return;
             var unit=CanTakeWheel ? First : null;
-            bool aiming=unit!=null && now.CurrentLayout && !now.OverPanel && !Rig.Grabbing && Rig.Lens.pixelRect.Contains(Pointer);
+            bool aiming=unit!=null && now.CurrentLayout && !now.OverPanel && Sighting;
             Aimed=aiming;
-            if (aiming && AtControls) Rig.Orbit(LookAside()*FilmTime.Step);
             var point=lastControl.Point;
             var trigger=Mouse.current?.leftButton;
             bool flying=unit?.Stats.Helicopter==true;
             bool pressed=aiming && trigger?.wasPressedThisFrame==true, letGo=false;
-            // The pilot keeps moving the sight, so a held button goes on firing where it points. Letting go after the
-            // first round takes back the one still asked for. A short click always gets its round.
-            if (flying && AtControls)
+            // A held button goes on firing where the sight points, and so does a click whose round is still to come.
+            // Letting go after the first round takes back the one still asked for.
+            if (AtControls && unit!=null)
             {
                 int rounds=Game.Sections(unit.Side)[unit.Id].Leader.RoundsLeft;
                 if (pressed) heldFrom=rounds;
-                else if (heldFrom>=0 && trigger?.isPressed!=true)
+                if (trigger?.isPressed==true) letGoAt=FilmTime.Now;
+                else if (heldFrom>=0 && (rounds<heldFrom || FilmTime.Now-letGoAt>ClickKeeps))
                 {
-                    letGo=rounds<heldFrom;
+                    letGo=true;
                     heldFrom=-1;
                 }
             }
@@ -108,11 +120,22 @@ namespace Siltline
             if (aiming)
             {
                 var end=Rig.PointerPoint(Pointer,out var ray);
+                SightMark=end;
                 point=Game.Map.Size.Clamp(end.Ground());
-                if (fire && !now.Pick.enemy.HasValue && ShotPath.Pick(Game.Map,ray.origin,end) is { Wall:not null } hit)
+                // Somebody he points at is the mark, not the ground far behind him.
+                if (now.Pick.enemy is int key && SeenAt(key) is Vector2 foe)
                 {
+                    var (from,way)=(ray.origin.Ground(),ray.direction.Ground());
+                    SightMark=ray.GetPoint(Mathf.Max(0,Vector2.Dot(foe-from,way)/way.sqrMagnitude));
+                    point=Game.Map.Size.Clamp(SightMark.Ground());
+                    if (fire) height=Mathf.Max(0,SightMark.y-Game.Map.CollisionFloor(point));
+                }
+                // The wall is the mark before the click as well, or the gun would swing to it only then.
+                else if (ShotPath.Pick(Game.Map,Rig.PastRider(ray),end) is { Wall:not null } hit)
+                {
+                    SightMark=hit.Point;
                     point=Game.Map.Size.Clamp(hit.Point.Ground());
-                    height=Mathf.Max(0,hit.Point.y-Game.Map.CollisionFloor(point));
+                    if (fire) height=Mathf.Max(0,hit.Point.y-Game.Map.CollisionFloor(point));
                 }
             }
             else if (!AtControls && unit!=null)
@@ -129,8 +152,23 @@ namespace Siltline
                 if (!rodeAlong && now.Wheel is Action.TakeWheel or Action.Back) BeginNavigation();
                 if ((uint)order.Unit.Id<Game.OwnGroups.Count && Game.OwnGroups[order.Unit.Id]==order.Unit) Order(order);
             }
-            else if (Order(order) is { Ok:true } answer)
+            else
             {
+                var answer=Order(order);
+                // A click to drive says why it was refused, by this computer or by the host.
+                if (order.DriveToPoint)
+                {
+                    if (answer.Pending) answer.Reply.Resolved=DriveAnswered;
+                    else DriveAnswered(answer);
+                }
+                if (!answer.Ok) return;
+                if (!AtControls && wheelHint && Prefs.Hints.Enabled)
+                {
+                    wheelHint=false;
+                    SavedOptions.Write("WheelHint",1);
+                    SavedOptions.Save();
+                    Notify("The mouse turns the view and aims the gun. Hold the button to keep firing, scroll in for the sight.");
+                }
                 wheelReply=answer.Reply;
                 lastControl=order;
                 controlTick=Game.Ticks;
@@ -269,23 +307,30 @@ namespace Siltline
             Key(Action.PanDown,0,.5f,drive.y<0);
             Key(Action.PanRight,1.1f,.5f,drive.x>0);
             Text(Upper("Steer"),cell.center.x,cell.yMax-Tall(Letters.Small)*.9f,Letters.Small,white,align:Align.Center);
-            void Key(Action action,float x,float y,bool held) =>
-                Text(play.Prefs.Keys.Letter(action,0) ?? "·",middle.x+x*step,middle.y+y*step,Letters.Small,held ? friendlyMark : white,align:Align.Center);
+            // "Num 4" is wider than the four keys stand apart. In this cross the digit says it.
+            void Key(Action action,float x,float y,bool held)
+            {
+                int pad=play.Prefs.Keys.Physical(action)-UnityEngine.InputSystem.Key.Numpad0;
+                Text((uint)pad<10 ? Number(pad) : play.Prefs.Keys.Letter(action,0) ?? "·",middle.x+x*step,middle.y+y*step,
+                    Letters.Small,held ? friendlyMark : white,align:Align.Center);
+            }
         }
 
         // Where he points, where the gun points, how far the next round is, where the vehicle drives and where fire comes from.
         void GunSight(Group g)
         {
-            var pose=Game.FriendlyMotion(g,0,1);
+            var pose=Game.FriendlyMotion(g,0,play.PictureFraction);
             if (g.EnRoute && Way(g) is { Count: >0 } way && Project(way[^1].World(Game.Map.ViewedFloor(way[^1])),out var goal))
             {
                 Dot(goal,21,ink,true,.5f);
                 Dot(goal,18,friendlyMark,true,.5f);
                 Dot(goal,5,friendlyMark,aspect:.5f);
             }
-            float range=Vector2.Distance(pose.Position,play.GunAim);
+            // The barrel's mark lies as far out and as high as what he looks at, so the two meet when the gun has come round.
+            var mark=play.SightMark;
+            float range=Vector2.Distance(pose.Position,mark.Ground());
             var bore=pose.Position+play.View.LocalMotion(g,pose).TurretFacing*range;
-            bool shown=Project(bore.World(Game.Map.ViewedFloor(bore)),out var gun);
+            bool shown=Project(bore.World(mark.y),out var gun);
             var hull=pose.Position.World(Game.Map.ViewedFloor(pose.Position));
             if (Place(hull,out var here))
                 for (int i=0;i<Group.Octants;i++)

@@ -51,9 +51,10 @@ namespace Siltline
                 Mathf.SmoothStep(0,1,(tick-Start-TakeUp)/(float)Duration));
         }
 
-        internal const float TowReach=30, MaxPull=10;
+        internal const float TowReach=30;
+        // One order winches it all the way in, until there are two metres between the hulls.
         internal static float TowRoom(Group winch,Group load,float distance) =>
-            Mathf.Min(MaxPull,distance-Routes.WreckSize(winch).magnitude-Routes.WreckSize(load).magnitude-2);
+            distance-Routes.WreckSize(winch).magnitude-Routes.WreckSize(load).magnitude-2;
 
         internal readonly VehicleRecovery Towing;
         internal List<Tow> Tows => Towing.Lines;
@@ -65,7 +66,9 @@ namespace Siltline
             internal readonly List<Tow> Lines=new();
             string TowError(Group g,Section s,bool load=false)
             {
-                if (!game.Able(g,allowDisabled:load) || !s.Leader.Mobile || s.Wiped || s.Isolated) return "This vehicle can't do that now";
+                if (game.UnitError(g,allowDisabled:load) is string unable) return unable;
+                if (!s.Leader.Mobile || s.Wiped) return "Vehicle knocked out";
+                if (s.Isolated) return "No radio contact";
                 if (s.InboundOrder || s.Work!=null || s.Supply!=null || s.Mission!=null ||
                     s.LaidAt>=0 || game.Ticks<s.PackUntil || Unloading(g,s) || game.Evacuating(g) && !(load && s.Leader.Crew.Disabled))
                     return Occupied;
@@ -95,14 +98,14 @@ namespace Siltline
                 var axis=game.Team(unit).Position-load.Position;
                 float pull=TowRoom(unit,target,Mathf.Min(TowReach,axis.magnitude));
                 int ticks=Tow.TakeUp-load.Hooked(game.Team(unit).Position)+
-                    Tow.PullTicks(axis.normalized,load.Facing,load.Team.Vehicle,pull>=1 ? pull : MaxPull);
+                    Tow.PullTicks(axis.normalized,load.Facing,load.Team.Vehicle,pull>=1 ? pull : TowRoom(unit,target,TowReach));
                 return Mathf.CeilToInt(ticks*Skirmish.Step);
             }
 
             internal string Order(Group unit,Vector2 at,bool apply,int assigned=-1)
             {
-                if (!game.Able(unit) || !unit.Stats.Tows)
-                    return "Select a supply truck or excavator";
+                if (unit?.Stats.Tows!=true) return "Select a supply truck or digger";
+                if (game.UnitError(unit) is string unable) return unable;
                 var load=Target(unit,at,assigned);
                 if (load==null) return "Choose a damaged friendly vehicle";
                 foreach (var tow in Lines)
@@ -116,8 +119,9 @@ namespace Siltline
                 float distance=Vector2.Distance(winch.Position,vehicle.Position);
                 float room=TowRoom(unit,load,distance);
                 if (distance>TowReach || room<1) return Distant;
-                var end=Vector2.MoveTowards(vehicle.Position,winch.Position,room);
-                if (!TowClear(winch.Leader,vehicle.Leader,end,ownOnly:true)) return "Clear the tow lane";
+                // It comes as far as the lane lets it.
+                while (room>=1 && !TowClear(winch.Leader,vehicle.Leader,Vector2.MoveTowards(vehicle.Position,winch.Position,room),ownOnly:true)) --room;
+                if (room<1) return "Clear the tow lane";
                 if (!apply) return null;
 
                 game.Transmit(winch,Intent.Tow,winch.Position,"Winch "+load.Call);

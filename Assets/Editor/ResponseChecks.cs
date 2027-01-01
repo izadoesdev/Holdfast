@@ -31,6 +31,7 @@ namespace Siltline.Editor
                 "Scheduled review processed the opening batch twice");
             CaptureWithReport(baseline);
             DirectOrders();
+            LookedAtFromAbove();
             RollCalls();
             RidgeContacts();
             WitnessedFire();
@@ -93,6 +94,27 @@ namespace Siltline.Editor
                 Require(responder.Issued==1,"Repeated response order");
                 Require(game.Ticks>=101 || !game.Resident.Orders.Exists(d=>d.Kind!=Directive.Move && d.Kind!=Directive.Garrison),
                     "Unscheduled spending");
+            }
+        }
+
+        // A scout who looks into a marked spot and finds nobody there clears it for the staff. One in view there keeps it marked.
+        static void LookedAtFromAbove()
+        {
+            foreach (bool held in new[]{false,true})
+            {
+                var game=CheckTerrain.Flat().Duel();
+                var at=game.Map.Size.Center;
+                var pilots=game.StageCheck(1,Role.Drone,at+Vector2.left*90);
+                var desk=game.Desk(1);
+                var group=desk.Units[pilots.Id];
+                Require(game.AdvanceUntil(30*Production.TicksPerSecond,()=>group.Scouting),"No drone up");
+                if (held) game.StageCheck(-1,Role.Line,at+Vector2.right*3).HoldFire=pilots.HoldFire=true;
+                int reported=game.Ticks;
+                desk.Receive(new Sighting(9000,reported,"Test",at,Vector2.right,Role.Line),reported);
+                Require(game.SetPatrol(group,at,true)==null,"Patrol refused");
+                game.AdvanceSeconds(25);
+                Require(HeavyWeapons.StoodQuiet(desk,game.Map,at,reported)!=held && (held || !desk.Contacts.ContainsKey(9000)),
+                    held ? "A spot with the enemy in view was taken for empty" : "The empty spot stayed marked under the drone");
             }
         }
 
@@ -863,7 +885,8 @@ namespace Siltline.Editor
                 foreach (var p in crew.People) crew.LocalReports[p.Slot]=new PersonReport(p,tick);
                 game.Headquarters.Receive(new RollCall(crew,tick),tick,fromRadio:true);
             }
-            int Estimate() => game.BuildSeconds(Works.Bunker,0,group,group.Position);
+            // A depot is the digger's work: a squad can dig a bunker now, and its losses would tell there.
+            int Estimate() => game.BuildSeconds(Works.Depot,0,group,group.Position);
             crew.People[0].Duty=Duty.Resting;
             crew.People[1].Health=Condition.Unable;
             crew.People[2].Duty=Duty.Assisting;
@@ -871,10 +894,10 @@ namespace Siltline.Editor
             Report(1);
             Require(group.SpareReports.Count==1,"The private arrival report was not recycled");
             crew.Leader.Duty=Duty.Waiting;
-            int nominal=game.BuildSeconds(Works.Bunker,0,null,Vector2.positiveInfinity);
+            int nominal=game.BuildSeconds(Works.Depot,0,null,Vector2.positiveInfinity);
             Require(Estimate()==nominal,"A casualty changed the work estimate");
             Report(2);
-            Require(game.BuildSeconds(Works.Bunker,0,null,group.Position)==Estimate() && group.SpareReports.Count==2,
+            Require(game.BuildSeconds(Works.Depot,0,null,group.Position)==Estimate() && group.SpareReports.Count==2,
                 "Preview required a selection or retained a radio packet");
             var snapshot=group.People;
             Report(3);

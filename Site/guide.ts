@@ -25,8 +25,8 @@ export type Chapter = {
 
 export const guide: Chapter = {
   id: "guide", title: "How to play",
-  scene: "Two squads, a supply truck and an excavator at the starting base.",
-  intro: "In Town Control, two infantry squads, a loaded supply truck and an excavator are yours from the start. Send both squads to West Wells to take two different streets.",
+  scene: "Two squads, a supply truck and a digger at the starting base.",
+  intro: "In Town Control, two infantry squads, a loaded supply truck and a digger are yours from the start. Send both squads to West Wells to take two different streets.",
   notes: [
     ["Start a battle", "Choose Learn to play for training, or Change battle and <kbd>Enter</kbd> to deploy. After a battle, <kbd>Enter</kbd> starts a rematch. New battle returns to setup."],
     ["Your first order", "Pan with <kbd>WASD</kbd> and scroll to zoom. Select your squads, then right-click a town beside the score. Left-click to look there."],
@@ -110,20 +110,20 @@ export const systems = [
   {
     id: "construction", title: "Construction",
     scene: "A curved trench preview with the marked banks following the drawn path.",
-    intro: "With nothing selected, the nearest idle excavator builds and digs. Select an excavator before placement to send it. Your squads keep their orders.",
+    intro: "With nothing selected, the nearest idle digger builds and digs. Select a digger before placement to send it. Your squads keep their orders.",
     notes: [
       ["Buildings", "Press <kbd>Z</kbd> for Build. Pick a card, check the price and time, then click a green site. Leave the delivery road clear."],
       ["Facing and fit", "Drag to face a building. Use <kbd>Q</kbd> or <kbd>E</kbd> to turn, <kbd>R</kbd> for a quarter turn and <kbd>V</kbd> for free placement. Use <kbd>C</kbd> for the suggested site or turn on Fit nearby."],
       ["Draw a trench", "Press <kbd>T</kbd> and drag over clear ground. As drawn follows your hand. Straight joins the ends. Zigzag adds bends. Release on green."],
-      ["Adjust the line", "You can also click both ends. In As drawn, <kbd>V</kbd> pins a bend and <kbd>Backspace</kbd> or Undo point removes one. Repeat or <kbd>Shift</kbd> chains clicked ends. For defences, <kbd>C</kbd> pins a corner. Right-click undoes a corner, and <kbd>Esc</kbd> exits."],
+      ["Adjust the line", "You can also click both ends. <kbd>C</kbd> pins a bend in an As drawn trench or a corner in a defence, and <kbd>Backspace</kbd> or Undo point removes one. Repeat or <kbd>Shift</kbd> chains clicked ends. Right-click undoes a corner, and <kbd>Esc</kbd> exits."],
       ["Taking cover", "Choose Dig in on the squad card, then click the ground for a short trench or drag to draw one. To enter a finished trench, choose Occupy or right-click it with infantry selected. If it only fits part of the squad, the rest seek cover nearby."],
-      ["Inspect a job", "Click a construction marker to see progress, time left on site and the refund for cancelling. Find the excavator or send help from the same panel. Outpost markers open the staffing plan."],
+      ["Inspect a job", "Click a construction marker to see progress, time left on site and the refund for cancelling. Find the digger or send help from the same panel. Outpost markers open the staffing plan."],
       ["Cancel work", "Use Cancel on the job panel, or leave placement, point at unfinished work and press <kbd>Delete</kbd> or <kbd>Backspace</kbd>."],
-      ["Move on", "Build anywhere the ground allows. The excavator drives there and waits for supplies that are still on the road. Keep control of buildings during repairs or conversions. Work stops while you don’t hold the place. Cancel it to get unused supplies back."],
-      ["Infantry help", "Select any infantry squad and right-click an unfinished job. Each soldier at work adds 10% speed, up to 60%. Machine work stops if the excavator leaves. Rifle and guard squads inside a trench can choose Extend to dig by hand."],
+      ["Move on", "Build anywhere the ground allows. The digger drives there and waits for supplies that are still on the road. Keep control of a building while repairing or adapting it. If you lose it, the job is cancelled and the unused supplies come back."],
+      ["Infantry help", "Select any infantry squad and right-click an unfinished job. Each soldier at work adds 10% speed, up to 60%. Machine work stops if the digger leaves. Rifle and guard squads inside a trench can choose Extend to dig by hand."],
       ["Upgrade a nest", "Click a friendly MG nest and hover over Upgrade to bunker to compare firing arcs. A roof and two extra posts cost 60 supplies and take 14 seconds before bonuses. The crew, facing and trench entrance stay in place. Hold <kbd>V</kbd> to place a separate bunker."],
       ["Depots and outposts", "A depot holds 480 stores and refills trucks. An outpost holds 240 stores and offers first aid and twelve trench positions."],
-      ["Time and supplies", "Each excavator digs 2 m per second before help. Bends take longer. Trenches are free. Sandbags, wire and tank traps cost supplies by the metre."],
+      ["Time and supplies", "Each digger digs 2 m per second before help. Bends take longer. Trenches are free. Sandbags, wire and tank traps cost supplies by the metre."],
       ["Work near a base", "Union builds 35% faster within 20 m of a stocked, uncontested base, depot or outpost. Trenches take the same time for everyone."],
       ["Repair or adapt", "Click an existing building to repair and fortify it or fit a service. <a href='/systems/buildings/'>Compare building options</a>."],
       ["New forward bases", "Each opens a recruitment queue and establishes a supply road."],
@@ -147,8 +147,8 @@ export const systems = [
       ["Reinforcements", `Recruit a squad for ${opening.squad} supplies and six people. Order before you can pay and the base waits for the trucks.`],
       ["More people", `A bunkhouse brings ${opening.recruits} more people on every truck. Build one for ${opening.bunkhouse} supplies and two people or convert a house for ${opening.bunkhouse / 2} supplies and one person.`],
       ["Infantry", "Press <kbd>B</kbd> for Recruit. Cards 1–7 order infantry, medics, gunners, an AT team, mortars, marksmen and drones. Free Towns calls its infantry Volunteers, its medics Rescue crew, its gunners Town guard and its drone team Survey crew."],
-      ["Vehicles", "Cards 1–5 order a tank, infantry support vehicle, light transport, excavator and mobile artillery. Frontier adds the Katyusha on 6. Union and Frontier use an MRAP and Free Towns uses a Dorna pickup. Each light transport carries six passengers and 120 stores."],
-      ["Lost your last excavator?", "Choose Recruit → Vehicles → 4. A replacement costs 150 supplies and one person."],
+      ["Vehicles", "Cards 1–5 order a tank, infantry support vehicle, light transport, digger and mobile artillery. Frontier adds the Katyusha on 6. Union and Frontier use an MRAP and Free Towns uses a Dorna pickup. Each light transport carries six passengers and 120 stores."],
+      ["Lost your last digger?", "Choose Recruit → Vehicles → 4. A replacement costs 150 supplies and one person."],
       ["Support", "Press 1 for a supply truck or 2 for an ambulance. Free Towns can order a command bus on 3. Use <kbd>Y</kbd> for the Reaper."],
       ["Parallel queues", "Queue as many orders as you like. Each base processes one at a time, so different bases can recruit simultaneously."],
       ["Rally points", "Click the flag under the recruit cards, then the ground, to set where new units gather."],
@@ -264,7 +264,7 @@ export const examples: Record<Exclude<SystemId,"sound">, Example> = {
   construction: ["Start a building project", [
     ["Plan a site", `Place a bunkhouse in a friendly base area. You need ${opening.bunkhouse} supplies and two people to staff it.`],
     ["Enemy nearby", "A recent enemy report can block placement. Move the plan back towards your base or secure the ground and try again."],
-    ["Place the order", `Click when the outline turns green. The excavator builds the bunkhouse. Then every truck brings ${opening.recruits} more people.`],
+    ["Place the order", `Click when the outline turns green. The digger builds the bunkhouse. Then every truck brings ${opening.recruits} more people.`],
   ]],
   buildings: ["Choose a medical facility", [
     ["Convert a house", "A medbay costs 55 supplies, needs one person and takes 55% of the normal construction work."],

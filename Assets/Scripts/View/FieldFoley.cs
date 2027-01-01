@@ -484,6 +484,18 @@ namespace Siltline
             return clip;
         }
 
+        // The synthesised contacts, made again after the audio device changed.
+        internal void Remake()
+        {
+            Reset();
+            foreach (FoleyTone tone in System.Enum.GetValues(typeof(FoleyTone)))
+                if (!Recorded(tone))
+                {
+                    Object.Destroy(clips[(int)tone][0]);
+                    clips[(int)tone][0]=Make(tone);
+                }
+        }
+
         public void Dispose()
         {
             Reset();

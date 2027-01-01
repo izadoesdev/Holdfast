@@ -11,7 +11,7 @@ namespace Siltline
         static readonly (string label,System.Func<BattleReport.Army,int> of,bool together)[] tallies=
         {
             ("Towns held",army=>army.Towns,true), ("Soldiers lost",army=>army.Lost,false),
-            ("Vehicles lost",army=>army.Vehicles,false), ("Deliveries",army=>army.Trucks,false)
+            ("Vehicles lost",army=>army.Vehicles,false), ("Side or rear kills",army=>army.Flanked,false), ("Deliveries",army=>army.Trucks,false)
         };
 
         const string BestSoldier="Best soldier", BestVehicle="Best vehicle";
@@ -24,8 +24,7 @@ namespace Siltline
         // and the order their lines are drawn in: the winner's on top, mine next below it.
         (string first,string second) verdict;
         string[] leaders;
-        string opponentPlan,resultLine,outcome,fallen,wrecks,heading;
-        readonly Dictionary<(int tick,string unit),string> reportedLosses=new();
+        string opponentPlan,resultLine,outcome,fallen,wrecks,heading,turnPlace;
         int[] standing,lineOrder;
         readonly List<float> places=new();
         readonly Dictionary<(int,int),string> baseNames=new();
@@ -93,16 +92,14 @@ namespace Siltline
             var map=Game.Map.Layout.Id;
             var label=play.WarBattle && play.War.Stage>0 && play.War.LastMap==map ? $"Battle {play.War.Stage} of {ShortWar.Stages.Count}" : Game.Rules.Contest.Title;
             heading=$"{Vale.Title(map)}    /    {label}".ToUpperInvariant();
-            reportedLosses.Clear();
-            foreach (var item in Game.OwnDesk.Log)
-                if (item.Unit>=0 && item.Kind is DeskUpdate.Destroyed or DeskUpdate.SquadLost && item.Cause is { } cause)
-                    reportedLosses[(cause.Tick,Game.OwnDesk.Units[item.Unit].Call)]=LossLine(cause);
+            turnPlace=report.Fight is { } fight ? BattleFilm.PlaceName(Game,fight.dearest.At) :
+                report.Turn<0 ? Vale.Title(map) : PlaceOf(report.Handovers[report.Turn]);
             var own=report.Armies.First(a=>a.Side==Game.Viewer);
             fallen=$"{own.Lost} fallen";
             wrecks=own.Vehicles==1 ? "1 vehicle lost" : $"{own.Vehicles} vehicles lost";
             var winner=report.Armies.First(a=>a.Party==report.Winner);
             outcome=resultLine=verdict.first;
-            if (!Game.Rules.Towns) return;
+            if (!Game.Rules.Towns || Game.Result==Ending.GaveUp) return;
             resultLine=$"{Number(winner.Score.Value)} points, {winner.Towns} of {Game.Towns.Count} towns";
             string who=!Game.Rules.Pairs && winner.Side!=Game.Viewer && winner.Leader!=null ? winner.Leader : Open(report.Winner);
             outcome=report.Sealed && report.Handovers[report.Turn].Owner==report.Winner
@@ -146,24 +143,23 @@ namespace Siltline
             }
 
             Text(heading,edge,top,Letters.Small,white,Type.Heavy,spacing:u);
-            int turn=report.Turn;
-            string place=turn<0 ? map : PlaceOf(report.Handovers[turn]);
+            int turn=report.TurnId;
             float filmWidth=(small ? 172 : 204)*u;
             var watch=new Rect(w-edge-filmWidth,title+(small ? 6 : 10)*u,filmWidth,row);
             float room=watch.x-edge*2;
             var link=new Rect(edge,baseline-bodyTall,room,people-baseline+bodyTall);
-            bool hot=MenuHit(link,Action.Review,turn,turn<0 ? "Watch the end" : "Turning point");
+            bool hot=MenuHit(link,Action.Review,turn,report.Turned==null ? "Watch the end" : "Turning point");
             Text(won ? "VICTORY" : "DEFEAT",edge,baseline,Letters.Body,accent,Type.Heavy,spacing:u);
             float beside=edge+(won ? 98 : 88)*u;
             Block(beside,baseline,28*u,Hairline,accent);
             Text(Moment(report.End),beside+40*u,baseline,Letters.Small,white,Type.Heavy,spacing:u);
-            Text(place,edge,title,Letters.Title,hot ? accent : white,Type.Heavy,max:room);
+            Text(turnPlace,edge,title,Letters.Title,hot ? accent : white,Type.Heavy,max:room);
             Text(outcome,edge,title+(small ? 32 : 42)*u,Letters.Body,white,max:room);
             FilmOffer(watch);
 
             float nav=foot+row/2;
             Link("Battle details",edge,nav,Action.ReportPage,-1);
-            if (roll.Count>0) Link("Full roll",edge+row*3.2f,nav,Action.ReportPage,1);
+            if (roll.Count+fallenRows.Count>0) Link("Full roll",edge+row*3.2f,nav,Action.ReportPage,1);
             if (!lan && !war) Link(waysOn[1],edge+row*5.5f,nav,Action.Setup);
             float width=(small ? 182 : 244)*u;
             var next=new Rect(w-edge-width,foot,width,row);
@@ -176,8 +172,19 @@ namespace Siltline
             bool empty=deeds.Count==0,list=play.CanWatch && report.Marks.Count>0,open=play.ReplayPage>=0;
             float widthLost=empty ? row*8 : (small ? 184 : 264)*u;
             var losses=new Rect(empty ? edge : w-edge-widthLost,people,widthLost,band-people);
-            if (MenuHit(losses,list ? Action.ReplayList : Action.ReportPage,list && !open ? 0 : -1,list ? "Losses & towns" : "Battle details"))
-                Paint(losses,fieldHover);
+            // The number of the fallen leads to them by face and name, the rest of the block to everything that was lost.
+            var rest=losses;
+            if (fallenRows.Count>0)
+            {
+                var dead=losses;
+                if (empty) dead.width*=.6f;
+                else dead.height=losses.height*.5f+(small ? 9 : 12)*u;
+                if (empty) rest.xMin=dead.xMax;
+                else rest.yMin=dead.yMax;
+                if (MenuHit(dead,Action.ReportPage,1,"The fallen")) Paint(dead,fieldHover);
+            }
+            if (MenuHit(rest,list ? Action.ReplayList : Action.ReportPage,list && !open ? 0 : -1,list ? "Losses & towns" : "Battle details"))
+                Paint(rest,fieldHover);
             string label=open ? "HIDE LIST" : "YOUR LOSSES";
             float y=losses.center.y;
             if (empty) Text(Join(label,"    ",Join(fallen,"   ·   ",wrecks)),edge,y,Letters.Body,paper,Type.Heavy);
@@ -292,23 +299,22 @@ namespace Siltline
                 float cell=(right-x-(buttons-1)*Gap)/buttons;
                 Rect Key(int i)=>new(x+i*(cell+Gap),y,cell,side);
                 Button(Key(0),cell>=ReplayWidth("Watch battle") ? "Watch battle" : "Replay",Action.WatchBattle);
-                string title=report.Turn<0 ? "Watch the end" : "Turning point";
-                Button(Key(1),cell>=ReplayWidth(title) ? title : report.Turn<0 ? "End" : "Turn",Action.Review,id:report.Turn);
+                string title=report.Turned==null ? "Watch the end" : "Turning point";
+                Button(Key(1),cell>=ReplayWidth(title) ? title : report.Turned==null ? "End" : "Turn",Action.Review,id:report.TurnId);
                 if (buttons==3) ReplayEvents(Key(2));
                 return;
             }
-            string name=report.Turn<0 ? Vale.Title(Game.Map.Layout.Id) : PlaceOf(report.Handovers[report.Turn]);
             float letter=report.Turn>=0 && Game.Rules.Towns ? side : 0;
-            bool ended=report.Turn<0 || report.Handovers[report.Turn].Tick==report.End;
+            bool ended=report.Turned is not { } turned || turned.tick==report.End;
             string action=ended ? "Watch the end" : "Watch how it turned";
             float link=Length(action,Letters.Body,Type.Heavy)+sign+Gap+24;
             float room=w-2*Edge-DeskAcross-Gap-letter-link-12;
-            var tag=new Rect(x,y,letter+12+Mathf.Min(room,Length(name,Letters.Body,Type.Heavy))+link,side);
+            var tag=new Rect(x,y,letter+12+Mathf.Min(room,Length(turnPlace,Letters.Body,Type.Heavy))+link,side);
             PanelPlate(tag,desk);
-            bool hot=Hitbox(tag,Action.Review,Join(action," · ",name),report.Turn);
+            bool hot=Hitbox(tag,Action.Review,Join(action," · ",turnPlace),report.TurnId);
             if (hot) Paint(tag,raised);
             if (letter>0) TownSign(report.Town,new Vector2(x+side*.5f,y+side*.5f),Signs.Middle,report.Winner,play.ViewerAlliance);
-            Text(name,x+letter+12,tag.center.y,Letters.Body,white,Type.Heavy,max:room);
+            Text(turnPlace,x+letter+12,tag.center.y,Letters.Body,white,Type.Heavy,max:room);
             float start=tag.xMax-link+12;
             Sign("play",new Vector2(start+sign*.5f,tag.center.y),Signs.Middle,hot ? white : friendlyMark);
             Text(action,start+sign+Gap,tag.center.y,Letters.Body,hot ? white : friendlyMark,Type.Heavy);
@@ -320,7 +326,8 @@ namespace Siltline
 
         string Open(int side) => Skirmish.Contest.Open(Who(side));
 
-        (string,string) Verdict() => Game.Rules.Contest.Story(Game,report,Who,Moment);
+        (string,string) Verdict() => Game.Result==Ending.GaveUp ? (Join(Open(Game.Viewer)," gave up at ",Moment(report.End))+".",null) :
+            Game.Rules.Contest.Story(Game,report,Who,Moment);
 
         // What changed hands, for the mouse.
         string Told(in BattleReport.Handover change)
@@ -430,7 +437,7 @@ namespace Siltline
                     if (of(armies[i]) is not { } record) { Text("–",x,y+Gap+bestSize*.5f,Letters.Body,muted); continue; }
                     var actor=record.Actor;
                     var frame=new Rect(x,y+Gap,soldier?bestSize:inner,bestSize);
-                    if (soldier) SoldierPicture(frame,actor.Equipment,actor.Key,actor.Role,actor.Slot);
+                    if (soldier) SoldierPicture(frame,actor.Equipment,(play.Film?.Record ?? Game).BattleEvents.Face(actor.Key),actor.Role,actor.Slot);
                     else Vehicle(frame,actor);
                     SeatName(Narrow(soldier ? actor.Name : actor.Model,Type.Heavy),x,line,inner,white);
                     string squad=soldier && Length(actor.Call,Letters.Body)>inner ? Kind(actor.Call) : actor.Call;
@@ -463,14 +470,14 @@ namespace Siltline
         {
             hours=plot;
             var review=play.Review is { Over:false } ? play.Review : null;
-            int turn=report.Turn<0 ? 0 : report.Handovers[report.Turn].Tick;
+            int turn=report.Turned?.tick ?? 0;
             float X(float tick) => plot.x+plot.width*tick/Mathf.Max(1,report.End);
             if (review!=null) Hitbox(Rect.MinMaxRect(plot.x-Gap,plot.y-Gap,plot.xMax+Gap,plot.yMax+62),Action.Moment);
             // Nothing comes after a town that ended the battle, so the points have all of their colour then.
             if (Game.Rules.Towns) Race(plot,report.Sealed ? 0 : turn);
             Block(plot.x,plot.yMax,plot.width,Hairline,steel);
-            if (report.Turn>=0 && !Game.Rules.Towns) Block(X(turn),plot.yMax-1.5f,plot.xMax-X(turn),3,OwnerTint(report.Winner));
-            bool marked=review!=null || report.Turn>=0;
+            if (report.Turned!=null && !Game.Rules.Towns) Block(X(turn),plot.yMax-1.5f,plot.xMax-X(turn),3,OwnerTint(report.Winner));
+            bool marked=review!=null || report.Turned!=null;
             float mark=review?.Tick ?? turn;
             // Thinner than a pixel, a line falls between two of them and is gone.
             float thin=Mathf.Max(1.2f,Hairline);

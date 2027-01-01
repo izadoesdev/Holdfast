@@ -102,7 +102,7 @@ namespace Siltline
         // The tanks he still has as far as we know. Both armies open with one, so his counts until our own people have
         // seen one knocked out.
         internal int Tanks(CommandPost desk) => Mathf.Max(All.FindAll(static t=>t.Tank).Count,
-            desk.TanksDown==0 && game?.Rules.OpeningCarrier(game.Map.Layout)==true ? 1 : 0);
+            desk.TanksDown==0 && game?.Rules.OpeningCarrier(game.Map.Layout,-own.Side)==true ? 1 : 0);
 
         internal void Note(in Sighting seen)
         {
@@ -157,11 +157,14 @@ namespace Siltline
             }
         }
 
-        // Our own people have looked at this place from close by since then and met nobody. A squad behind the next wall
-        // says nothing about it.
+        // Our own people have looked at this place from close by since then and met nobody, or a scout drone has looked into
+        // it from above. A squad behind the next wall says nothing about it.
+        internal const float QuietReach=30;
+        // What a camera overhead can find empty: nothing in a house or a trench.
+        internal static bool OpenToAir(Battlefield map,Vector2 at) => map.StructureAt(at)==null && !map.Routes.InTrench(at);
         internal static bool StoodQuiet(CommandPost desk,Battlefield map,Vector2 at,int since) =>
-            desk.Units.Exists(g=>g.Stats.Human && g.ReportedAt>since && g.Present>0 && !g.Contact && !g.UnderFire &&
-                (g.Position-at).sqrMagnitude<30*30 && map.ClearView(g.Position,1.6f,at,1.4f,Commander.Planning));
+            desk.SeenEmpty(at,since) && OpenToAir(map,at) || desk.Units.Exists(g=>g.Stats.Human && g.ReportedAt>since && g.Present>0 && !g.Contact && !g.UnderFire &&
+                (g.Position-at).sqrMagnitude<QuietReach*QuietReach && map.ClearView(g.Position,1.6f,at,1.4f,Commander.Planning));
 
         // How many gun vehicles on report see our people take these first steps out of a base. Riflemen they can fight there.
         // Its tent is what hides a side, so this is asked on the field, but only as our side knows it.

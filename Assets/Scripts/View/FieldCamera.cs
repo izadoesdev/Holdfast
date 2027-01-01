@@ -13,6 +13,7 @@ namespace Siltline
         public float Wheel;      // scroll notches this frame, positive zooms in
         public float KeyZoom;    // -1..1 (+ / -)
         public Vector2 Pointer;  // screen position of the cursor
+        public Vector2 Look;     // how far the mouse itself moved, in pixels
         public bool Grab;        // the ground under the cursor is held (middle drag, or left in a low view)
         public bool Fast;
         // The wheel is a trackpad or Magic Mouse momentum tail winding down after
@@ -46,6 +47,15 @@ namespace Siltline
             }
             seat=-1;
             return false;
+        }
+
+        // The place a man of a squad has on this hull, counted as SeatPoint counts them.
+        internal int RiderSeat(Group carrier,int key)
+        {
+            var hull=groups[carrier.Id][0];
+            for (int i=0;i<hull.Riders.Length;i++)
+                if (hull.Riders[i]?.Figure is { Shown:true } man && man.Person.Key==key) return hull.Crew.Length+i;
+            return -1;
         }
 
         internal Quaternion? RideTurn(Group group,int slot)
@@ -248,7 +258,8 @@ namespace Siltline
             else Glide(target,span,up);
         }
 
-        // Try the present bearing first, then the smallest turn either way. Test
+        // Try the present bearing first, then the smallest turn either way, at most a
+        // quarter turn so the view never reverses. Test
         // the final eye, including the HUD offset, without moving the live lens.
         internal void Visit(Vector2 point,Rect view,FieldHud hud,float up)
         {
@@ -256,7 +267,7 @@ namespace Siltline
             var subject=point.World(map.Elevation(point)+up+1);
             float pitch=Pitch(span)*Mathf.Deg2Rad;
             Vector2 original=default;
-            for (int i=0;i<12;i++)
+            for (int i=0;i<7;i++)
             {
                 float angle=Bearing+((i+1)/2)*(i%2==0 ? -30 : 30);
                 var north=new Vector2(Mathf.Sin(angle*Mathf.Deg2Rad),Mathf.Cos(angle*Mathf.Deg2Rad));
@@ -371,15 +382,23 @@ namespace Siltline
             bearingGoal = 0;
         }
 
-        // At the wheel the edge of the picture turns the view, at the pace of the keys.
-        internal void Orbit(float share) => orbit+=share*76*TurnSpeed;
-
         // The arrow on the small map: the view turns after the hand.
         internal void Face(float bearing)
         {
             StopMotion();
             bearingGoal = Mathf.Repeat(bearing,360);
             turning = true;
+        }
+
+        // Go on with what was visited, a small step each frame. It is no new command: a glide, a turn or a zoom
+        // under way carries on, a trackpad's momentum too, which a glide of its own would cut off.
+        internal void Carry(Vector2 by)
+        {
+            var from=Focus;
+            Focus=Bound(Focus+by);
+            pivot+=GroundHeight(Focus)-GroundHeight(from);
+            if (gliding) goal=BoundGoal(goal+by);
+            sinceCommand=0;
         }
 
         internal void Glide(Vector2 at, float span, float up=0, float? bearing=null)
@@ -536,6 +555,26 @@ namespace Siltline
                 angle ?? Quaternion.Euler(90,0,0),span);
         }
 
+        // Through a drone's own lens: from where it is, on what it holds, with its angle. Straight above, its nose is up.
+        internal void LensShot(Vector3 eye,Vector3 at,float angle,float nose)
+        {
+            if (LowView) EndCampShot();
+            surveying=fieldShot=true;
+            var way=at-eye;
+            float level=way.Ground().magnitude, distance=way.magnitude;
+            var rotation=Quaternion.Euler(Mathf.Atan2(-way.y,level)*Mathf.Rad2Deg,level>1 ? Yaw(way.Ground()) : nose,0);
+            AirCenter=at.Ground();
+            airSpan=2*Open(angle)*distance;
+            Lens.orthographic=false;
+            Lens.fieldOfView=angle;
+            Lens.orthographicSize=airSpan*.5f;
+            // Flown out from far off it looks almost level, and the top of the picture meets no ground.
+            farGround=(eye.y-groundBottom)/Mathf.Max(.1f,-(rotation*new Vector3(0,Open(angle),1)).y);
+            Lens.farClipPlane=Mathf.Max(470,farGround+32);
+            Lens.transform.SetPositionAndRotation(eye,rotation);
+            Landscape.Haze(Lens,rotation,distance,airSpan);
+        }
+
         internal void EndSurveyShot()
         {
             if (!surveying) return;
@@ -558,9 +597,23 @@ namespace Siltline
         // A 35 mm lens on a 24 mm high gate. Fit the long side across two thirds of
         // a landscape frame, so even broadside there is space to see where the unit goes.
         const float Gate=24, Focal=35, InTime=.65f, OutTime=.45f, Trail=InTime/6;
-        const float Horizon=256;
+        // At the gun he sees as far as it shoots.
+        const float Horizon=256, GunHorizon=384;
+        float Sees => Laying ? GunHorizon : Horizon;
+        // Near the ground the air stays clear over this share of what he sees, and only the far rim goes into the
+        // haze. By eye. The end stays where the picture ends.
+        const float ClearShare=.6f;
+        internal static readonly int AirCleared=Shader.PropertyToID("_AirCleared");
+
+        // Where the haze begins on the way down to the ground, from where it began above. Only the low views are cleared,
+        // not the camps of the menus. Cleared is the share of the old way to its end that the new start took off,
+        // for the morning mist and the dust wall, which keep their own look.
+        internal static (float start,float cleared) Air(float from,float end,float sees,float down,bool low)
+        {
+            float before=Mathf.Lerp(from,Camp.Clear,down), start=low ? Mathf.Lerp(from,ClearShare*sees,down) : before;
+            return (start,(start-before)/(end-before));
+        }
         static readonly float NormalView=2*Mathf.Atan(Gate/(2*Focal))*Mathf.Rad2Deg;
-        static readonly float GunnerRise=.65f*Open(NormalView);
         static float Yaw(Vector2 direction) => Mathf.Atan2(direction.x,direction.y)*Mathf.Rad2Deg;
         public bool LowView => approach>0;
         internal bool Arrived => approach==1;
@@ -597,6 +650,93 @@ namespace Siltline
         float savedNear, atStop, stillFor, exitAngle=NormalView;
         Vector2 glance, previousHead, looking, headSpeed;
         Vector3 crossingFrom, crossingLook;
+
+        // At the wheel the mouse turns the view and nothing else does: not the hull, not a wall beside it, not the springs.
+        // The middle of the picture is where the gun is to point. Further in than the shoulder he looks through the sight.
+        const float MostUp=10, MostDown=50, PivotShare=.12f, FirstGlass=2.5f, LastGlass=8, GlassLift=.6f, ToSight=.25f, FirstDip=4, AirDip=20, SmokeClear=30;
+        static readonly int SightClear=Shader.PropertyToID("_SightClear");
+        Vector2 look;
+        // How far the player looks down from a helicopter, riding with it or at its gun, and whether he follows one now.
+        float dip=AirDip;
+        bool tiltable;
+        float standoff, glass=1, glassGoal=1, settled, mount, ahead, holding;
+        bool atMount;
+        internal bool Laying { get; private set; }
+        // Set each frame: a paused battle or an open page gives the mouse back.
+        internal bool HandOn;
+        // Whatever stands between the camera and the vehicle is no mark.
+        internal Vector3 PastRider(Ray ray) => ray.GetPoint(Mathf.Max(0,Vector3.Dot(aim-ray.origin,ray.direction)));
+
+        // Outside he looks past the vehicle from above its roof. Through the sight, and always from a helicopter, whose own body would
+        // hang in the middle, the eye is at the vehicle itself.
+        void Lay(Vector3 body,float back,Bounds hull,float centre,bool flying,float facing,float follow,float dt)
+        {
+            if (!Laying)
+            {
+                Laying=true;
+                settled=0;
+                standoff=Mathf.Sqrt(range*range+rise*rise);
+                look=new(heading,flying ? dip : Mathf.Clamp(Mathf.Atan2(rise,range)*Mathf.Rad2Deg,0,FirstDip));
+                glass=glassGoal=1;
+                mount=rise;
+                ahead=0;
+            }
+            atMount=flying;
+            settled=Mathf.MoveTowards(settled,1,dt/ToSight);
+            bool close=flying || glassGoal>1;
+            glass=Mathf.Lerp(glass,glassGoal,follow);
+            var way=Quaternion.Euler(look.y,look.x,0)*Vector3.forward;
+            float lift=flying ? hull.min.y-centre-2*clearance :
+                hull.max.y-centre+(close ? GlassLift+clearance : 2*clearance+PivotShare*back);
+            standoff=Mathf.Lerp(standoff,close ? 1 : back*zoomFactor,follow);
+            // The eye itself sits at the mount. What it looks at is a metre ahead of it.
+            mount=Mathf.Lerp(mount,lift,follow);
+            ahead=Mathf.Lerp(ahead,close ? 1 : 0,follow);
+            var pivot=body+Vector3.up*mount+way*ahead;
+            // The turn is the player's own and never lags. Only the step from where he rode takes a moment.
+            aim=Vector3.Lerp(aim,pivot,Mathf.Lerp(follow,1,settled));
+            course=heading=look.x;
+            if (flying) dip=look.y;
+            range=standoff*Mathf.Cos(look.y*Mathf.Deg2Rad);
+            rise=standoff*Mathf.Sin(look.y*Mathf.Deg2Rad);
+            exitAngle=2*Mathf.Atan(Open(NormalView)/glass)*Mathf.Rad2Deg;
+            // So that he rides on with the view he has when he gives it back.
+            orbit=Mathf.DeltaAngle(facing,look.x);
+        }
+
+        void EndLay(float facing)
+        {
+            if (!Laying) return;
+            Laying=false;
+            course=facing;
+            orbit=Mathf.DeltaAngle(facing,heading);
+            glass=glassGoal=1;
+        }
+
+        void Turn(in CameraInput input,float dt)
+        {
+            // The same way of the hand turns less through a stronger glass, so that it stays as fine on the target.
+            float share=180*TurnSpeed/(Lens.pixelWidth*glass);
+            // Taking hold of the pointer can move it, which is no movement of the hand.
+            holding=HandOn ? holding+dt : 0;
+            var hand=holding>.05f ? input.Look : default;
+            look.x+=hand.x*share+input.Spin*76*TurnSpeed*dt/glass;
+            look.y=Mathf.Clamp(look.y-hand.y*share,-MostUp,MostDown);
+            if (input.Wheel==0 && input.KeyZoom==0) { atStop+=dt; return; }
+            float by=Mathf.Exp((.18f*input.Wheel+2.4f*input.KeyZoom*dt)*ZoomSpeed);
+            if (glassGoal>1)
+            {
+                glassGoal=Mathf.Min(LastGlass,glassGoal*by);
+                if (glassGoal<FirstGlass) glassGoal=1;
+            }
+            // One gesture brings him to the shoulder, the next one to the sight.
+            else if (by>1 && (atMount || zoomFactor==ShoulderStop))
+            {
+                if (!input.Tail && atStop>=GestureGap) glassGoal=FirstGlass;
+            }
+            else zoomFactor=Mathf.Clamp(zoomFactor/by,ShoulderStop,2);
+            atStop=0;
+        }
         float crossing, crossingView;
         internal bool InEyes => savedNear>0;
 
@@ -692,7 +832,8 @@ namespace Siltline
         void Beside(float dt=0) => GroundShot(aim,heading,range,rise,exitAngle,approach,-.2f*Mathf.Sin((heading-course)*Mathf.Deg2Rad),0,dt);
 
         // The field pose stays put throughout, including when the player turns back halfway.
-        internal void Follow(FieldGame play,Group unit,int slot,in Motion motion,float fraction,float dt)
+        // With a passenger the unit is what carries him. The view stays his: zoom and turn are kept while he gets in and out.
+        internal void Follow(FieldGame play,Group unit,int slot,in Motion motion,float fraction,float dt,int? passenger=null)
         {
             rideTurn=null;
             if (unit==null && !LowView) return;
@@ -714,7 +855,7 @@ namespace Siltline
             }
             if (unit!=null) stillFor=0;
             if (stillFor>0) { stillFor-=dt; return; }
-            if (unit==null) { enterEyes=false; crossing=0; }
+            if (unit==null) { enterEyes=Laying=false; crossing=0; }
             bool entering=!LowView;
             if (unit==null && Arrived) heading=Bearing+Mathf.DeltaAngle(Bearing,heading);
             approach=Mathf.MoveTowards(approach,unit==null ? 0 : 1,dt/(unit==null ? OutTime : InTime));
@@ -773,8 +914,7 @@ namespace Siltline
                     body.size.x>0 ? body.size.x : 2*Routes.WreckSize(unit).x;
                 float back=Framing(length,Aspect());
                 float height=machine==null ? Skirmish.TorsoHeight(true,motion.Stance) : body.center.y;
-                // At the gun he looks down past the helicopter. The horizon stays in the top of the picture.
-                float up=flying ? play.AtControls ? back*GunnerRise : 0 : machine==null ? unit.Stats.Eye-Skirmish.TorsoHeight(true,Stance.Stand)+2*near :
+                float up=flying ? 0 : machine==null ? unit.Stats.Eye-Skirmish.TorsoHeight(true,Stance.Stand)+2*near :
                     body.max.y+2*near-height;
                 var target=scene.FollowPoint(unit,slot,motion,height);
                 float facing=Yaw(motion.Facing);
@@ -800,22 +940,37 @@ namespace Siltline
                     target=(opening+outwards*clearance).World(house.Foundation+house.Floor+sill);
                     facing=Yaw(-outwards);
                 }
-                if (entering || riderKey!=unit.Reports[slot].Key)
+                int followed=passenger ?? unit.Reports[slot].Key;
+                if (entering || riderKey!=followed)
                 {
                     seat=-1;
-                    riderKey=unit.Reports[slot].Key;
+                    riderKey=followed;
                     blockedFor=extraHeight=atStop=0;
                     zoomFactor=1;
+                    dip=AirDip;
                 }
                 if (entering)
                 {
                     orbit=-30;
                     course=facing;
                 }
+                if (machine!=null && Arrived && play.AtControls)
+                {
+                    seat=-1;
+                    Lay(target,back,body,height,flying,facing,follow,dt);
+                    Beside(dt);
+                    return;
+                }
+                EndLay(facing);
                 if (machine!=null)
                 {
                     rideTurn=scene.RideTurn(unit,slot);
                     bool seated=seat>=0;
+                    // A shoulder that moved to clear the view was the one on foot.
+                    blockedFor=extraHeight=0;
+                    // Close in on somebody who rides is close in on his seat.
+                    if (!seated && zoomFactor==ShoulderStop && passenger is { } man && scene.RiderSeat(unit,man) is var place and >=0)
+                        (seat,nextSeat)=(place-1,true);
                     if (zoomFactor==ShoulderStop && (nextSeat || seated) &&
                         scene.SeatPoint(unit,slot,ref seat,nextSeat,out var chest))
                     {
@@ -836,10 +991,19 @@ namespace Siltline
                         orbit=outsideOrbit;
                     }
                 }
+                // He is out again and the view is off his seat.
+                else if (seat>=0)
+                {
+                    seat=-1;
+                    orbit=outsideOrbit;
+                }
                 // After six time constants less than one part in 400 of a step remains.
                 course=Mathf.LerpAngle(course,facing,1-Mathf.Exp(-dt/(3*Trail)));
-                range=Mathf.Lerp(range,back*zoomFactor,follow);
-                rise=Mathf.Lerp(rise,up+extraHeight,follow);
+                // From the air he looks down, as far as he drags it. A seat is looked into level, under the roof.
+                tiltable=flying && seat<0;
+                float reach=back*zoomFactor, tilt=tiltable ? dip*Mathf.Deg2Rad : 0;
+                range=Mathf.Lerp(range,reach*Mathf.Cos(tilt),follow);
+                rise=Mathf.Lerp(rise,up+extraHeight+reach*Mathf.Sin(tilt),follow);
                 aim=Vector3.Lerp(aim,target,follow);
                 float desired=course+orbit;
                 if (entering) heading=Bearing+Mathf.DeltaAngle(Bearing,desired);
@@ -1035,16 +1199,21 @@ namespace Siltline
             fieldShot=false;
             Lens.orthographic=false;
             Lens.fieldOfView=view;
+            Shader.SetGlobalFloat(SightClear,Laying ? SmokeClear*Mathf.InverseLerp(1,FirstGlass,glass) : 0);
             Lens.clearFlags=CameraClearFlags.Skybox;
             // What is drawn how finely still goes by the size of a flat view.
-            Lens.orthographicSize=LowView ? Reach*open : Mathf.Max(Camp.Fineness,Reach*open);
-            Lens.farClipPlane=LowView ? Reach+Horizon : Mathf.Max(Camp.Horizon,2*Reach);
+            // A glass brings things nearer, not the camera.
+            Lens.orthographicSize=LowView ? Reach*(Laying ? Mathf.Max(open,Open(NormalView)) : open) : Mathf.Max(Camp.Fineness,Reach*open);
+            Lens.farClipPlane=LowView ? Reach+Sees : Mathf.Max(Camp.Horizon,2*Reach);
             Lens.transform.SetPositionAndRotation(eye,rotation);
             Landscape.Haze(Lens,rotation,Reach,2*Lens.orthographicSize);
             // Along the ground the air is brighter than from above.
             RenderSettings.fogColor=Mathf.Lerp(1,1.14f,down)*Lens.backgroundColor;
-            RenderSettings.fogStartDistance=Mathf.Lerp(RenderSettings.fogStartDistance,Camp.Clear,down);
-            RenderSettings.fogEndDistance=Mathf.Lerp(RenderSettings.fogEndDistance,LowView ? Horizon : Camp.Hazy,down);
+            float end=Mathf.Lerp(RenderSettings.fogEndDistance,LowView ? Sees : Camp.Hazy,down);
+            var air=Air(RenderSettings.fogStartDistance,end,Sees,down,LowView);
+            RenderSettings.fogStartDistance=air.start;
+            RenderSettings.fogEndDistance=end;
+            Shader.SetGlobalFloat(AirCleared,air.cleared);
 
             float Zoom(float a,float b) => a*Mathf.Pow(b/a,travel);
         }
@@ -1052,6 +1221,8 @@ namespace Siltline
         public void EndCampShot()
         {
             LeaveEyes();
+            Laying=false;
+            Shader.SetGlobalFloat(SightClear,0);
             stillFor=0;
             if (LowView || scene!=null) Grabbing=leftDrag=false;
             approach=0;
@@ -1063,7 +1234,7 @@ namespace Siltline
         }
 
         // In Follow the saved map span says nothing about how close the lens is.
-        bool SuppressShake => filming || (LowView ? rideTurn.HasValue : Wide);
+        bool SuppressShake => filming || (LowView ? rideTurn.HasValue || Laying : Wide);
 
         public void Shake(float strength)
         {
@@ -1442,6 +1613,7 @@ namespace Siltline
                 var camera=input;
                 sawInput|=input.Pan!=default;
                 camera.Pan=default;
+                camera.Look=mouse?.delta.ReadValue() ?? default;
                 Steer(dt,camera);
             }
             else Steer(dt,input);
@@ -1544,6 +1716,12 @@ namespace Siltline
             {
                 // A drag or turn orbits. A pan releases the rider before the field can move.
                 Steered=input.Pan!=Vector2.zero;
+                if (Laying)
+                {
+                    Grabbing=false;
+                    Turn(input,dt);
+                    return;
+                }
                 var drag=input.Grab && Grabbing ? (input.Pointer-lastPointer)*(180*TurnSpeed/Lens.pixelWidth) : Vector2.zero;
                 Grabbing=input.Grab;
                 lastPointer=input.Pointer;
@@ -1555,6 +1733,7 @@ namespace Siltline
                     return;
                 }
                 orbit+=drag.x+input.Spin*76*TurnSpeed*dt;
+                if (tiltable) dip=Mathf.Clamp(dip-drag.y,-MostUp,MostDown);
                 float before=zoomFactor;
                 // Reaching the shoulder, including an inertial tail, consumes that gesture.
                 if (Arrived && before==ShoulderStop && input.Wheel>0 && !input.Tail && atStop>=GestureGap) enterEyes=true;

@@ -546,8 +546,10 @@ namespace Siltline
             Floor=floor;
         }
 
-        internal string Status => !Joined ? Holding ? "Door under attack" : Open ? "At the open door" : "Forcing the door" :
+        internal string Status => !Joined ? Holding ? "Door under attack" : Open ? "At the open door" : "At the door" :
             Holding ? "Enemy in the house" : Floor==0 ? "Clearing the ground floor" : "Clearing upstairs";
+        // For a tile or a row too narrow for the whole line.
+        internal string Brief => !Joined ? Holding ? "Door attacked" : "At the door" : Holding ? "Enemy inside" : "Clearing";
     }
 
     // How somebody covers ground outside. Whoever waits, watches over the others or is already in the house stands.
@@ -559,7 +561,7 @@ namespace Siltline
         public readonly int Key;
         internal readonly string MusterName;
         [LanLocal("Display names and ranks only, never combat experience")]
-        readonly Dictionary<int,(string name,int rank,int joined)> identities;
+        readonly Dictionary<int,(string name,int rank,int joined,int face)> identities;
         public string Name => identities!=null && identities.TryGetValue(Key,out var veteran) ? veteran.name : MusterName;
         public readonly Vector2 Position, Facing;
         internal readonly Vector2 Aperture;
@@ -618,6 +620,8 @@ namespace Siltline
         // The newer of what he saw and what he was told, while it is fresh enough to act on.
         internal Sighting? News(int tick) => !Sighting.Recent(SawAt,HeardAt,tick) ? null : HeardAt>SawAt ? Shared : Direct;
         public readonly bool Sheltered, Recovered, Running, Smoking, Pinned;
+        // His squad stands by for a man who catches his breath.
+        [LanLocal("Shown to the player. Who waits is worked out again every step")] internal readonly bool RestHalt;
         internal readonly bool Aboard;
         internal readonly Labour FieldLabour;
         internal bool Capable => Condition is not (Condition.Dead or Condition.Unable);
@@ -635,8 +639,9 @@ namespace Siltline
         // What a crew is doing about it.
         [LanLocal("Shown to the player. The crew's own state is in the fingerprint")] internal readonly Reaction Reaction;
         // On a step of his own near his place, not on the way there.
-        [LanLocal("Shown to the player. The step itself is in the fingerprint")] internal readonly OwnStep Aside;
+        internal readonly OwnStep Aside;
         [LanLocal("Shown to the player. His place and speed are in the fingerprint")] internal readonly Going Going;
+        [LanLocal("Shown to the player. The search he waits for is in the fingerprint")] internal readonly bool FindingWay;
         // The desk can count down a reported reload, but cannot see a later change in fire orders.
         internal readonly int GunReadyAt;
         internal readonly int PostOrder;
@@ -666,10 +671,12 @@ namespace Siltline
             FlightHeight=p.Flight?.Height ?? p.Descent?.Rise ?? 0;
             FuelKg=p.Flight?.Fuel ?? 0;
             Duty = p.Duty;
+            RestHalt = p.Team.RestHalt;
             FieldLabour = p.FieldLabour;
             Aboard=p.Aboard;
             Going = p.Going;
             Running = Going==Going.Runs;
+            FindingWay=p.FindingWay(tick);
             Smoking = p.OnBreak(tick);
             Condition = p.Health;
             Fatigue = p.Fatigue;
@@ -746,10 +753,12 @@ namespace Siltline
             Transferring=!p.Team.Stats.Human && tick<p.Team.TransferUntil && !p.TravelPending && p.Health!=Condition.Dead;
             AidPercent=p.Health is Condition.Injured or Condition.Unable ?
                 (byte)Mathf.Clamp((int)(p.Aid*100),0,99) : (byte)0;
-            Building = p.Inside ? p.Building.Id : -1;
+            // The dead stay on the floor where they fell, but they hold no house for their squad.
+            var house=p.Health==Condition.Dead ? null : p.Building;
+            Building = p.Inside && house!=null ? house.Id : -1;
             Post = p.ReportedPost;
-            IndoorPosition=p.IndoorPosition;
-            Entry=p.Building?.ReportFor(p,tick) ?? default;
+            IndoorPosition=house==null ? null : p.IndoorPosition;
+            Entry=house?.ReportFor(p,tick) ?? default;
         }
     }
 
@@ -920,6 +929,8 @@ namespace Siltline
         public bool Covered;
         // The vehicle they are after, where their side last saw it.
         public Sighting? Quarry;
+        // The side of the house the order says to watch. None: as they see fit.
+        public Vector2 Toward;
         public bool Approach => StepOff!=default;
         // A helicopter with this order comes down at the end of it.
         internal readonly bool Lands => Kind==Intent.Hold ? Purpose!=MovePurpose.Unload : Kind==Intent.Move && Purpose is MovePurpose.Land or MovePurpose.Board;
@@ -933,6 +944,7 @@ namespace Siltline
     // The unit on the command map is the last received roll call, not the simulation object.
     public sealed class Group
     {
+        [LanLocal("Names on the crew rows")] internal System.Func<int,string> CrewName;
         public readonly int Id, Party, Side;
         public readonly string Call;
         public readonly string Number;
@@ -1244,6 +1256,40 @@ namespace Siltline
         // including a refusal that leaves the previous one in effect.
         OrderDetails details;
         internal OrderDetails Details => details;
+
+        // What keeps it waiting, for the card, the log and the map. None of it decides anything.
+        [LanLocal("Shown only")] internal Sighting? KeptBy;
+        [LanLocal("Shown only")] internal (Group wounded,Sighting? gun)? AidHeld;
+        [LanLocal("Shown only")] internal int WaitTold=-CommandPost.FightQuiet;
+        // The gun this unit, or the man it would fetch, is kept from.
+        internal Sighting? HeldBy => details.Pause is OrderPause.Outgunned or OrderPause.Breaking ? KeptBy : AidHeld?.gun;
+
+        // A halt for a gun names it once it is known which one it was.
+        internal string PauseReason
+        {
+            get
+            {
+                if (KeptBy is not Sighting gun || details.Pause is not (OrderPause.Outgunned or OrderPause.Breaking)) return details.Pause.Reason();
+                bool running=details.Pause==OrderPause.Breaking;
+                if (gun.Stats.Helicopter) return running ? "Running for cover from an enemy helicopter" : "Paused, out of sight of an enemy helicopter";
+                return gun.Shape==Role.Tank ? running ? "Running for cover from an enemy tank" : "Paused, out of sight of an enemy tank" :
+                    running ? "Running for cover from enemy armour" : "Paused, out of sight of enemy armour";
+            }
+        }
+
+        // Why nobody fetches the wounded, on the card of the casualty and of the medic who waits.
+        internal string AidWait
+        {
+            get
+            {
+                if (AidHeld is not { } wait) return null;
+                var shape=wait.gun?.Shape;
+                if (wait.wounded==this) return shape==null ? "Wounded wait, in the enemy's sight" :
+                    shape==Role.Tank ? "Wounded wait, enemy tank covers them" : "Wounded wait, enemy armour covers them";
+                return Label(shape==null ? "Waiting, enemy sees " : shape==Role.Tank ? "Waiting, enemy tank covers " : "Waiting, enemy armour covers ",
+                    wait.wounded.Call);
+            }
+        }
         internal Intent? Order => details.Kind;
         internal Assignment PendingWork;
         internal (bool run,Vector2 heading)? PendingMove;
@@ -1311,9 +1357,12 @@ namespace Siltline
         public readonly List<Vector2> Course = new List<Vector2>();
         internal int CourseRevision = -1, CourseReview;
         internal float CourseCost;
+        // The pieces of it that reported weapons see, for the picture.
+        internal readonly List<(Vector2 from,Vector2 to)> CourseFire=new();
         internal void ClearCourse()
         {
             Course.Clear();
+            CourseFire.Clear();
             CourseRevision=-1;
         }
 
@@ -1372,18 +1421,19 @@ namespace Siltline
             {
                 foreach (ref readonly var p in Reports)
                     if (p.Condition==Condition.Unable && p.Duty==Duty.Evacuated) return "Wounded, on the way out";
-                return "Needs aid";
+                return AidWait ?? "Needs aid";
             }
             if (Riding!=null && !Pending) return Label("Aboard ",Riding.Call);
-            if (Boarding!=null) return details.Pause==OrderPause.Boarding ? "Treating a wounded soldier first" : Label("Boarding ",Boarding.Call);
+            if (Boarding!=null) return details.Pause==OrderPause.Boarding ? AidWait ?? "Treating a wounded soldier first" : Label("Boarding ",Boarding.Call);
             if (Party>=0 || Stats==Profile.Crewman && Issued==0)
                 return Party<0 && !EnRoute ? LastOut.Waiting : "Returning to base";
             if (Supply is { RoadDanger:true }) return Supply.Why;
             if (Pending) return Purpose==MovePurpose.Direct ? Label("Sent to ",Place) : Label("Sent: ",Task);
-            if (details.Pause==OrderPause.Supplies && Stats.DirectArmor) return "Fetching ammunition";
+            if (details.Pause==OrderPause.Supplies && (Stats.DirectArmor || Purpose==MovePurpose.Service && Order!=Intent.Work)) return "Fetching ammunition";
             if (AwaitsRounds) return "Out of ammo, waiting for supplies";
             if (details.Pause==OrderPause.Evading && EnRoute && ActiveVehicle && Vehicle.Burning(people[0].Injuries)) return "On fire, getting away";
-            if (details.Pause is not (OrderPause.None or OrderPause.Guiding)) return details.Pause.Reason();
+            if (EnRoute && details.Pause is OrderPause.None or OrderPause.Regrouping && people[LeaderSlot].RestHalt) return "Resting the wounded";
+            if (details.Pause is not (OrderPause.None or OrderPause.Guiding)) return PauseReason;
             if (Entry.Active) return Entry.Status;
             if (Target>=0 && Held==0 && Reply==OrderReply.Short) return "Door blocked";
             if (WorkBlocked) return "Held up";
@@ -1428,6 +1478,7 @@ namespace Siltline
             }
             if (helping) return "Giving aid";
             if (approaching) return "Going to help";
+            if (AidHeld is { } held && held.wounded!=this) return AidWait;
             if (shelter) return "Seeking shelter";
             if (stalks!=Section.Stalking.None) return stalks==Section.Stalking.Closing ? "Creeping up" : "Taking aim";
             if (waiting && TrenchPosts!=null) detail=ActivityDetail.TrenchBlocked;
@@ -1441,8 +1492,9 @@ namespace Siltline
             if (EnRoute)
             {
                 if (Purpose==MovePurpose.Service) return Task;
-                if (Purpose==MovePurpose.Withdraw) return "Breaking contact";
+                if (Purpose==MovePurpose.Withdraw) return "Retreating";
                 if (Purpose==MovePurpose.Circle) return Label("Circling ",Place);
+                if (people[LeaderSlot].FindingWay) return "Finding a way";
                 if (moving>0 && firing+looking+digging==moving)
                     return looking>0 ? "Moving to see the enemy" : firing>0 ? "Moving to a firing position" : "Taking cover in the trench";
                 // Nobody of them is on his feet: say what keeps them, not where they would be going.
@@ -1456,7 +1508,7 @@ namespace Siltline
                     Label(way==Going.Runs ? "Running to " : way==Going.Crawls ? "Crawling to " : "Moving to ",goal);
             }
             if (expected.Count!=0) return Label("Waiting for ",expected[0].Call);
-            if (showCondition && Wounded>0) return "Injured";
+            if (showCondition && Wounded>0) return AidWait ?? "Injured";
             if (showCondition && Damaged) return people[0].Crew.Wounds!=0 ? people[0].Crew.Report(Stats) : "Damaged";
             if (resting) return "Resting";
             if (people[LeaderSlot].Covers)
@@ -1573,6 +1625,8 @@ namespace Siltline
         internal Section Truck;
         internal int TruckDue;
         internal bool Opened;
+        // A truck bound here was lost to armour or aircraft. Until then no truck follows it: see Stalked.
+        internal int HuntedUntil;
         internal bool HasTruck => !MainYard && Type is Works.ForwardBase or Works.Depot or Works.Helipad;
         public bool Linked => Opened && Truck?.Supply?.Blocked!=true;
         public string Name;

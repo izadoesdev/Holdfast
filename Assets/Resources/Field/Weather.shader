@@ -81,6 +81,10 @@ Shader "Siltline/Wind"
                 half4 air:TEXCOORD10; // the light of the haze in front of it, and the share of its own that comes through
             };
 
+            // Smoke right before the lens of a gun sight is far out of its focus, so most of the view comes past it. In metres, 0 without one.
+            float _SightClear;
+            half PastSight(float eye) { return _SightClear>0 ? lerp(.12h,1,(half)smoothstep(.5*_SightClear,_SightClear,eye)) : 1; }
+
             half3 Unpack(float colour) { return floor(fmod(colour*float3(1.0/65536,1.0/256,1),256))/255; }
 
             float SceneMetres(Varying i)
@@ -806,7 +810,7 @@ Shader "Siltline/Wind"
                     seen.rgb*=seen.a;
                 }
                 seen.rgb=seen.rgb*i.air.a+i.air.rgb*seen.a;
-                return seen*(1-_Again);
+                return seen*((1-_Again)*PastSight(i.eye));
                 #endif
             }
             ENDHLSL

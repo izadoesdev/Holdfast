@@ -115,6 +115,9 @@ namespace Siltline.Editor
             UnseenCover();
             DamagedWindows();
             ScreenedApproach(vale,field);
+            ArriveTogether(vale,new Battlefield(CheckTerrain.Flat()));
+            AnotherWayIn(vale,new Battlefield(CheckTerrain.Flat()));
+            LiesInWait(vale);
             PendingFlank(new Battlefield(CheckTerrain.Flat()));
             Patrols(vale,field);
             DroneWatch(vale,field);
@@ -218,6 +221,7 @@ namespace Siltline.Editor
             HoldoutEvacuation(vale);
             GuardApproach(Vale.Load(District.Foundry));
             GatePair(vale);
+            GuardLot(vale);
             GateWindow(vale);
             AlliedGuard(vale);
             AlliedGuard(Vale.Load(),swapYards:true);
@@ -1442,6 +1446,134 @@ namespace Siltline.Editor
                         $"In {pictures} pictures the road past a tank became {string.Join(" ",unit.Course)} instead of {string.Join(" ",whole)}");
                 }
             }
+        }
+
+        static void ArriveTogether(Vale vale,Battlefield field)
+        {
+            var town=TownChecks.Seen(field,2);
+            var house=new Structure(0,"Farm","North",town.Center+Vector2.up*45,0,3.7f,new Routes(),town.Center);
+            var desk=new CommandPost();
+            var ai=field.Planner(new Force(-1,vale.home,"Test",0),new[]{house},towns:new[]{town});
+            var far=town.Center-Vector2.up*300;
+            Station(desk,field,Role.Line,far,1);
+            var partner=desk.Units[0];
+            desk.Receive(new Sighting(502,1,"Window",house.Post(0),Vector2.down,Role.Line),1);
+            ai.Think(desk,1,false);
+            ReportMove(partner,1,ai.Orders.Find(d=>d.Group==partner.Id).Point);
+            var edge=town.Center-Vector2.up*(Town.SearchRadius+38);
+            Station(desk,field,Role.Line,edge,101);
+            var near=desk.Units[1];
+            partner.Position=far+Vector2.up*5;
+            desk.Receive(new Sighting(502,101,"Window",house.Post(0),Vector2.down,Role.Line),101);
+            ai.ReviewWithFreshReports(desk,101,false);
+            var order=ai.Orders.Find(d=>d.Group==near.Id);
+            Require(order.Reason=="Wait for the others" && order.Point==edge,"A squad at the edge went in alone while another was on its way");
+            // The other squad stops getting closer: nobody waits for it any longer.
+            ReportMove(near,101,edge);
+            desk.Receive(new Sighting(502,901,"Window",house.Post(0),Vector2.down,Role.Line),901);
+            ai.ReviewWithFreshReports(desk,901,false);
+            Require(ai.Orders.Exists(d=>d.Group==near.Id && d.Point!=edge && (d.Point-town.Center).sqrMagnitude<(edge-town.Center).sqrMagnitude),
+                "A squad went on waiting for one that had stopped coming");
+        }
+
+        static void AnotherWayIn(Vale vale,Battlefield field)
+        {
+            var town=TownChecks.Seen(field,2);
+            var house=new Structure(0,"Farm","North",town.Center+Vector2.up*11,0,3.7f,new Routes(),town.Center);
+            var from=town.Center-Vector2.up*220;
+            // Where the next squad is sent, long after the spot itself is quiet again.
+            Vector2 NextWay(Vector2? bledAt)
+            {
+                var desk=new CommandPost();
+                var ai=field.Planner(new Force(-1,vale.home,"Test",0),new[]{house},towns:new[]{town});
+                var first=Station(desk,field,Role.Line,from,1);
+                var g=desk.Units[0];
+                void Window(int tick) => desk.Receive(new Sighting(503,tick,"Window",house.Post(0),Vector2.down,Role.Line),tick);
+                Window(1);
+                ai.Think(desk,1,false);
+                ReportMove(g,1,ai.Orders.Find(d=>d.Group==g.Id).Point);
+                if (bledAt is Vector2 spot)
+                {
+                    // A man falls on the way in.
+                    first.People[1].Health=Condition.Dead;
+                    ReportAt(desk,first,spot,101);
+                    g.EnRoute=true;
+                }
+                Window(101);
+                ai.Think(desk,101,false);
+                Station(desk,field,Role.Line,from,1201);
+                Window(1201);
+                ai.ReviewWithFreshReports(desk,1201,false);
+                var next=ai.Orders.Find(d=>d.Group==desk.Units[1].Id);
+                Require(next.Reason!=null,"No second squad sent to the held town");
+                return next.Point;
+            }
+            var usual=NextWay(null);
+            Require(Vector2.Angle(NextWay(usual)-town.Center,usual-town.Center)>30,"The next squad went the way the last one was bled");
+        }
+
+        static void LiesInWait(Vale vale)
+        {
+            // Their guard with nobody about holds its fire of its own accord.
+            var town=new Skirmish(vale,new MatchRules(BattleMode.TownControl),1);
+            var held=town.Towns.OrderBy(t=>(t.Center-town.Rival.Yard).sqrMagnitude).First();
+            var house=town.Map.Structures.Where(b=>b.BuiltBy==0 && b.Holdable && Structure.Enterable(b.Model) && held.Contains(b.Door) && b.Capacity>=8)
+                .OrderBy(b=>(b.Center-held.Center).sqrMagnitude).Skip(1).First();
+            foreach (var man in town.Sections(-1).Where(c=>c.Stats.CanCapture).SelectMany(c=>c.People)) man.ResolveInjury(town.Map,true,0,town.Ticks);
+            var guard=town.StageCheck(-1,Role.Line,house.Door);
+            guard.NextReport=1;
+            town.Garrison(town.Desk(-1).Units[guard.Id],house);
+            Require(town.Wait(()=>guard.Lying,60),"A guard with nobody about did not lie in wait");
+
+            (Skirmish game,Section lying,Section passer) Scene(bool quiet)
+            {
+                var game=CheckTerrain.Flat().Encounter();
+                var at=game.Map.Size.Center;
+                var lying=game.StageCheck(-1,Role.Line,at);
+                var up=at+Vector2.up*(Commander.CloseReach+35);
+                var passer=quiet ? game.StageQuiet(1,Role.Line,up) : game.StageCheck(1,Role.Line,up);
+                lying.LieInWait(game.Ticks);
+                return (game,lying,passer);
+            }
+            static int Rounds(Section team) => team.People.Sum(p=>p.Ammo);
+            static void Walk(Section team,float along)
+            {
+                var from=team.Leader.Position;
+                foreach (var p in team.People) p.Put(p.Position+(along-from.y)*Vector2.up);
+            }
+
+            var (walk,squad,stroller)=Scene(quiet:true);
+            int loaded=Rounds(squad);
+            walk.Wait(()=>false,5);
+            Require(squad.Lying && squad.NearestSeen(walk.Ticks)<Person.RifleRange && Rounds(squad)==loaded,"A squad lying in wait fired early");
+            Walk(stroller,walk.Map.Size.Center.y+Commander.CloseReach*.6f);
+            Require(walk.Wait(()=>!squad.Lying && Rounds(squad)<loaded,10),"Nobody opened on men who walked into the ambush");
+
+            (walk,squad,stroller)=Scene(quiet:true);
+            walk.Wait(()=>false,5);
+            Walk(stroller,stroller.Leader.Position.y+25);
+            Require(walk.Wait(()=>!squad.Lying,10),"A squad lay quiet while the men it had in view drew away");
+
+            (walk,squad,_)=Scene(quiet:false);
+            Require(walk.Wait(()=>!squad.Lying,10),"A squad under fire went on lying in wait");
+
+            (walk,squad,_)=Scene(quiet:true);
+            walk.StageCheck(-1,Role.Line,walk.Map.Size.Center+Vector2.right*30);
+            Require(walk.Wait(()=>!squad.Lying,10),"A squad lay quiet beside a friend who was shooting");
+
+            // His own held squad says when they are that near, once, and leaves the word to him.
+            var cue=CheckTerrain.Flat().Encounter();
+            var middle=cue.Map.Size.Center;
+            var waiting=cue.StageQuiet(1,Role.Line,middle);
+            var walker=cue.StageQuiet(-1,Role.Line,middle+Vector2.up*(Commander.CloseReach+35));
+            int Calls() => cue.Desk(1).Log.Count(x=>x.Text.EndsWith("Enemy in our sights"));
+            loaded=Rounds(waiting);
+            cue.Wait(()=>false,5);
+            Require(!waiting.InSights(cue.Ticks) && Calls()==0,"A held squad called an enemy it would mostly miss");
+            Walk(walker,middle.y+Commander.CloseReach*.6f);
+            Require(cue.Wait(()=>waiting.InSights(cue.Ticks),10),"A held squad never said the enemy was in its sights");
+            cue.Wait(()=>false,15);
+            Require(Calls()==1 && waiting.HoldFire && Rounds(waiting)==loaded,"A held squad said it over and over, or opened by itself");
         }
 
         static void ScreenedApproach(Vale vale,Battlefield field)
@@ -3048,6 +3180,8 @@ namespace Siltline.Editor
             ExcavatorRoad();
             RecalledCrew();
             DriversResume();
+            DriversGiveUp(false);
+            DriversGiveUp(true);
             TownUpkeep();
             RestingCrew();
             ForwardBaseCrew();
@@ -3127,6 +3261,57 @@ namespace Siltline.Editor
                 "An excavator that left took the job behind it along");
             Review(242,Skirmish.ContestRadius-10);
             Require(!ai.Orders.Exists(d=>d.Kind is Directive.Move or Directive.Cancel),"Called a job off without calling the crew back");
+        }
+
+        // A delivery with no way through or round waits as long as walking there would take, not for the rest of the battle.
+        // Then its driver is free for the next job, whether he was called back or has stopped for what he sees himself.
+        static void DriversGiveUp(bool covered)
+        {
+            var game=CheckTerrain.Flat().Encounter();
+            var at=game.Map.Size.Center;
+            var truck=game.StageCheck(-1,Role.Hauler,at);
+            var dry=game.StageCheck(-1,Role.Line,at+Vector2.right*150);
+            truck.Reserve=truck.Capacity;
+            dry.Reserve=0;
+            foreach (var p in dry.People) p.Ammo=0;
+            var desk=game.Desk(-1);
+            var g=desk.Units[truck.Id];
+            var ai=game.Resident;
+            Direction Review(bool watched,string reason)
+            {
+                desk.ReportNow(game.Ticks,truck);
+                desk.ReportNow(game.Ticks,dry);
+                if (watched) desk.Receive(new Sighting(501,game.Ticks,"Contact",at+Vector2.right*75,Vector2.left,Role.Line),game.Ticks);
+                ai.Think(desk,game.Ticks,true);
+                return ai.Orders.Find(d=>d.Group==truck.Id && d.Reason==reason);
+            }
+            void Deliver() => game.RadioFor(-1).Advance(game.Ticks+=100);
+            Deliver();
+            var load=Review(false,"Deliver stores");
+            Require(load.Reason!=null,"no truck was sent to the dry squad");
+            game.Transmit(truck,Intent.Move,load.Point,load.Reason,purpose:load.Purpose);
+            ai.ServiceOrder(g);
+            Deliver();
+            var back=Review(true,"Pull back out of fire");
+            Require(back.Evade==true,"the truck drove on into a rifle squad");
+            if (covered) Require(truck.PauseOrder(OrderPause.Watched,game.Ticks),"the truck could not stop for the rifles");
+            else game.ShelterDriver(truck,back.Point,true);
+            Deliver();
+            truck.Leader.Put(back.Point);
+            truck.Leader.StandDown(game.Ticks);
+            int since=game.Ticks;
+            Direction wait=default;
+            while (wait.Reason==null && game.Ticks-since<6*60*Production.TicksPerSecond)
+            {
+                wait=Review(true,"Wait for a safe road");
+                Deliver();
+            }
+            Require(wait.Reason!=null && game.Ticks-since>=30*Production.TicksPerSecond,
+                wait.Reason==null ? "a truck with no way through stayed parked with its load for six minutes" :
+                "the truck gave up its delivery before walking there would have been quicker");
+            game.Transmit(truck,Intent.Move,wait.Point,wait.Reason,purpose:wait.Purpose);
+            Deliver();
+            Require(truck.PausedFor==OrderPause.None && !ai.OnRun(g.Id),"the truck was not freed for the next job");
         }
 
         static void DriversResume()
@@ -3926,7 +4111,9 @@ namespace Siltline.Editor
             // reckons with for a march from there to the enemy's yard, whether a squad goes alone or a pair keeps together. Then he attacks as soon as three squads can have come up, and may
             // go the long way round.
             Require(game.Resident.Secured is 1 or 2,$"{game.Resident.Secured} stops before the interruption");
-            int advance=game.Ticks+(int)(Commander.AdvanceTicks*Vector2.Distance(game.Resident.Operations[0].Objective,alder)/250);
+            // In some starts his first attack opens a few seconds later. Until then he stands where the ride left him.
+            var from=game.Resident.Operations.Count>0 ? game.Resident.Operations[0].Objective : game.Resident.Gathering;
+            int advance=game.Ticks+(int)(Commander.AdvanceTicks*Vector2.Distance(from,alder)/250);
             int limit=advance+300*Production.TicksPerSecond;
             while (game.Ticks<limit && game.Winner==0)
             {
@@ -3939,6 +4126,7 @@ namespace Siltline.Editor
                         if (order.Group>=0 && order.Purpose==MovePurpose.Attack &&
                             (order.Point-alder).sqrMagnitude<(game.ResidentDesk.Units[order.Group].Position-alder).sqrMagnitude)
                             stopsAtOrder=game.Resident.Secured;
+                if (game.Resident.Operations.Count==0) continue;
                 var fight=game.Resident.Operations[^1];
                 if (defended && fight.End<0)
                     foreach (var shot in game.AllShots)
@@ -4909,6 +5097,7 @@ namespace Siltline.Editor
                 Require(!Leaves(2+2*15*Production.TicksPerSecond,true),"A hurt squad left its house under fire");
                 team.Leader.Strain=0;
                 Require(Leaves(2+3*15*Production.TicksPerSecond,true),"A hurt squad stayed behind after the way back had cleared");
+                Require(!ai.CanSpare(desk.Units[team.Id],desk,2+3*15*Production.TicksPerSecond,house),"A crew call turned a hurt squad round on its way to help");
             }
         }
 
@@ -5199,12 +5388,20 @@ namespace Siltline.Editor
                 }
             }
 
-            // From here the gun covers the entire pull, but a loaded truck can work from just beyond it.
+            // Walls round the hull leave the cable no lane, but a loaded truck can still work from just beyond the gun.
             {
                 var own=new Force(-1,home,"Test",0) { Supplies=400 };
                 var desk=new CommandPost();
-                var ai=game.Resident.Opponent(own);
                 var stopped=Register(desk,game.Map,Role.Hauler,at,1);
+                // A tow comes as far as the lane lets it, so the walls stand within a metre of the hull.
+                var half=Routes.WreckSize(desk.Units[stopped.Id]);
+                var facing=desk.Units[stopped.Id].Reports[0].Facing;
+                var walls=new[]{Vector2.right,Vector2.up,Vector2.left,Vector2.down}
+                    .Select(side=>new Routes.Strip(at+side*((Mathf.Abs(Vector2.Dot(side,facing))>.7f ? half.x : half.y)+.8f),
+                        Vector2.Perpendicular(side),new Vector2(8.5f,.3f))).ToArray();
+                var ai=game.Resident.Opponent(own);
+                // The computer plans on its own survey of the ground, so the walls stand there.
+                foreach (var wall in walls) ai.PlanningMap.Routes.Stand(wall);
                 var truck=Register(desk,game.Map,Role.Hauler,home,1,reserve:100);
                 stopped.Leader.Crew.CabHits=5;
                 stopped.Leader.Crew.Disabled=true;
@@ -5213,12 +5410,13 @@ namespace Siltline.Editor
                 ReportAt(desk,stopped,at,quiet);
                 ReportAt(desk,truck,home,quiet);
                 var gun=new Sighting(501,quiet,"Contact",at,Vector2.left,Role.Line);
-                var from=at+Vector2.right*(gun.Coverage-Skirmish.MaxPull-1);
+                var from=at+Vector2.right*(gun.Coverage-11);
                 desk.Receive(new Sighting(501,quiet,"Contact",from,Vector2.left,Role.Line),quiet);
                 ai.Think(desk,quiet,false);
                 Require(ai.Orders.Exists(d=>d.Group==truck.Id && d.Reason.StartsWith("Repair ") &&
                     Vector2.Distance(d.Point,at)<own.TruckReach && Vector2.Distance(d.Point,from)>gun.Coverage),
                     "An impossible tow blocked a repair from cover");
+                foreach (var wall in walls) ai.PlanningMap.Routes.Stand(wall,true);
             }
 
             // The crew can clear its own stale loss report before the wider danger area expires.
@@ -7261,7 +7459,7 @@ namespace Siltline.Editor
             void Check(int squads,bool away=false,int side=-1,int armies=2,bool late=false)
             {
                 var rules=new MatchRules(BattleMode.Conquest,rival:Difficulty.Easy,teamCount:armies,
-                    aiMask:1<<MatchRules.IndexOf(side));
+                    aiMask:1<<MatchRules.IndexOf(side),guided:true);
                 var game=new Skirmish(vale,rules,89);
                 var own=game.Of(side);
                 var desk=game.Desk(side);
@@ -8061,6 +8259,22 @@ namespace Siltline.Editor
             int one=1<<1,both=one | 1<<2;
             Require(gate.Reservations(one)==one && gate.Reservations(both)==0 && road.Reservations(both)==both,
                 "Follow-up orders repeated a street or skipped the near side of a normal town");
+        }
+
+        // With nothing seen, the defender of the gate does not watch the same corner every battle.
+        static void GuardLot(Vale vale)
+        {
+            var posts=new HashSet<Vector2>();
+            for (int seed=0;seed<8;seed++)
+            {
+                var game=new Skirmish(vale,new MatchRules(BattleMode.Breakthrough,versus:true),seed);
+                var ai=game.Resident;
+                var desk=game.Desk(-1);
+                foreach (var t in game.Sections(-1)) ReportAt(desk,t,t.Position,1);
+                ai.Think(desk,1,false,crossing:game.Towns);
+                foreach (var d in ai.Orders) if (d.Reason=="Cut the route") posts.Add(d.Point);
+            }
+            Require(posts.Count>1,$"The defender watched {posts.Count} corner(s) of the middle town in eight battles");
         }
 
         // A squad that is sent to the gate again takes the truck beside it, as a new one would.

@@ -107,6 +107,7 @@ namespace Siltline.Editor
             Check(Wet(water) && !Wet(a) && mesh.flow.Exists(v=>v.z>0 && v.y<0),"river mesh coverage or flow");
             foreach (var mode in new[]{Travel.Foot,Travel.Wheel})
                 Check(!roads.Free(water,mode) && roads.OpenSegment(a,b,mode),"water or deck access "+mode);
+            Check(!roads.OpenSegment(new(250,600),new(480,600),Travel.Foot),"a straight walk goes over the river");
             Check(!map.AboveGround(water.World(-2),water.World(-4)) && map.CollisionFloor(water)==-3 &&
                 map.PhysicalHeight(water)==-8,"round missed water or bed moved");
             Check(!roads.Free(new Vector2(water.x,.5f),Travel.Foot) &&

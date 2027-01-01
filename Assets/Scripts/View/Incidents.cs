@@ -249,7 +249,7 @@ namespace Siltline
             newsRead=0;
         }
 
-        internal static bool GoodNews(DeskUpdate kind) => kind is DeskUpdate.EnemyDestroyed or DeskUpdate.EnemyAbandoned or DeskUpdate.EnemyDisabled or DeskUpdate.Impact;
+        internal static bool GoodNews(DeskUpdate kind) => kind is DeskUpdate.EnemyDestroyed or DeskUpdate.EnemyAbandoned or DeskUpdate.EnemyDisabled or DeskUpdate.Impact or DeskUpdate.EnemyDown or DeskUpdate.EnemySurrender;
 
         // Runs with every picture of the match, whatever panel covers the field.
         internal void ReadNews()
@@ -268,7 +268,8 @@ namespace Siltline
                 // The central announcement can be waiting behind a town change or an aimed order.
                 if (item.Critical) Mark(item,item.Kind switch
                 {
-                    DeskUpdate.TownLost => item.Text.Split(" / ")[0],
+                    // A town that fell for want of a second block says why.
+                    DeskUpdate.TownLost => item.Text.Contains("second block") ? DisplayFacts(item.Text) : item.Text.Split(" / ")[0],
                     DeskUpdate.Destroyed or DeskUpdate.SquadLost => Join("Lost · ",LossLine(item.Cause)),
                     _ => StyleOf(item.Kind).Label
                 });
@@ -348,10 +349,13 @@ namespace Siltline
             CatchUp.Visited(serial,FilmTime.Now);
         }
 
+        // The report the headline is telling just now, which the rail leaves to it.
+        int Headline => !play.Aiming && moments.Count>0 ? moments[0].Report.Serial : 0;
+
         void UnreadWarnings()
         {
             // Keep the jump destination, but spend the row's reading time only after its headline.
-            int headline=!play.Aiming && moments.Count>0 ? moments[0].Report.Serial : 0;
+            int headline=Headline;
             foreach (var notice in unread)
             {
                 bool show=notice.Left>0 && notice.Item.Serial!=headline;

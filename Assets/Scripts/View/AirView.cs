@@ -26,6 +26,57 @@ namespace Siltline
         const float AirClose=10, AirWide=3*Sortie.Radius, StationSpan=68;
         internal float AirMagnification => AirWide/AirSpan;
         internal float AirZoomFraction => Mathf.Log(AirMagnification)/Mathf.Log(AirWide/AirClose);
+        // The scout team whose drone's picture stands where the field was. It is for looking: the side's own contacts on the
+        // ground the drone sees, and no orders from a click.
+        Group lensTeam;
+        float lensFocal;
+        // The patrol cameras' wide and long lens, mm on the 24 mm gate of the other pictures (docs/FORMULAS.md, "Patrol cameras").
+        const float WideLens=24, LongLens=162;
+        internal bool Scoping => lensTeam!=null;
+        internal int LensDrone => lensTeam?.Id ?? -1;
+        bool DroneFlies(Group team) => team.Stats.PilotsDrone && team.Scouting && Game.DronePose(team,1,out _);
+
+        void ToggleDroneView()
+        {
+            if (Scoping) { CloseDroneView(); return; }
+            var team=First;
+            if (Modal || InAir || team==null || !DroneFlies(team)) return;
+            Cancel();
+            BeginNavigation();
+            (lensTeam,lensFocal)=(team,WideLens);
+            video.Picture.Cut();
+            LensSound();
+        }
+
+        void CloseDroneView()
+        {
+            if (!Scoping) return;
+            lensTeam=null;
+            video.AirLook(false,false);
+            Rig.EndSurveyShot();
+        }
+
+        // A pan leaves the picture, as it leaves Follow. The wheel zooms the drone's lens, not the view under it.
+        void SteerLens(CameraInput input,float dt)
+        {
+            if (input.Pan!=Vector2.zero || input.Grab) { CloseDroneView(); return; }
+            float zoom=.18f*Mathf.Clamp(input.Wheel,-3,3)+2.4f*dt*input.KeyZoom;
+            lensFocal=Mathf.Clamp(lensFocal*Mathf.Exp(zoom*Rig.ZoomSpeed),WideLens,LongLens);
+        }
+
+        // From where the drone is, on what it circles over: the marked spot, or its crew. Its gimbal holds that as it flies round.
+        void DroneShot()
+        {
+            if (!Game.DronePose(lensTeam,remainder/Skirmish.Step,out var eye,drift:false)) return;
+            var team=Game.Sections(lensTeam.Side)[lensTeam.Id];
+            var mark=team.DroneTask==Patrol.Local ? team.Position : team.PatrolCenter;
+            Rig.LensShot(eye,mark.World(Game.Map.Elevation(mark)),2*Mathf.Atan(12/lensFocal)*Mathf.Rad2Deg,team.Drone.DroneYaw);
+            float missing=0;
+            if (MenuMotion && !Paused) missing=video.Picture.Owe(mark,Rig.SoundSpan,false,FilmTime.Step);
+            else video.Picture.Settle(mark,Rig.SoundSpan,false);
+            video.AirLook(true,false,missing:missing);
+        }
+
         void LensSound()
         {
             // Entering the feed or changing glass briefly closes the exposure.
@@ -55,6 +106,7 @@ namespace Siltline
 
         void EnterAir()
         {
+            CloseDroneView();
             Cancel();
             HaltInput();
             airTicket=Game.Own.Air.Ticket;
@@ -262,7 +314,7 @@ namespace Siltline
                 Mathf.SmoothStep(-.66f,0,(FilmTime.Now-irisOpened)/.32f) : 0;
             float age=(AirTick-air.Impact)*Skirmish.Step;
             // The blast can destroy its own roof. Keep the viewer's recorded hit
-            // for the confirmation even when camera motion is disabled.
+            // for the confirmation even when camera shake is off.
             AirImpact=null;
             float missing=0;
             if (air.Strike==AirStrike.Complete && age>=0 && age<2)
@@ -273,7 +325,7 @@ namespace Siltline
                     var s=shells[i];
                     if (!s.Hellfire || s.Side!=Game.Viewer || s.Tick!=air.Impact || !s.Burst) continue;
                     AirImpact=s.Landing;
-                    if (!MenuMotion || age>=.82f) break;
+                    if (!Prefs.Shake.Enabled || age>=.82f) break;
                     // A burst outside the picture must never shake or bleach this view.
                     var local=Quaternion.Inverse(rotation)*(s.Landing-center.World(Game.Map.Elevation(center)));
                     float edge=Mathf.Max(Mathf.Abs(local.x)/Rig.Lens.aspect,Mathf.Abs(local.y))/AirSpan;
@@ -293,7 +345,7 @@ namespace Siltline
             else
             {
                 video.Picture.Settle(air.Station+airOffset,AirSpan,Infrared);
-                missing=0;
+                if (Paused) missing=0;
             }
             Rig.SurveyShot(center,AirSpan,rotation,Game.Map.Elevation(center));
             video.AirLook(true,Infrared,response,missing);
@@ -348,6 +400,13 @@ namespace Siltline
                 };
                 Graphics.RenderMesh(draw,mesh,0,Matrix4x4.TRS(at,orientation,Vector3.one)*basis);
             }
+        }
+
+        // Behind the loading page: read on the first sight of a drone or an air strike, they stopped the picture.
+        internal void LoadAircraft(Faction faction)
+        {
+            FlightModel(faction,true);
+            FlightModel(faction,false);
         }
 
         FlightPart[] FlightModel(Faction faction,bool scout)
@@ -484,12 +543,13 @@ namespace Siltline
             if (field.Deserted) return;
             // Only use the viewer's picture. Enemy operators in sight
             // do not grant a live view of the aircraft they are controlling.
-            Frame.Each((e:this,camera,game,fraction,pixel),game.Drones.Count,static (s,i) =>
+            Frame.Each((e:this,camera,game,fraction,pixel,lens:field.LensDrone),game.Drones.Count,static (s,i) =>
             {
-                var (e,camera,game,fraction,pixel)=s;
+                var (e,camera,game,fraction,pixel,lens)=s;
                 var team=game.Drones[i];
                 var g=game.OwnGroups[team.Id];
-                if (!game.DronePose(g,fraction,out var center) || !InView(camera,center)) return;
+                // Nobody sees the drone he looks from.
+                if (team.Id==lens || !game.DronePose(g,fraction,out var center) || !InView(camera,center)) return;
                 var faction=game.EquipmentFaction(g);
                 float flight=Mathf.Lerp(team.PreviousFlight,team.Flight,fraction);
                 float speed=Skirmish.DroneRotorSpeed(flight)/VehicleLibrary.DroneRotorHz;
@@ -952,6 +1012,7 @@ namespace Siltline
             }
         }
 
+        const float AirControls=102;
         readonly Rect[] airPanels=new Rect[6];
         bool AirCovered(Rect area)
         {
@@ -969,7 +1030,7 @@ namespace Siltline
             airPanels[1]=new Rect(mid-201,0,402,76+VoteSpace); // Bearing.
             airPanels[2]=new Rect(w-298,0,298,100); // Time left.
             airPanels[3]=lens;
-            airPanels[4]=new Rect(0,h-102,w,102); // Controls and target.
+            airPanels[4]=new Rect(0,h-AirControls,w,AirControls); // Controls and target.
             airPanels[5]=new Rect(scope.x,scope.y-28,scope.width,scope.height+121);
             // The field may have a company drawer open behind the full-screen feed.
             bool Visible(Vector2 at) => new Rect(0,0,w,h).Contains(at) && !AirCovered(new Rect(at,Vector2.one));
@@ -1084,6 +1145,7 @@ namespace Siltline
             AirFooter(air,pick,name,hovered,error,dangerClose);
             Debug.Assert(!HasPanelControl(Action.AirStrike,pick) || lockRadius>0 && Visible(lockAt) && error==null &&
                 pick==play.AirSelection && !play.AirPending,"Click something the drone can see");
+            RidersRadio();
             VoteStrip(mid,76);
         }
 

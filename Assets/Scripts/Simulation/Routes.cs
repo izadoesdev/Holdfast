@@ -171,6 +171,10 @@ namespace Siltline
         // A review traces through reported fire. At the measured cost of those rays
         // one walk slice took over 15 ms, so leave three quarters for new orders.
         const int ReviewSlice=FootBudget/4;
+        // While somebody's long walk is being looked for, a new order with a short one still sets off at once: a few cells
+        // for him, and only so many in a tick for everybody who asks.
+        const int QuickWalk=FootBudget/4, QuickWalks=FootBudget/2;
+        [LanLocal("Reset every tick")] int quickSpent;
         // Warm search buffers on the live field. A reachability-only map needs none.
         internal void PrepareFoot()
         {
@@ -184,7 +188,7 @@ namespace Siltline
             Settle();
             // Crowds affect the long-drive heuristic, not the time a walker waits.
             crowded=participants>=128;
-            spent = FootSpent = 0;
+            spent = FootSpent = quickSpent = 0;
             now = tick;
             Landings.Clear();
             Largest = default;
@@ -225,7 +229,7 @@ namespace Siltline
                 }
                 h.Add(work.Paused);
                 if (!work.Paused) return;
-                h.Add(work.Revision); h.Exact(work.Start); h.Exact(work.End);
+                h.Add(work.Revision); h.Exact(work.Start); h.Exact(work.End); h.Add(work.Guided);
                 h.Add(work.Cells.Open); h.Add(work.GuideOpen);
             }
         }
@@ -803,6 +807,8 @@ namespace Siltline
                 int cell=row*Width+x;
                 fixedMask[cell]|=(byte)Travel.Foot;
                 blocked[cell]|=(byte)Travel.Foot;
+                // Or a long straight walk takes the water for open ground.
+                MarkPassage(x,row);
             }
         }
 
@@ -1687,6 +1693,9 @@ namespace Siltline
             public Predicate<Vector2> Within;
         }
 
+        // Rings enough to search the whole map, for an order far beyond a closed way.
+        internal int WholeMap => Width+Height;
+
         // The reachable point nearest to a goal that lies beyond water, wire or
         // tank traps from the traveller: within the same connected area as the
         // start, searched ring by ring outwards from the goal.
@@ -1832,6 +1841,27 @@ namespace Siltline
             spent=before;
             return cost;
         }
+
+        // How far it is on foot, for a ride or a lift that would spare the walk. The army's searches keep their work and the
+        // same ground is searched once. With no search left to spend it is the straight line until its turn comes.
+        internal bool TryWalk(Vector2 from,Vector2 to,ref int roads,out float metres)
+        {
+            var key=(from,to,edits,crowded);
+            bool keep=temporary.Count==0;
+            if (keep && walks.TryGetValue(key,out metres)) return true;
+            metres=Vector2.Distance(from,to);
+            if (roads<=0) return false;
+            --roads;
+            int before=spent;
+            if (Plan(from,to,Travel.Foot,walkWay,false,null)) metres=WalkLength(from,walkWay);
+            spent=before;
+            if (walks.Count>=Walks) walks.Clear();
+            if (keep) walks[key]=metres;
+            return true;
+        }
+        const int Walks=256;
+        [LanLocal("The same walks the search would find")] readonly Dictionary<(Vector2 from,Vector2 to,int edits,bool crowd),float> walks=new();
+        [LanLocal("Scratch for one walk")] readonly List<Vector2> walkWay=new(96);
 
         Trip Told(Vector2 from,Vector2 to,Laws.GroundPace travel,float broad)
         {
@@ -2426,6 +2456,31 @@ namespace Siltline
         // terrain revision. Save only the bits we set and never cache them.
         internal const int DetourRange=32;
         List<int> temporary=new(1024);
+        // A wreck his army knows of, where the road would run his hull into it: he sets out round all it knows of, if there
+        // is another way. On tracks he pushes it.
+        internal void RoundWrecks(Vector2 from,Vector2 to,List<Vector2> path,RoadUser driver)
+        {
+            if (driver==null || driver.Tracked || Game?.Picture(driver.Side) is not { Wrecks:{ Count:>0 } known }) return;
+            wreckWays.Clear();
+            bool shut=false;
+            foreach (var wreck in known)
+            {
+                var at=wreck.Motion.Position;
+                // Whoever is sent to a wreck, or starts beside one, is not turned away from it.
+                if ((at-from).sqrMagnitude<WreckBerth*WreckBerth || (at-to).sqrMagnitude<WreckBerth*WreckBerth) continue;
+                var axis=wreck.Motion.Facing;
+                wreckWays.Add((at,axis));
+                var box=new Strip(at,axis,WreckSize(wreck.Stats,wreck.Vehicle));
+                var last=from;
+                for (int i=0;!shut && i<path.Count;last=path[i++]) shut=new Strip(last,path[i],driver.Half.y).Touches(box);
+            }
+            if (shut && Around(from,to,wreckWays[0].at,wreckWays[0].axis,Travel.Wheel,wreckWay,driver:driver,closed:wreckWays))
+                Take(path,wreckWay);
+        }
+        const float WreckBerth=10;
+        [LanLocal("Scratch for one road")] readonly List<(Vector2 at,Vector2 axis)> wreckWays=new(16);
+        [LanLocal("Scratch for one road")] readonly List<Vector2> wreckWay=new(96);
+
         internal bool Around(Vector2 start,Vector2 goal,Vector2 center,Vector2 facing,Travel mode,List<Vector2> result,
             bool pedestrian=false,RoadUser driver=null,Person blockedWalker=null,List<(Vector2 at,Vector2 axis)> closed=null,
             Battlefield heat=null,bool contactOnly=false,bool snug=false)
@@ -2704,13 +2759,15 @@ namespace Siltline
 
         // The road as a picture shows it, looked for beside the army's own searches, which lose no work to it. Null means there
         // is more to look at than the work given: until the same question is asked again the path is the shortest road, once
-        // that is known. Known fire is weighed for as long as in any other search.
+        // that is known. A driver's way round known fire is weighed for as long as in any other search, a man's for as long as
+        // his own walk looks for one, so that what is shown is what he walks.
         internal bool? PlanShown(Vector2 from,Vector2 to,Travel mode,List<Vector2> path,bool exact,KnownFire fire,VehicleSpec hull,
             bool resume,ref int work)
         {
             shown??=new Frontier(this,Math.Max(layers[0].weight.Length,layers[1].weight.Length));
             if (!resume) { shown.Paused=false; shownSpent=0; }
-            int before=spent, share=shown.Paused && shown.Fire!=null ? Math.Min(work,Budget-shownSpent) : work;
+            int most=mode==Travel.Foot ? int.MaxValue : Budget;
+            int before=spent, share=shown.Paused && shown.Fire!=null ? Math.Min(work,most-shownSpent) : work;
             bool? found=false;
             var end=to;
             if (exact || Nearest(to,mode,out end))
@@ -2723,7 +2780,7 @@ namespace Siltline
             if (found.HasValue || !RoundFire) return found;
             path.Clear();
             path.AddRange(shown.Shortest);
-            if (shownSpent<Budget) return null;
+            if (shownSpent<most) return null;
             RoundFire=shown.Paused=false;
             return true;
         }
@@ -2892,8 +2949,8 @@ namespace Siltline
         static Laws.GroundPace Traveller(Travel mode,RoadUser driver,VehicleSpec hull=null) =>
             mode==Travel.Foot ? default : new Laws.GroundPace(hull ?? driver?.Hull,driver?.Load ?? 0,wheels:true);
 
-        // Shorter ways are looked for without a guide.
-        const int Near=24;
+        // Shorter ways are looked for without a guide, as long as they are found before this many places.
+        const int Near=24, Flood=1500;
         // Nor for one that saves less than the grid rounds by.
         const float Slack=1.08f;
 
@@ -3187,10 +3244,29 @@ namespace Siltline
                 RoundFire=false;
                 path.Clear();
                 if (!Free(to,Travel.Foot)) return false;
-                if (!Cruise(from,to,Travel.Foot) || fire?.Quiet(from,to)==false ||
-                    Ride(from,to,default(Laws.GroundPace))>Slack*(to-from).magnitude) return null;
-                path.Add(to);
-                return true;
+                if (Cruise(from,to,Travel.Foot) && fire?.Quiet(from,to)!=false &&
+                    Ride(from,to,default(Laws.GroundPace))<=Slack*(to-from).magnitude)
+                {
+                    path.Add(to);
+                    return true;
+                }
+                // Somewhere near is looked for at once. Over a wall he takes his turn, and behind his leader he will have
+                // the leader's road.
+                int few=Math.Min(QuickWalk,QuickWalks-quickSpent);
+                if (few<=0 || (to-from).sqrMagnitude>Near*Near || walker!=null &&
+                    (walker.WallLink.Wall!=null || walker.Team.Leader is { AwaitingRoad:true } head && head!=walker)) return null;
+                int before=spent;
+                bool? quick=PlanExact(from,to,Travel.Foot,path,Immediate,false,limit:spent+few);
+                if (quick==true && fire!=null)
+                {
+                    // So does a road that fire makes dearer: the one round it is a long look.
+                    int traced=fire.Traced;
+                    if (fire.Way(from,path,0)>KnownFire.Dearer*Ride(from,path,0,default(Laws.GroundPace))) quick=null;
+                    spent+=SightCost*(fire.Traced-traced);
+                }
+                quickSpent+=spent-before;
+                if (!quick.HasValue) path.Clear();
+                return quick;
             }
             var link=walker?.WallLink ?? default;
             if (link.Wall==null) return PlanExact(from,to,Travel.Foot,path,foot,true,resume,fire:fire);
@@ -3198,35 +3274,11 @@ namespace Siltline
             // loses, there is no need to expand a single grid cell.
             float Via(Vector2 p) => (from-p).magnitude+(to-p).magnitude;
             float walk=Mathf.Min(Via(link.Wall.a),Via(link.Wall.b));
-            // Price consecutive crossings together. Walking round both ends may
-            // beat either climb on its own, but lose to a run across both walls.
-            var current=link;
-            var at=from;
-            float distance=0,price=0,saving=0;
-            footTail.Clear();
-            while (true)
+            if (Climb(walker,link,from,to,footTail) is not float limit)
             {
-                float run=(at-current.From).magnitude;
-                distance+=run+(current.To-current.From).magnitude;
-                price+=run+walker.Team.Speed*Skirmish.Step*walker.ClimbTime(current.Wall.Material,run>2);
-                if (!walker.Assaulting(current,now)) saving+=6;
-                at=current.To;
-                if (at==to) break;
-                if (OpenSegment(at,to,Travel.Foot))
-                {
-                    footTail.Add(to);
-                    break;
-                }
-                current=FootCrossing(walker,at,to);
-                if (current.Wall==null || (current.To-to).sqrMagnitude>=(at-to).sqrMagnitude)
-                {
-                    walker.WallLink=default;
-                    return PlanExact(from,to,Travel.Foot,path,foot,true,resume,fire:fire);
-                }
-                footTail.Add(current.From);
-                footTail.Add(current.To);
+                walker.WallLink=default;
+                return PlanExact(from,to,Travel.Foot,path,foot,true,resume,fire:fire);
             }
-            float limit=Mathf.Max(distance+saving,saving==0 ? distance : price)+(to-at).magnitude;
             if (walk<limit)
             {
                 var found=PlanExact(from,to,Travel.Foot,path,foot,true,resume,fire:fire);
@@ -3240,6 +3292,47 @@ namespace Siltline
             path.AddRange(footTail);
             return true;
         }
+
+        // Over that wall and any behind it: the rest of the climbs into the tail, and the metres a walk round may have and
+        // still beat them. Null where no such way leads on. Consecutive crossings are priced together: walking round both
+        // ends may beat either climb on its own, but lose to a run across both walls.
+        float? Climb(Person walker,FootLink current,Vector2 from,Vector2 to,List<Vector2> tail)
+        {
+            var at=from;
+            float distance=0,price=0,saving=0;
+            tail.Clear();
+            while (true)
+            {
+                float run=(at-current.From).magnitude;
+                distance+=run+(current.To-current.From).magnitude;
+                price+=run+walker.Team.Speed*Skirmish.Step*walker.ClimbTime(current.Wall.Material,run>2);
+                if (!walker.Assaulting(current,now)) saving+=6;
+                at=current.To;
+                if (at==to) break;
+                if (OpenSegment(at,to,Travel.Foot))
+                {
+                    tail.Add(to);
+                    break;
+                }
+                current=FootCrossing(walker,at,to);
+                if (current.Wall==null || (current.To-to).sqrMagnitude>=(at-to).sqrMagnitude) return null;
+                tail.Add(current.From);
+                tail.Add(current.To);
+            }
+            return Mathf.Max(distance+saving,saving==0 ? distance : price)+(to-at).magnitude;
+        }
+
+        // A road shown keeps the walker's rule: over a low wall where that beats the walk round that it found.
+        internal void Climbs(Person walker,Vector2 from,Vector2 to,List<Vector2> path)
+        {
+            var link=FootCrossing(walker,from,to);
+            if (link.Wall==null || Climb(walker,link,from,to,shownTail ??= new()) is not float limit || WalkLength(from,path)<limit) return;
+            path.Clear();
+            path.Add(link.From);
+            path.Add(link.To);
+            path.AddRange(shownTail);
+        }
+        [LanLocal("The climbs of a way a picture shows")] List<Vector2> shownTail;
 
         bool? PlanExact(Vector2 from,Vector2 to,Travel mode,List<Vector2> path,Frontier work,bool footLimited,bool resume=false,
             int limit=int.MaxValue,KnownFire fire=null,bool underWay=false,Laws.GroundPace travel=default)
@@ -3379,11 +3472,12 @@ namespace Siltline
             // So does any detour round bodies: its two ends may be close, but the
             // way round a queue can be long, and unguided it floods the ground.
             // Round a gun it is the same, and the guide counts its fire too.
-            bool guided = temporary.Count!=0 || direct>10*Near || fire!=null;
+            bool guided = work.Paused ? work.Guided : temporary.Count!=0 || direct>10*Near || fire!=null;
             if (!work.Paused)
             {
                 ++Searches;
                 work.Begin(RevisionOf(mode),start,end,first,target,travel);
+                work.Guided=guided;
                 // Begun at the end that lies under fire, the guide pays for that at once instead of looking everywhere
                 // else first.
                 if (guided) work.BeginGuide(layer,first,target,fire!=null && fire.Pace(sx,sy,0,0)>fire.Pace(tx,ty,0,0));
@@ -3419,6 +3513,14 @@ namespace Siltline
             if (fire!=null) lean+=lean/2;
             while (cells.Open > 0)
             {
+                // A short order with a long way round floods the ground. By then it is steered like a long one.
+                if (!guided && cells.Touched>Flood)
+                {
+                    work.Guided=true;
+                    work.BeginGuide(layer,first,target,false);
+                    cells.Begin();
+                    return Search(from,end,mode,path,work,limit,travel);
+                }
                 if (spent>=limit) return null;
                 var current=cells.Pop(out _);
                 int here=current.Cell;
@@ -4571,6 +4673,9 @@ namespace Siltline
 
             public long Rank(int slot) => heap[slot].rank;
 
+            // How many places it has come across so far.
+            public int Touched => used;
+
             public void Push(int cell,int parent,int cost,long rank,int slot=0)
             {
                 int index;
@@ -4647,7 +4752,7 @@ namespace Siltline
 
             public int Revision, First, Target, EstimateAtStart;
             public Vector2 Start, End;
-            public bool Paused, Reached;
+            public bool Paused, Reached, Guided;
             internal TrackFit Bend;
             internal int GuideOpen => guide.Open;
             public KnownFire Fire;

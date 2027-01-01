@@ -600,8 +600,13 @@ namespace Siltline
                 return null;
             }
             // A squad that calls joins what the crew has to do. Any other order takes its place.
-            if (act!=FlightAct.Pickup) aircraft.Legs.Clear();
-            return Begin(craft,leg);
+            if (act==FlightAct.Pickup) return Begin(craft,leg);
+            // Refused, it takes nothing: refused orders are not saved or sent, so a battle continued from the file still has the stops.
+            var waiting=aircraft.Legs.ToArray();
+            aircraft.Legs.Clear();
+            string refusal=Begin(craft,leg);
+            if (refusal!=null) aircraft.Legs.AddRange(waiting);
+            return refusal;
         }
 
         string Begin(Group craft,FlightLeg leg,bool next=false)
@@ -621,7 +626,8 @@ namespace Siltline
                     return null;
                 case FlightAct.Attack:
                     // From then on it keeps at him by itself until he is down, comes back from reloading, and goes in again.
-                    return DirectFire(new List<Group> { craft },leg.Enemy,false,out _,out string left,advance:true) ?? left;
+                    // What it says with an order it has taken, that it has no weapon for him, is no refusal.
+                    return DirectFire(new List<Group> { craft },leg.Enemy,false,out _,out _,advance:true);
                 default:
                     var riders=new List<Group>();
                     if (DropCarrier(new List<Group> { craft },riders)==null) return "Nobody is aboard";
@@ -656,6 +662,14 @@ namespace Siltline
 
         float WalkSeconds(Group squad,Vector2 from,Vector2 to) => Vector2.Distance(from,to)/squad.Stats.Speed;
 
+        // The same by the road it would take: across a river a straight line makes walking look quick.
+        float RoadSeconds(Group squad,Vector2 from,Vector2 to)
+        {
+            int roads=int.MaxValue;
+            Map.Routes.TryWalk(from,to,ref roads,out float metres);
+            return metres/squad.Stats.Speed;
+        }
+
         // Where this squad gets aboard, and whether the aircraft has to come: it does when that is sooner, or when it is in the air.
         internal (Vector2 at,bool comes)? PickupPlace(Group squad,Group craft)
         {
@@ -664,15 +678,15 @@ namespace Siltline
             var pilot=aircraft.Leader;
             bool stands=Down(aircraft) && !aircraft.AwaitingOrder(craft) &&
                 TransportDoor(aircraft,from,out _);
-            float walk=stands ? WalkSeconds(squad,from,pilot.Position) : float.PositiveInfinity;
+            float walk=stands ? RoadSeconds(squad,from,pilot.Position) : float.PositiveInfinity;
             // Others are on their way to it already.
             if (SeatsReserved(craft)>0 && craft.Purpose==MovePurpose.Board && !Down(aircraft) &&
                 Map.Routes.Reachable(from,craft.Destination,Travel.Foot) &&
-                WalkSeconds(squad,from,craft.Destination)<=2*Helicopters.HopSeconds(aircraft,from)) return (craft.Destination,true);
+                RoadSeconds(squad,from,craft.Destination)<=2*Helicopters.HopSeconds(aircraft,from)) return (craft.Destination,true);
             if (stands && (SeatsReserved(craft)>0 || walk<=Helicopters.HopSeconds(aircraft,from))) return (pilot.Position,false);
             if (Helicopters.FieldSpot(craft,from,Helicopters.WholeField,from) is not Vector2 spot)
                 return stands ? (pilot.Position,false) : null;
-            return stands && walk<=Helicopters.HopSeconds(aircraft,spot)+WalkSeconds(squad,from,spot) ? (pilot.Position,false) : (spot,true);
+            return stands && walk<=Helicopters.HopSeconds(aircraft,spot)+RoadSeconds(squad,from,spot) ? (pilot.Position,false) : (spot,true);
         }
 
         // The aircraft comes to the squad, or the squad walks over if that is sooner.
@@ -832,8 +846,8 @@ namespace Siltline
                 else if (Helicopters.FieldSpot(craft,near,Helicopters.WholeField,end) is Vector2 far) (choice.Act,choice.At)=(FlightAct.SetDown,far);
                 else if (!Stands()) { choice.Refusal=NoField; return choice; }
                 // It stays where it stands if they are there as soon on foot.
-                if (Stands() && (choice.Act==FlightAct.Move || WalkSeconds(riders[0],aircraft.Position,end)<=
-                    Helicopters.HopSeconds(aircraft,choice.At)+WalkSeconds(riders[0],choice.At,end))) (choice.Act,choice.At)=(FlightAct.SetDown,aircraft.Position);
+                if (Stands() && (choice.Act==FlightAct.Move || RoadSeconds(riders[0],aircraft.Position,end)<=
+                    Helicopters.HopSeconds(aircraft,choice.At)+RoadSeconds(riders[0],choice.At,end))) (choice.Act,choice.At)=(FlightAct.SetDown,aircraft.Position);
                 choice.Shifted=choice.At!=at;
             }
             // The nearest ground to stand on to where they were sent.

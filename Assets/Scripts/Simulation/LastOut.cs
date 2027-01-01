@@ -99,6 +99,7 @@ namespace Siltline
             patient.Position=at-away*Mathf.Lerp(SeatReach,CarryReach,time);
             if (time<1) return true;
             LeftHull.Rescuer=null;
+            patient.SavedBy(this,tick,BattleCause.Evacuation);
             // Out of the fire first. Where there is nothing to hide behind he sees to him right there.
             var shelter=game.Shelter(this) ?? Position;
             patient.Goal=patient.Team.Destination=shelter;
@@ -113,9 +114,14 @@ namespace Siltline
         // Where a man goes who has just got out of a lost vehicle.
         internal Vector2? Shelter(Person man)
         {
+            if (FromWreck(man.LeftHull,man.Position) is Vector2 cover) return cover;
+            return StraightOut(man,5);
+        }
+
+        Vector2? StraightOut(Person man,float metres)
+        {
             var from=man.Position;
-            if (FromWreck(man.LeftHull,from) is Vector2 cover) return cover;
-            return Map.Routes.NearestReachable(from,from+man.LeftHull.ExitFacing(from)*5,Travel.Foot,out cover,3) ? cover : null;
+            return Map.Routes.NearestReachable(from,from+man.LeftHull.ExitFacing(from)*metres,Travel.Foot,out var at,3) ? at : null;
         }
 
         // He stands right in front of the cab door, with room to go straight back from it.
@@ -127,7 +133,10 @@ namespace Siltline
 
         internal void RunFromHull(Person man)
         {
-            if (Shelter(man) is Vector2 cover) man.Accept(Map,cover,man.Team.LastOrder);
+            var cover=FromWreck(man.LeftHull,man.Position);
+            // With nothing to hide behind, a burning hull is still no place to stand beside. A farther spot may not be open.
+            if (man.LeftHull.OnFire) cover??=StraightOut(man,25) ?? StraightOut(man,18) ?? StraightOut(man,12);
+            if ((cover??StraightOut(man,5)) is Vector2 to) man.Accept(Map,to,man.Team.LastOrder);
         }
 
         // Nobody stays at a door that burns or is shot at, and an order comes before his mate.
@@ -138,7 +147,7 @@ namespace Siltline
         {
             var hull=man.LeftHull;
             int seat=hull.HurtInCab;
-            var mate=Add(man.Team.Side,Profile.Crewman,$"{hull.Team.Call} {VehicleCrew.Station(hull.Team.Role,seat).ToLowerInvariant()}",man.Position).Leader;
+            var mate=Add(man.Team.Side,Profile.Crewman,$"{hull.Team.Call} {VehicleCrew.Station(hull.Team.Role,seat).ToLowerInvariant()}",man.Position,name:hull.Team.CrewName(seat)).Leader;
             (mate.CrewSeat,mate.LeftHull,mate.Lands)=(seat,hull,Ticks);
             mate.Experience=hull.Experience;
             // The hit on the vehicle is on record already.
@@ -195,15 +204,9 @@ namespace Siltline
             }
         }
 
-        bool CrewCanReturn(Person man)
-        {
-            if (NearbyInfantry(man.Team,friendly:true)!=null) return true;
-            // Under the protection of their own yard they can make the last leg alone once it is quiet.
-            var home=man.Team.Company.Sites[0];
-            float reach=YardProtection(home);
-            return Ticks-man.Lands>=Person.QuietTicks && ServiceOpen(home) && !man.UnderFire(Ticks) &&
-                DistanceSquared(home.Position,man.Position)<=reach*reach && NearbyInfantry(man.Team)==null;
-        }
+        // With their own infantry beside them they go at once. Alone they set out when it has been quiet, unless fetched first.
+        bool CrewCanReturn(Person man) => NearbyInfantry(man.Team,friendly:true)!=null ||
+            Ticks-man.Lands>=Person.QuietTicks && !man.UnderFire(Ticks) && NearbyInfantry(man.Team)==null;
     }
 
     public sealed partial class Commander

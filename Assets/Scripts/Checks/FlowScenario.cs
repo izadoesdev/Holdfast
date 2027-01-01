@@ -79,7 +79,7 @@ namespace Siltline
                     Check(there(),"the lens is still on its way");
                     yield return Release(Panel.Report);
                 }
-                yield return Press(click:Action.Review,id:field.Report.Turn,at:Panel.Report);
+                yield return Press(click:Action.Review,id:field.Report.TurnId,at:Panel.Report);
                 Check(field.Review!=null,"the sign of the deciding place leads nowhere");
                 // Right after the end the lens is still over the field and glides there while the player already steers.
                 yield return Fly(() => field.Reviewing && !rig.Gliding);
@@ -461,6 +461,8 @@ namespace Siltline
                 Check(game.Winner==1,"missing victory");
                 // A last click of the battle can land on a button of the page. It must not throw the result away.
                 Check(field.HandsOff>0,"the report takes what was meant for the battle");
+                Check(field.Holding || !field.MenuMotion,"the deciding moment was not held before the page");
+                while (field.Holding) yield return null;
                 field.HandsOff=float.MaxValue;
                 yield return Press(click:Action.Confirm,at:Panel.Report);
                 field.HandsOff=0;
@@ -1072,8 +1074,10 @@ namespace Siltline
                 yield return FieldClick(Action.Tab,1);
                 yield return Press(click:Action.Build,id:(int)Works.Trench,at:Panel.Field);
                 Check(field.DiggingIn,"the trench card did not put the selected squad to digging");
+                // Earlier jumps leave a way back of their own, so the view itself says whether the alert took it.
+                var held=rig.Focus;
                 yield return Press(Key.N);
-                Check(field.DiggingIn && !field.CanReturn,"alert interrupted the trench tool");
+                Check(field.DiggingIn && !rig.Gliding && Vector2.Distance(rig.Focus,held)<1,"alert interrupted the trench tool");
                 yield return Press(Key.Escape,at:Panel.Field);
                 Check(!field.DiggingIn && field.Selection.Count==2 && game.Posture(squad)==Stance.Prone,"Esc lost orders");
                 yield return Release();
@@ -1231,6 +1235,7 @@ namespace Siltline
                 phase="town victory";
                 game.FinishTownCheck();
                 yield return null;
+                while (field.Holding) yield return null;
                 Frame(Panel.Report);
                 Check(!hud.HasPanelControl(Action.NextAlert,0),"live controls on the results log");
                 Check(game.Result==Ending.TownsWon && game.CompanyScore>=game.Rules.TownTarget,"missing point victory");

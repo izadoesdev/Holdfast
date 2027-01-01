@@ -117,7 +117,7 @@ namespace Siltline
             Step.Look => Join(play.Prefs.Keys.PanLabel," moves the view. The wheel zooms."),
             Step.Select => "Click the sign above it, or drag a box around several.",
             Step.Move => Join("Right-click a town. Two squads take it in ",TimeLabel.Seconds(Town.Seconds),"."),
-            Step.Recruit => "Click Recruit, then AT team. It stops tanks.",
+            Step.Recruit => "Open Infantry, then AT team. It stops tanks.",
             Step.House => "Right-click a house. It's safer inside.",
             Step.Score => "Each town gives 1 point a second.",
             Step.Tank => "An AT team at a window fires by itself.",
@@ -504,7 +504,7 @@ namespace Siltline
                 float width=Length(label,Letters.Body)+16;
                 TextLink(new Rect(right-=width,button.y,width,button.height),label,Action.Training,id,tint,help);
             }
-            Link("End training",Training.Leave,muted,"The battle goes on. Lessons in the field guide starts again here");
+            Link("End training",Training.Leave,muted,"The battle goes on. You can start the lessons again from the field guide.");
             if (!read) Link("Skip",Training.Skip,paper,"Go on to the next lesson");
         }
 

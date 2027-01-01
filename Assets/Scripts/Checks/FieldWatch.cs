@@ -87,9 +87,7 @@ namespace Siltline
         internal static bool HasPlateScan(this FieldView view,Person hull)
         {
             var f=view.groups[hull.Team.Id][hull.Slot];
-            var block=new MaterialPropertyBlock();
-            f.Renderers[Array.IndexOf(f.Panels,FieldView.WearPart.Hull)].GetPropertyBlock(block);
-            return block.GetVector(FieldView.PlateWear).x>0;
+            return f.Renderers[Array.IndexOf(f.Panels,FieldView.WearPart.Hull)].sharedMaterial.GetFloat(FieldView.PlateRepeats)>0;
         }
 
         internal static void ReplayEntry(this FieldView view,Structure house,Motion crossing)

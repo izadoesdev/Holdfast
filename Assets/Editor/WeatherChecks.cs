@@ -15,10 +15,15 @@ namespace Siltline.Editor
             var river=Wall(Vale.Load(District.Fallujah));
             var foundry=Vale.Load(District.Foundry);
             float dawn=new Weather(foundry,Seed,0).Sight;
-            float later=new Weather(foundry,Seed,30*Second).Sight;
-            float lifted=new Weather(foundry,Seed,80*Second).Sight;
+            int held=(int)(Weather.FogStays*Second);
+            float standing=new Weather(foundry,Seed,held).Sight;
+            float later=new Weather(foundry,Seed,held+30*Second).Sight;
+            float lifted=new Weather(foundry,Seed,held+80*Second).Sight;
+            Require(standing==dawn && dawn<Person.RifleRange,"Morning fog did not last into the fighting");
             Require(dawn<later && later<lifted && lifted==foundry.Land.Visibility/Person.FootScale,"Morning fog never lifted");
-            Require(new Weather(salt,Weather.DustAtStart,0).Grounded,"Immediate wall did not start");
+            Choices(salt,foundry);
+            Require(new Weather(salt,Seed,0,storm:true).Grounded && new Weather(salt,0,0,storm:true).Grounded &&
+                new Weather(salt,0,0,storm:true).Sight!=new Weather(salt,19,0,storm:true).Sight,"A storm did not start over the field, each its own");
             Require(new Weather(salt,0,peak).Visibility==salt.Land.Visibility,"Clear opening changed");
             Require(new Weather(salt,19,0).Arrival!=new Weather(salt,Seed,0).Arrival &&
                 new Weather(salt,19,peak).Sight!=new Weather(salt,Seed,peak).Sight,"Seed changed neither onset nor density");
@@ -27,6 +32,26 @@ namespace Siltline.Editor
             Flights(warning,peak,clear);
             return $"Red Salt warning {warning*Skirmish.Step:F1}s, low {new Weather(salt,Seed,peak).Sight:F1} m at {peak*Skirmish.Step:F1}s, clear {clear*Skirmish.Step:F1}s. "+
                 $"Fallujah clear {river.clear*Skirmish.Step:F1}s. Foundry {dawn:F1}/{later:F1}/{lifted:F1} m. {advance}";
+        }
+
+        // Seed 6 draws weather and 17 none. A choice overrules the draw, a storm opening the choice.
+        static void Choices(Vale salt,Vale foundry)
+        {
+            float open=foundry.Land.Visibility;
+            Require(new Weather(foundry,17,0).Visibility==open && new Weather(foundry,17,0,sky:Sky.Foul).Visibility<open &&
+                new Weather(foundry,Seed,0,sky:Sky.Clear).Visibility==open && new Weather(foundry,Seed,0,storm:true,sky:Sky.Clear).Visibility<open &&
+                float.IsFinite(new Weather(salt,17,0,sky:Sky.Foul).Arrival) && float.IsPositiveInfinity(new Weather(salt,Seed,0,sky:Sky.Clear).Arrival),
+                "A chosen day did not overrule the draw");
+            var rules=new MatchRules(BattleMode.TownControl,sky:Sky.Foul);
+            var game=new Skirmish(foundry,rules,17);
+            using var desk=new LanSession();
+            desk.Record(game);
+            using var bytes=new System.IO.MemoryStream();
+            using (var writer=new System.IO.BinaryWriter(bytes,System.Text.Encoding.UTF8,true))
+                desk.Capture(default,42,0,0,null,new List<Group>[9]).Write(writer);
+            var saved=desk.ReadBattle(new Wire().Read(bytes.ToArray()));
+            Require(saved.Rules.Equals(rules) && game.Map.WeatherAt(0).Visibility<open && game.StartingGround.WeatherAt(0).Visibility<open,
+                "The chosen fog was lost on the field or in the save");
         }
 
         static (int warning,int peak,int clear) Wall(Vale layout)

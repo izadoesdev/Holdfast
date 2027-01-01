@@ -121,7 +121,8 @@ namespace Siltline
             internal string Send(Group group,Site site,StaffRequest staffing=null)
             {
                 if (!Available(site) || site.Capture>0) return "This medbay is lost or under attack";
-                if (!game.Orderable(group) || group.Side!=site.Side || !group.Stats.Human) return "This squad can't do it now";
+                if (group?.Stats.Human==false) return "Only infantry use the medbay";
+                if (!game.Orderable(group) || group.Side!=site.Side) return game.UnitError(group) ?? "This squad can't do it now";
                 if (!CareEntry(game.Map,game.Of(site.Side),site,group.Position,out var at) || !game.Move(group,at,false,default,staffing))
                     return "No clear route to the medbay";
                 return null;
@@ -192,6 +193,7 @@ namespace Siltline
                 }
                 if (team.Wiped || team.Safe)
                 {
+                    if (game.ReplacementWaits(request,site)) return;
                     request.Assign(null,null);
                     request.Waiting="Replacement requested";
                     return;

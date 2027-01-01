@@ -117,15 +117,16 @@ namespace Siltline
             play.Act(action,action is Action.CycleResolution or Action.CycleRefresh?horizontal:first+next);
         }
 
-        // Settings and the field guide are one book: its topics on the left, the open one beside them. It keeps its size.
+        // Settings and the field guide are one book: its topics on the left, the open one beside them. It grows only with the letters.
         const float BookWidth=744, BookHeight=580, BookList=216;
         (Rect list,Rect page) Book()
         {
-            var book=new Rect(w-Edge-BookWidth,h-Edge-BookHeight,BookWidth,BookHeight);
+            float width=Mathf.Min(BookWidth*Mathf.Max(1,SetupScale),w-2*Edge);
+            var book=new Rect(w-Edge-width,h-Edge-BookHeight,width,BookHeight);
             PanelPlate(book,desk);
             Block(book.x+BookList,book.y,Hairline,book.height,fieldRule);
             return (new Rect(book.x+Gap,book.y+Gap,BookList-2*Gap,book.height-2*Gap),
-                new Rect(book.x+BookList+DeskPad,book.y+DeskPad,BookWidth-BookList-2*DeskPad,book.height-2*DeskPad));
+                new Rect(book.x+BookList+DeskPad,book.y+DeskPad,book.width-BookList-2*DeskPad,book.height-2*DeskPad));
         }
 
         // One line of a list, one of them open.
@@ -139,6 +140,8 @@ namespace Siltline
 
         // Under the rows stand the help for one of them and what is done to the whole page.
         const float BookFoot=108;
+        // Settings help may take two lines of larger letters. The key lists need their height and have one line of help.
+        float SettingsFoot => Mathf.Max(BookFoot,2*ParagraphPitch(Letters.Body)+ControlHeight+14);
         void SettingsPage()
         {
             var prefs=play.Prefs;
@@ -155,7 +158,8 @@ namespace Siltline
 
             string help=EditingKeys?KeyRows(page):SettingRows(page);
             float right=page.xMax;
-            var foot=new Rect(page.x,page.yMax-BookFoot,page.width,BookFoot);
+            float deep=EditingKeys?BookFoot:SettingsFoot;
+            var foot=new Rect(page.x,page.yMax-deep,page.width,deep);
             Block(page.x-DeskPad,foot.y,page.width+2*DeskPad,Hairline,fieldRule);
             if (EditingKeys) Extra("Reset keys",Action.ResetKeys,"Puts all keys back as they were.");
             else
@@ -187,10 +191,12 @@ namespace Siltline
         // Every value is a place on a line, on and off is a switch. Returns what the row at hand is for.
         string SettingRows(Rect page)
         {
-            const float name=196,value=108;
+            float wide=Mathf.Max(1,SetupScale),name=196*wide,value=108*wide;
             var prefs=play.Prefs;
             var rows=prefs.Rows;
             float y=page.y-DeskPad+Gap;
+            // The longest page closes up its rows where larger help takes a deeper foot.
+            float step=Mathf.Min(ControlHeight,(page.yMax-SettingsFoot-y)/rows.Length);
             string help=null;
             for (int row=rows==prefs.Graphics?-1:0;row<rows.Length;row++)
             {
@@ -201,9 +207,9 @@ namespace Siltline
                 bool off=item?.Needs is { Enabled:false };
                 int active=item?.Selected ?? prefs.CurrentPreset,first=row<0?0:row*10;
                 var action=row<0?Action.Preset:item==prefs.Size?Action.CycleResolution:item==prefs.Refresh?Action.CycleRefresh:Action.SetPreference;
-                var line=new Rect(page.x,y,page.width,ControlHeight);
-                var area=new Rect(page.x-DeskPad+Gap,y,page.width+2*(DeskPad-Gap),ControlHeight);
-                y+=ControlHeight;
+                var line=new Rect(page.x,y,page.width,step);
+                var area=new Rect(page.x-DeskPad+Gap,y,page.width+2*(DeskPad-Gap),step);
+                y+=step;
                 bool focus=settingsFocus<0 ? area.Contains(mouse) : !off && settingsFocus==settingsKeys.Count;
                 if (!off) settingsKeys.Add((action,first,active,labels.Length));
                 if (focus)

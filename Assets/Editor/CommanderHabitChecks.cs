@@ -67,12 +67,65 @@ namespace Siltline.Editor
             }
             Require(names.Count==4,"Repeated name");
             Cover(haddad,map,target,from);
+            GunOnTheWay(land,target,from);
+            StaysInTrench(land);
+            WaitsUnseen();
             string result=$"Seed {Seed}. IFV {bid[1]:F5} to {bid[0]:F5}, tank {tank[1]:F5} to {tank[0]:F5}, turn {turn[0]:F1} to {turn[1]:F1}, "+
                 $"raid first site {raid[0]} to {raid[2]}, crossing patrol {patrol[0]} to {patrol[3]}";
             for (int i=0;i<4;i++)
                 Require((bid[i]>bid[1] && tank[i]>tank[1])==(i==(int)Habit.Voss) && (turn[i]>turn[0])==(i==(int)Habit.Haddad) &&
                     raid[i]==(i==(int)Habit.Nadir ? 1 : 0) && patrol[i]==(i==(int)Habit.Vale ? Town.FrontBlocks : 0),result);
             return result;
+        }
+
+        // A squad that stepped into the trench beside its post is still at it: the same order again would only pull it out.
+        static void StaysInTrench(Vale land)
+        {
+            const System.Reflection.BindingFlags Hidden=System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance;
+            var game=land.Duel(seed:Seed);
+            var post=land.Size.Center;
+            var (team,group)=game.Stage(1,Role.Line,post);
+            game.Map.Dig(post+new Vector2(-12,14),post+new Vector2(12,14),side:1);
+            Require(game.Move(group,post),"No order to the post");
+            for (int i=0;i<60*Production.TicksPerSecond && (group.EnRoute || (group.Position-post).magnitude<5);i++)
+            {
+                game.Tick();
+                game.Desk(1).ReportNow(game.Ticks,team);
+            }
+            Require(!group.EnRoute && (group.Position-post).magnitude>5,"The squad never stepped into the trench");
+            var ai=new Commander(game.Own,game.StartingGround,desk:game.Desk(1));
+            object notes=typeof(Commander).GetMethod("Notes",Hidden,null,new[]{typeof(int)},null).Invoke(ai,new object[]{group.Id});
+            notes.GetType().GetField("Last",Hidden|System.Reflection.BindingFlags.Public)
+                .SetValue(notes,new Commander.Errand { point=post, serial=group.Acknowledged, tick=group.OrderedAt, building=-1 });
+            Require((bool)typeof(Commander).GetMethod("AtOrHeadingTo",Hidden).Invoke(ai,new object[]{group,post}),
+                "In the trench beside its post a squad was ordered there again");
+        }
+
+        // Caught in a tank's sight it can do nothing to, a squad is sent to ground the tank doesn't see, and that spot stays theirs.
+        static void WaitsUnseen()
+        {
+            var layout=CheckTerrain.Flat();
+            // A bank six metres high just behind them, with the tank out in the open to the east.
+            for (int z=260;z<=340;z++)
+                for (int x=370;x<=390;x++) layout.levels[z*(layout.Size.Width+1)+x]=checked((short)(600-60*Mathf.Abs(x-380)));
+            var map=new Battlefield(layout);
+            var desk=new CommandPost();
+            var from=new Vector2(400,300);
+            var team=Station(desk,map,Role.Sniper,from,1);
+            var group=desk.Units[team.Id];
+            var ai=new Commander(new Force(-1,new Vector2(100,300),"Test",0),map,desk:desk);
+            var at=from+Vector2.right*200;
+            var tank=new Threat { Key=1, Armour=true, Tank=true, At=at, Reach=400,
+                Report=new Sighting(1,1,"Guard",at,Vector2.left,Role.Tank) };
+            ai.picture.Threats.Add(tank);
+            var rule=typeof(Commander).GetMethod("ShortOfSight",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance);
+            Vector2? Wait() => (Vector2?)rule.Invoke(ai,new object[]{group,tank,from+Vector2.right*100});
+            var spot=Wait();
+            Require(spot is Vector2 p && !ai.picture.Covers(tank,p) && map.Routes.Reachable(from,p,Travel.Foot),
+                $"In a tank's sight the squad was told to wait at {spot}");
+            var had=new Vector2(360,330);
+            group.ApplyOrder(new OrderDetails { Task=Commander.OutOfSight },had);
+            Require(Wait()==had,"An unseen spot they already had was given up");
         }
 
         static void Cover(Commander ai,Battlefield map,Vector2 target,Vector2 from)
@@ -86,6 +139,26 @@ namespace Siltline.Editor
                 $"Haddad missed cover at {cover}, chose {ai.attack.FirePost}");
             ai.Operations.Add(new Operation { Objective=target,Axis=ai.attack.FirePost,Kind=Approach.Flank,End=0,Failed=true });
             Require(ai.PlanFlank(target,from) && !map.Sheltered(ai.attack.FirePost),"Retried the failed sector");
+        }
+
+        // On open ground only a reported gun tells one side from the other: the others go round away from it.
+        static void GunOnTheWay(Vale land,Vector2 target,Vector2 from)
+        {
+            foreach (var flank in new[]{Vector2.up,Vector2.down})
+            {
+                var game=land.Duel(seed:Seed);
+                var map=game.StartingGround;
+                var force=new Force(-1,game.Rival.Yard,"Test",0);
+                var desk=new CommandPost();
+                Station(desk,map,Role.Line,from,1);
+                force.Known=new KnownFire(map,force,desk,force);
+                var ai=new Commander(force,map,seed:Seed,desk:desk);
+                var gun=(from+target)*.5f+flank*120;
+                desk.Receive(new Sighting(9000,0,"gun",gun,-flank,Role.Guard),0);
+                Require(ai.PlanFlank(target,from),"No route round the gun");
+                Require(Vector2.Dot(ai.attack.FlankPost-target,flank)<0,
+                    $"Flanked past the reported gun at {gun}: {ai.attack.FlankWay}, {ai.attack.FlankPost}");
+            }
         }
 
         static int Opening(Habit style,Town flag,Group squad)

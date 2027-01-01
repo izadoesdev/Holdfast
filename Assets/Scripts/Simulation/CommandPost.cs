@@ -16,7 +16,7 @@ namespace Siltline
         RoadBlocked, NeedRunner, RunnerLost, CrewDown, Unmanned, ExitBlocked,
         PhoneCut, Wired, Mine, Hazard, Interrupted, Delivery,
         Disabled, SquadLost, EnemyDestroyed, EnemyAbandoned, EnemyDisabled, Impact,
-        Missile, Duel, EnemyAirDefence, EnemyAircraft, DroneUnderFire, DroneLost, EnemyDroneDown, Decoyed, DustWall, Intercepted, CrewHome, EnemyWork
+        Missile, Duel, EnemyAirDefence, EnemyAircraft, DroneUnderFire, DroneLost, EnemyDroneDown, Decoyed, DustWall, Intercepted, CrewHome, EnemyWork, EngineHeard, EnemyDown, Course
     }
     internal delegate void DeskReport(DeskUpdate kind,Vector2 at,int unit=-1);
 
@@ -43,19 +43,21 @@ namespace Siltline
         public readonly bool Urgent;
         internal readonly (string Depot,int Supplies,int People)? Load;
         internal readonly DeskUpdate Kind;
-        internal bool Heard => Kind==DeskUpdate.Hazard && !Position.HasValue;
+        internal bool Heard => Kind is DeskUpdate.Hazard or DeskUpdate.EngineHeard && !Position.HasValue;
         internal readonly int Unit;
         readonly int? hits;
         internal (int Unit,int Count)? Damage => hits.HasValue ? (Unit,hits.Value) : null;
         internal readonly LossReport? Cause;
+        // What a headline names: enemy armour or aircraft seen by our own people, an army's headquarters, a group or an exit.
+        internal readonly string Subject;
         // Gone for good, or standing where the enemy can take it. Such news waits until somebody has seen it.
         internal bool Critical => Kind is DeskUpdate.Destroyed or DeskUpdate.Abandoned or DeskUpdate.Disabled or DeskUpdate.SquadLost ?
             Unit>=0 : Kind is DeskUpdate.SiteLost or DeskUpdate.HeadquartersLost or DeskUpdate.TownLost;
 
         internal Dispatch(int tick,DeskUpdate kind,string text,bool urgent,int serial,Vector2? position,int observedAt,
-            (string Depot,int Supplies,int People)? load=null,int unit=-1,int? damage=null,LossReport? cause=null)
+            (string Depot,int Supplies,int People)? load=null,int unit=-1,int? damage=null,LossReport? cause=null,string subject=null)
         {
-            Cause=cause;
+            (Cause,Subject)=(cause,subject);
             (Serial,At,ObservedAt)=(serial,tick,observedAt);
             (Kind,Text,Urgent)=(kind,text,urgent);
             (Unit,Position,Load,hits)=(unit,position,load,damage);
@@ -123,8 +125,13 @@ namespace Siltline
             return true;
         }
         public int Fatalities { get; private set; }
+        // The newest lines only: the screen and the voices walk them every frame, and the alert clocks are kept by serial
+        // within this many.
         const int LogLimit=24;
         public readonly List<Dispatch> Log = new(LogLimit);
+        // Every line of the battle, oldest first: the log panel, its losses and the report after. A line stands at its serial
+        // less one.
+        [LanLocal("Radio captions, which a replayed battle writes again")] internal readonly List<Dispatch> History=new();
         public readonly Dictionary<int,Sighting> Contacts=new();
         // Keep only the timestamp once a marker fades. A slower packet must not restore it.
         internal readonly Dictionary<int,int> RetiredFixes=new();
@@ -209,17 +216,44 @@ namespace Siltline
         }
         // Overlapping cameras share a frame. A newer frame can travel while the last is in flight.
         internal readonly Dictionary<int,int> PendingDroneReports=new();
+        // Marked spots a scout drone has looked into and found nobody: when, and whether the word is in.
+        internal readonly Dictionary<Vector2,(int seen,bool heard)> EmptyLooks=new();
+        internal bool SeenEmpty(Vector2 at,int since)
+        {
+            foreach (var pair in EmptyLooks)
+                if (pair.Value.heard && pair.Value.seen>since && (pair.Key-at).sqrMagnitude<Look.CloseSquared) return true;
+            return false;
+        }
+        [LanLocal("Scratch for one report")] readonly List<Vector2> oldLooks=new();
+        internal void LookedEmpty(Vector2 at,int seen,Battlefield map)
+        {
+            // A look this much older has done its work: every mark it could clear has been gone over since.
+            oldLooks.Clear();
+            foreach (var pair in EmptyLooks) if (seen-pair.Value.seen>=Expiry) oldLooks.Add(pair.Key);
+            foreach (var old in oldLooks) EmptyLooks.Remove(old);
+            EmptyLooks[at]=(seen,true);
+            // Nor does a marker there that nobody has confirmed since stand any longer.
+            expired.Clear();
+            foreach (var report in Contacts.Values)
+                if (report.At<seen && !Sighting.Recent(report.At,-1,seen) && report.Post<0 && report.Action!=Sighting.Activity.DugIn &&
+                    !report.ByEar && (report.Position-at).sqrMagnitude<Look.CloseSquared && HeavyWeapons.OpenToAir(map,report.Position))
+                    expired.Add(report.Key);
+            foreach (int key in expired) ReviewPending|=Retire(Contacts,key,Contacts[key].At);
+        }
         readonly List<int> expired=new();
         // Compare a moving contact with the last place called out, not each tiny step.
         [LanLocal("Contact calls")] readonly Dictionary<int,(Vector2 at,bool flew)> announced=new();
         int dispatchSerial;
 
         internal void LogAt(int tick,DeskUpdate kind,string text,bool urgent=false,Vector2? position=null,int? observedAt=null,
-            (string Depot,int Supplies,int People)? load=null,int unit=-1,int? damage=null,LossReport? cause=null)
+            (string Depot,int Supplies,int People)? load=null,int unit=-1,int? damage=null,LossReport? cause=null,string subject=null)
         {
             if (Log.Count==LogLimit) Log.RemoveAt(LogLimit-1);
-            Log.Insert(0,new Dispatch(tick,kind,text,urgent,++dispatchSerial,position,observedAt ?? tick,load,unit,damage,cause));
-            if (position.HasValue && kind is (DeskUpdate.SiteOverrun or DeskUpdate.SiteLost or DeskUpdate.HeadquartersLost))
+            var line=new Dispatch(tick,kind,text,urgent,++dispatchSerial,position,observedAt ?? tick,load,unit,damage,cause,subject);
+            Log.Insert(0,line);
+            History.Add(line);
+            if (position.HasValue && kind is (DeskUpdate.SiteOverrun or DeskUpdate.SiteLost or DeskUpdate.HeadquartersLost or
+                DeskUpdate.DroneLost or DeskUpdate.EnemyDroneDown or DeskUpdate.EnemySurrender))
                 Reported?.Invoke(kind,position.Value);
         }
 
@@ -321,9 +355,9 @@ namespace Siltline
         }
 
         // What our own people saw happen to the enemy, or where our own shells fell.
-        internal void Witness(int now,DeskUpdate kind,string text,Vector2 at,int unit=-1)
+        internal void Witness(int now,DeskUpdate kind,string text,Vector2 at,int unit=-1,LossReport? cause=null,string subject=null)
         {
-            LogAt(now,kind,text,kind==DeskUpdate.EnemyWork,at,unit:unit);
+            LogAt(now,kind,text,kind==DeskUpdate.EnemyWork,at,unit:unit,cause:cause,subject:subject);
             Reported?.Invoke(kind,at,unit);
         }
 
@@ -435,7 +469,7 @@ namespace Siltline
         }
 
         internal void Register(Section s,int rosterNumber=0) =>
-            Units.Add(new Group(s.Id,s.Call,s.Stats,s.Party,rosterNumber,s.Side) { Equipment=s.Equipment });
+            Units.Add(new Group(s.Id,s.Call,s.Stats,s.Party,rosterNumber,s.Side) { Equipment=s.Equipment,CrewName=s.CrewName });
 
         // Only the desk owns the retirement clock. A review can forget a fix without withdrawing it from the map.
         int nextMarkerReview;
@@ -501,9 +535,27 @@ namespace Siltline
                 }
             }
             engines[report.Key]=(report.At,unit,direction,air);
-            if (air && !known) Reported?.Invoke(DeskUpdate.EnemyAircraft,listener,unit);
+            if (!known) Reported?.Invoke(air ? DeskUpdate.EnemyAircraft : DeskUpdate.EngineHeard,listener,unit);
             string sound=air ? "Rotors" : "Engine";
-            LogAt(report.At,DeskUpdate.Hazard,$"{report.Source} / {sound} to the {Group.Compass[direction]}",true,unit:unit);
+            LogAt(report.At,air ? DeskUpdate.Hazard : DeskUpdate.EngineHeard,$"{report.Source} / {sound} to the {Group.Compass[direction]}",true,unit:unit);
+        }
+
+        // The hostile hulls whose dust is in sight this second.
+        [LanLocal("Shown only")] internal readonly List<Section> Plumes=new();
+        [LanLocal("Contact calls")] readonly Dictionary<int,int> trails=new();
+        [LanLocal("Contact calls")] readonly int[] dustCalled=new int[Group.Octants];
+
+        // A column is one call: a new trail is called only where none has been for a while.
+        internal void SeeDust(Section hull,Person witness,Vector2 at,int now)
+        {
+            Plumes.Add(hull);
+            bool old=trails.TryGetValue(hull.Leader.Key,out int last) && now-last<FightQuiet;
+            trails[hull.Leader.Key]=now;
+            if (old || at==witness.Position) return;
+            int direction=Group.Octant(at-witness.Position);
+            bool called=dustCalled[direction]>now-FightQuiet && dustCalled[direction]>0;
+            dustCalled[direction]=now;
+            if (!called) LogAt(now,DeskUpdate.Info,$"{witness.ReportName} / Dust to the {Group.Compass[direction]}",true,unit:witness.Team.Id);
         }
 
         // One line in the log for a contact that is new here.
@@ -631,6 +683,14 @@ namespace Siltline
             foreach (int key in destroyed) { var entry=seed; entry.Add(key); lost=unchecked(lost+entry.Value); }
             h.Add(destroyed.Count); h.Add(lost); h.Add(TanksDown);
             h.Add(PendingDroneReports.Count); h.Add(Dates(PendingDroneReports));
+            uint looks=0;
+            foreach (var pair in EmptyLooks)
+            {
+                var entry=seed;
+                entry.Point(pair.Key); entry.Add(pair.Value.seen); entry.Add(pair.Value.heard);
+                looks=unchecked(looks+entry.Value);
+            }
+            h.Add(EmptyLooks.Count); h.Add(looks);
             h.Add(OutpostRevision); h.Add(SiteUpdates.Count); h.Add(sites);
         }
 
@@ -711,13 +771,15 @@ namespace Siltline
             {
                 // Losses are told once a report, for the unit; who is down and
                 // who is being carried is on its card, not a line per soldier.
-                string killed = null;
-                int deaths = 0, down = 0;
+                string killed = null, pulled = null;
+                int deaths = 0, down = 0, back = 0;
                 for (int i=0; i<report.People.Length; ++i)
                 {
                     ref readonly var member=ref report.People[i];
                     ref readonly var prior=ref g.Reports[i];
                     if (member.Condition is Condition.Unable or Condition.Dead && prior.Condition is not (Condition.Unable or Condition.Dead)) ++down;
+                    if (g.Stats.Human && member.Key==prior.Key && prior.Condition==Condition.Unable &&
+                        member.Condition is Condition.Injured or Condition.Fit) { pulled=member.Name; ++back; }
                     // Stacked windows share a map point but cover different approaches.
                     if (!ReviewPending)
                         ReviewPending = member.Post!=prior.Post || member.Building!=prior.Building ||
@@ -731,7 +793,7 @@ namespace Siltline
                     {
                         ReviewPending|=hit || crew;
                         int strength=g.Durability;
-                        string change=stopped || crew ? " / "+member.Crew.Report(g.Stats) : null;
+                        string change=stopped || crew ? " / "+member.Crew.Report(g.Stats,g.CrewName) : null;
                         var kind=stopped ? DeskUpdate.Disabled : DeskUpdate.Hull;
                         LogReport(now,report,kind,$"{g.Call} / hull {strength-member.Injuries}/{strength}{change}",
                             hit || stopped,damage:hit?1:0);
@@ -748,6 +810,8 @@ namespace Siltline
                 bool wiped=deaths>0 && report.Dead==report.People.Length;
                 if (wiped && !report.Safe) Alarm(g.Stats.Human ? DeskUpdate.SquadLost : DeskUpdate.Destroyed,report.AtPoint,now,g.Id,down);
                 else if (g.Stats.Human && !report.Safe && down>0) Alarm(DeskUpdate.ManDown,report.AtPoint,now,g.Id,down);
+                if (back > 0 && !report.Safe)
+                    LogReport(now,report,DeskUpdate.Info,back==1 ? $"{g.Call} / {pulled} will live" : $"{g.Call} / {back} will live",false);
                 if (deaths > 0)
                 {
                     string loss=!g.Stats.Human ? g.Call+" destroyed" :
@@ -887,7 +951,7 @@ namespace Siltline
             for (int i = 0; i < People.Length; ++i)
             {
                 var member = s.People[i];
-                if (GarrisonName==null && member.Inside) GarrisonName=member.Building.Name;
+                if (GarrisonName==null && member.Inside && member.Health!=Condition.Dead) GarrisonName=member.Building.Name;
                 People[i] = member==leader || direct ? new PersonReport(member,tick) : s.LocalReports[i];
                 ref readonly var p=ref People[i];
                 if (p.Entry.Active && p.Entry.Building==s.Garrison?.Id && (!Entry.Active || p.Entry.At>Entry.At))
@@ -920,18 +984,19 @@ namespace Siltline
                 }
             }
             Trench=(posted,unassigned,watch,alert,pending);
-            FireFrom=Sides(People);
+            FireFrom=Sides(People,out _);
         }
 
         // Where most of the fire comes from. A second side counts once it is at least a quarter turn away:
         // one enemy squad seen from different corners is still one direction.
-        static byte Sides(PersonReport[] people)
+        internal static byte Sides(PersonReport[] people,out int main)
         {
             System.Span<int> hits=stackalloc int[Group.Octants];
             hits.Clear();
             foreach (ref readonly var p in people.AsSpan()) if (p.FireFrom!=0 && p.CanReport) ++hits[p.FireFrom-1];
             int first=-1, second=-1;
             for (int i=0;i<hits.Length;i++) if (hits[i]>0 && (first<0 || hits[i]>hits[first])) first=i;
+            main=first;
             if (first<0) return 0;
             for (int i=0;i<hits.Length;i++)
                 if (((i-first+1)&(Group.Octants-1))>2 && hits[i]>0 && (second<0 || hits[i]>hits[second])) second=i;
@@ -1299,9 +1364,32 @@ namespace Siltline
                     if (desk.PendingDroneReports.TryGetValue(seen.Key,out int pending) && pending==seen.At)
                         desk.PendingDroneReports.Remove(seen.Key);
                     if (team.Safe || desk.Withdrawn(seen)) continue;
+                    int lines=desk.History.Count;
                     DeliverContact(seen,team.Id);
+                    if (!seen.Airborne && (seen.Armored || seen.Stats.AirLauncher))
+                        desk.Net?.Found(desk.Units[team.Id],now,seen,desk.History.Count!=lines);
                     if (!team.LastDroneReport.HasValue || seen.At>team.LastDroneReport.Value.At)
                         team.LastDroneReport=seen;
+                }
+            });
+        }
+
+        internal void ReportEmpty(Section team,List<Vector2> places,int seen,bool supported)
+        {
+            var payload=new Skirmish.LanHash(RadioEvent.Drone);
+            foreach (var at in places)
+            {
+                desk.EmptyLooks[at]=(seen,false);
+                payload.Point(at);
+            }
+            payload.Add(seen);
+            Report(team,supported,payload,()=>
+            {
+                if (team.Safe) return;
+                foreach (var at in places)
+                {
+                    desk.LookedEmpty(at,seen,game.Map);
+                    desk.Ally?.LookedEmpty(at,seen,game.Map);
                 }
             });
         }

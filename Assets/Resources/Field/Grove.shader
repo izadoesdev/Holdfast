@@ -131,6 +131,9 @@ Shader "Siltline/Grove"
                 // The sun reaches the outer leaves directly. Inside an autumn crown it crosses
                 // another spray on its way in, with the same extinction as the overview mesh.
                 if (_Drought.a==0) albedo*=exp(-.55h*(1-rim));
+                // The crown's rounded normals can all face a low sun, but its leaves hang every way: on average they catch half
+                // of the beam. Taken whole it burnt yellow and red leaves out to white.
+                if (Broadleaf(tile) && !Palm(tile)) albedo*=1-.5h*smoothstep(.35h,1,sun);
                 return merged;
             }
 

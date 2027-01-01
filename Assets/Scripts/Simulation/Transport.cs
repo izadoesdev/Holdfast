@@ -162,7 +162,7 @@ namespace Siltline
     }
 
     [LanState]
-    internal sealed class PassengerDeparture
+    internal sealed partial class PassengerDeparture
     {
         internal Vector2 Point, Arrival, Entry;
         // Where the vehicle itself is wanted once they are out.
@@ -175,11 +175,17 @@ namespace Siltline
         [LanLocal("radio wording")] internal string Text;
         internal Structure House;
         internal readonly List<(Group squad,int order,Vector2 walk)> Riders=new();
+        // A driver nobody picked, asked only to carry these. With none of them aboard he has no reason to go.
+        internal bool Lent;
+        // The drive it was on when it stopped to take a squad on. The first new order takes its place.
+        internal bool Standing;
+        // The place where that drive was to let out some of those aboard.
+        internal PassengerStop Stop;
     }
 
     // The radio already holds each squad's onward order. Only that order belongs
     // to this stop. A later instruction must survive a diversion or a wreck.
-    internal sealed class PassengerStop
+    internal sealed partial class PassengerStop
     {
         internal int Order;
         internal Vector2 Point;
@@ -253,9 +259,6 @@ namespace Siltline
             var carrier=Team(vehicle);
             if (PickupBlocked(vehicle,carrier) is string blocked) return blocked;
             if (carrier.Supply!=null && PickupStop(vehicle)) return "Truck on a supply run";
-            foreach (ref readonly var member in squad.Reports)
-                if (member.Condition==Condition.Unable || member.Duty is Duty.Assisting or Duty.Carrying)
-                    return "Finish casualty care before boarding";
             if (squad.Present>(free ?? vehicle.Seats-SeatsTaken(vehicle)))
                 return "Not enough seats for the whole squad";
             return null;
@@ -302,8 +305,14 @@ namespace Siltline
             {
                 // One driver halt serves every squad. Wait in cover while it
                 // travels over the radio and the driver brakes on the real road.
-                if (!Halts(vehicle.Order)) Transmit(Team(vehicle),Intent.Hold,vehicle.Position,"Wait for passengers",
-                    purpose:MovePurpose.Board);
+                if (!Halts(vehicle.Order))
+                {
+                    var carrier=Team(vehicle);
+                    var onward=carrier.Departure ?? DriveUnderWay(vehicle,carrier);
+                    carrier.Departure=null;
+                    Transmit(carrier,Intent.Hold,vehicle.Position,"Wait for passengers",purpose:MovePurpose.Board);
+                    carrier.Departure=onward;
+                }
                 // Keep occupied posts. In the field a late halt must not recall a rescuer.
                 Transmit(team,Intent.Hold,team.Position,"Wait for "+vehicle.Call,
                     purpose:MovePurpose.Board,finishCare:team.Garrison==null);
@@ -313,6 +322,26 @@ namespace Siltline
             team.PickupMove=team.DoorBlocked=0;
             transporting=true;
             return null;
+        }
+
+        // A move or attack move of the player's goes on once they are in, with the stop it was to make for those already aboard.
+        PassengerDeparture DriveUnderWay(Group vehicle,Section carrier)
+        {
+            if (vehicle.Order!=Intent.Move || vehicle.Purpose is not (MovePurpose.Direct or MovePurpose.Attack) || AwaitingPassengers(vehicle) ||
+                !carrier.Leader.TravelPending && !carrier.AwaitingOrder(vehicle)) return null;
+            var (run,arrival)=vehicle.PendingMove ?? default;
+            var stop=carrier.Drop is { } drop && drop.Order==vehicle.Issued ? drop : null;
+            if (stop!=null) carrier.Drop=null;
+            return new PassengerDeparture { Standing=true, Stop=stop, Point=stop?.Point ?? vehicle.Destination, Arrival=arrival,
+                Reverse=run, Text=vehicle.Details.Task, Purpose=vehicle.Purpose, Escort=vehicle.Details.Escort,
+                Entry=vehicle.Details.Entry, RiskField=carrier.RiskOrder==vehicle.Issued ? carrier.RiskField : 0 };
+        }
+
+        // A stop that waited with the drive is the driver's again, to go on to or to give up.
+        static void ForgetDeparture(Section carrier)
+        {
+            if (carrier.Departure?.Stop is { } stop) carrier.Drop=stop;
+            carrier.Departure=null;
         }
 
         const string BlockedDoor="No clear approach. Move the vehicle into open ground";
@@ -367,7 +396,8 @@ namespace Siltline
             return null;
         }
 
-        internal string DropOff(Group vehicle,List<Group> riders,Vector2 stop,Vector2 walk,Structure house,bool run,List<Vector2> posts=null,bool land=false)
+        internal string DropOff(Group vehicle,List<Group> riders,Vector2 stop,Vector2 walk,Structure house,bool run,List<Vector2> posts=null,bool land=false,
+            bool lent=false)
         {
             if (!Orderable(vehicle) || vehicle.Seats==0 || riders==null || riders.Count==0 ||
                 !Map.Size.Inside(stop)) return "Select a vehicle with soldiers aboard";
@@ -406,7 +436,7 @@ namespace Siltline
             if ((land ? Land(vehicle,stop,"Set down") : DirectedMove(vehicle,stop)) is string error) return error;
             EndDrop(carrier,"New place to get out");
             var departure=carrier.Departure;
-            if (departure!=null) (departure.House,departure.Run,departure.Onward)=(house,run,onward);
+            if (departure!=null) (departure.House,departure.Run,departure.Onward,departure.Lent)=(house,run,onward,lent);
             for (int i=0;i<riders.Count;i++)
             {
                 var group=riders[i];
@@ -450,11 +480,14 @@ namespace Siltline
             // A cancelled pickup releases the reservation before the last passenger steps back out.
             foreach (var squad in Teams(carrier.Side))
                 if (squad.Pickup==carrier) return;
-            carrier.Departure=null;
-            if (carrier.Wiped || !Able(vehicle)) return;
+            ForgetDeparture(carrier);
+            if (carrier.Wiped || !Able(vehicle) || departure.Lent && !HasRiders(carrier)) return;
             Transmit(carrier,Intent.Move,departure.Point,departure.Text,run:departure.Reverse,arrival:departure.Arrival,
-                purpose:departure.Purpose,escort:departure.Escort,approach:(default,departure.Entry,false));
+                purpose:departure.Purpose,escort:departure.Escort,approach:(default,departure.Entry,false),
+                // The computer's lifts go on their own trips without a word.
+                waited:departure.Purpose is MovePurpose.Direct or MovePurpose.Attack);
             vehicle.PendingMove=(departure.Reverse,departure.Arrival);
+            if (departure.Stop is { } stop) stop.Order=vehicle.Issued;
             if (departure.RiskField!=0) (carrier.RiskOrder,carrier.RiskField)=(vehicle.Issued,departure.RiskField);
             if (departure.Carries) SetDrop(vehicle,departure.Passing);
             foreach (var (group,order,walk) in departure.Riders)
@@ -803,8 +836,7 @@ namespace Siltline
             {
                 squad.PickupMove=squad.DoorBlocked=0;
                 group.Boarding=null;
-                // Aid starts during the section step. A call to board that is still on the air would release a
-                // new patient, so the squad turns it down and keeps to the order before.
+                // A call to board that is still on the air is turned down, and the squad keeps to the order before.
                 if (pending) squad.LastReceived=group.Issued;
                 else
                 {
@@ -836,10 +868,10 @@ namespace Siltline
             if (System.Array.Exists(squad.People,static p=>p.Health!=Condition.Dead && !p.Aboard && (!p.Mobile || p.InCare)))
             {
                 // Those on foot see to the wounded man and then go on. Somebody has to be left who can, and nobody waits
-                // for a man another unit took away.
+                // for a man another unit took away. A call still on the air keeps the seats meanwhile.
                 bool tended=System.Array.Exists(squad.People,static p=>p.Mobile && !p.Aboard && p.Duty!=Duty.Evacuated) &&
                     !System.Array.Exists(squad.People,static p=>p.Health!=Condition.Dead && (p.Recovered || p.Duty==Duty.Evacuated && p.Helper?.Team!=p.Team));
-                if (!tended || !squad.PauseOrder(OrderPause.Boarding,Ticks)) Cancel("Boarding stopped for casualty care");
+                if (!tended || !pending && !squad.PauseOrder(OrderPause.Boarding,Ticks)) Cancel("Boarding stopped for casualty care");
                 return;
             }
             if (squad.ResumeOrder(OrderPause.Boarding,Ticks)) squad.DoorBlocked=0;

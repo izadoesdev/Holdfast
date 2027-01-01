@@ -56,7 +56,7 @@ namespace Siltline
             _=>seat switch { 1=>"Gunner", 2=>"Chief", _=>"Loader" }
         };
 
-        internal string Report(Profile stats)
+        internal string Report(Profile stats,System.Func<int,string> who=null)
         {
             if (TrackBroken) return Drive==HullPart.LeftTrack ? "Left track broken" : "Right track broken";
             if (WheelIndex(Drive)>=0) return "Wheel broken";
@@ -64,7 +64,7 @@ namespace Siltline
             if (Wounds==0) return "Crew fit";
             string names=null;
             for (int i=0;(Wounds>>i)!=0;i++)
-                if (Hurt(i)) names+=(names==null ? "" : ", ")+Station(stats.Family,i);
+                if (Hurt(i)) names+=(names==null ? "" : ", ")+Station(stats.Family,i)+(who==null ? "" : " "+who(i));
             return names+" hurt";
         }
 
@@ -659,7 +659,7 @@ namespace Siltline
             {
                 // Whoever is to get his mate out comes down right at the cab door, his own unless that one is under fire.
                 if (hull.Crew.Hurt(seat) || !Beside(hurt<0 || hull.Rescuer!=null ? seat : covered!=0 ? 0 : seat&1,out var foot)) continue;
-                var crew=Add(team.Side,Profile.Crewman,$"{team.Call} {VehicleCrew.Station(team.Role,seat).ToLowerInvariant()}",hull.Position,carrier:team);
+                var crew=Add(team.Side,Profile.Crewman,$"{team.Call} {VehicleCrew.Station(team.Role,seat).ToLowerInvariant()}",hull.Position,carrier:team,name:team.CrewName(seat));
                 var man=crew.Leader;
                 (man.CrewSeat,man.LeftHull,man.Doorway)=(seat,hull,foot);
                 man.Lands=Ticks+Mathf.RoundToInt((FirstOut+gone*(burns ? NextFromFire : NextOut))*Production.TicksPerSecond);

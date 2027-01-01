@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace Siltline
 {
-    public enum Directive { Move, Garrison, Build, Line, Recruit, ExpandFleet, Base, Refit, Board, Unload, Cancel, Capture, Smoke, Suppress, Run, Occupy, CallAir, Repair, Tow, Illuminate, Engage }
+    public enum Directive { Move, Garrison, Build, Line, Recruit, ExpandFleet, Base, Refit, Board, Unload, Cancel, Capture, Smoke, Suppress, Run, Occupy, CallAir, Repair, Tow, Illuminate, Engage, Stock }
 
     // How the resident commander went about an operation: an advance to one
     // of its own checkpoints, or against an enemy objective by a direct
@@ -89,6 +89,8 @@ namespace Siltline
         internal static Direction CallAir(Vector2 at) => new(Directive.CallAir,-1,"Call air support",at);
         public static Direction Fleet() => new(Directive.ExpandFleet,-1,"Expand convoy") { Stats=Profile.Roster[(int)Role.Hauler] };
         public static Direction Base(int index) => new(Directive.Base,-1,"Select FOB",building:index);
+        // One truck load for a post that runs low.
+        internal static Direction Stock(int site) => new(Directive.Stock,-1,"Stock outpost",building:site);
     }
 
     // The resident force's commander. It plans from its own command post, its own
@@ -101,6 +103,15 @@ namespace Siltline
         internal static Habit DrawHabit(int seed,int turn) =>
             (Habit)((PersonalKit.MixKey(unchecked((uint)seed))+(uint)turn)&3);
         internal string Name => NameOf(Style);
+        // Where a habit changes what its commander does. Elsewhere only his name is given: flanks go round a base,
+        // escorts need a town to hold and the central crossing is one town of several.
+        internal static bool Shows(Habit style,BattleMode mode) => style switch
+        {
+            Habit.Haddad => mode==BattleMode.Conquest,
+            Habit.Voss => mode!=BattleMode.Conquest,
+            Habit.Vale => mode==BattleMode.TownControl,
+            _ => true
+        };
         internal static string NameOf(Habit style) => style switch
         {
             Habit.Voss => "Mara Voss", Habit.Haddad => "Samir Haddad",
@@ -178,7 +189,7 @@ namespace Siltline
         // Crew reviews also run between field decisions. An earlier dispatch
         // can already have taken the other section off the flag.
         internal bool CanSpare(Group g,CommandPost reports,int tick,Structure post) =>
-            !Committed(g.Id) && (AtHome(post.Center) || !guards.Contains(g)) && (towns.Count==0 ||
+            !Committed(g.Id) && !Notes(g).Recovering.HasValue && (AtHome(post.Center) || !guards.Contains(g)) && (towns.Count==0 ||
                 CanRelieve(g,tick) && !g.Contact && !g.RecentFire(tick) &&
                 (!avoidBuildings.TryGetValue(post.Id,out int until) || tick>=until) &&
                 !UnrelievedPost(g,reports,tick,post).HasValue);
@@ -186,7 +197,7 @@ namespace Siltline
         readonly HashSet<int> visitedStructures=new();
         const float TurnArrivalSquared=15*15;
         // The last stop before they go in. From here on a rifle hits a man on his feet more often than it misses him.
-        static readonly float CloseReach=Laws.RangeFor(Weapon.Rifle,Stance.Stand,.5f);
+        internal static readonly float CloseReach=Laws.RangeFor(Weapon.Rifle,Stance.Stand,.5f);
         // Where the attack comes together out of the enemy's reach.
         Vector2 assembly;
         internal Attack attack=new();
@@ -542,6 +553,8 @@ namespace Siltline
         }
         Vector2 objective;
         public readonly List<Direction> Orders = new List<Direction>();
+        // Guards told to lie in wait. That sends nobody anywhere, so it is not one of the orders.
+        internal readonly List<int> Ambushes=new();
         public int Attacks { get; private set; }
 
         // The survey is the ground as it was at the start, which everybody knows: Battlefield.Survey().
@@ -702,6 +715,7 @@ namespace Siltline
             if (deadline>0) ForecastLeft=Mathf.Max(0,(deadline-now)/Production.TicksPerSecond);
             ++decision;
             Orders.Clear();
+            Ambushes.Clear();
             claimed.Clear();
             placing=Placing.Approach;
             fortifying=-1;
@@ -709,6 +723,7 @@ namespace Siltline
             if (review)
             {
                 requests.Clear();
+                kept.Clear();
                 responders.Clear();
                 fieldPatients=fieldShortages=0;
             }
@@ -746,7 +761,11 @@ namespace Siltline
                     var notes=Notes(g);
                     if (losses!=notes.Losses)
                     {
-                        if (losses>notes.Losses) picture.Scars.Add(new Sighting(g.Disabled ? g.Id : -1,g.ReportedAt,g.Call,g.Position,Vector2.zero,g.Stats.Human ? Role.Line : Role.IFV));
+                        if (losses>notes.Losses)
+                        {
+                            picture.Scars.Add(new Sighting(g.Disabled ? g.Id : -1,g.ReportedAt,g.Call,g.Position,Vector2.zero,g.Stats.Human ? Role.Line : Role.IFV));
+                            NoteBloodied(g);
+                        }
                         else if (notes.Recovering is { } place) notes.Recovering=(place.at,tick+Patience);
                         if (losses>notes.Losses || losses*2<g.Reports.Length) notes.LightDuty=false;
                         notes.Losses=losses;
@@ -1374,6 +1393,38 @@ namespace Siltline
             }
         }
 
+        // Orders on the road change at once, but not back again for a moment's news: whoever has just been turned round
+        // isn't again until the other place has been better for a while on end. Whoever is `settled` waits for that the first time too.
+        bool Hesitates(Group g,bool elsewhere,bool settled=false)
+        {
+            var notes=Notes(g);
+            if (elsewhere && (settled || now<notes.TurnedUntil) && now-(notes.Elsewhere??=now)<Settling) return true;
+            notes.Elsewhere=null;
+            return false;
+        }
+
+        void NoteTurn(Group g) => Notes(g).TurnedUntil=now+3*Settling;
+
+        // A base on the way is taken at once. A longer way, or a truck that may drive on, only if it stays the better one. A stop
+        // that is gone or under guns is left whatever was before, and so is one it has come to.
+        bool KeepsStop(Group g,Vector2 stop,Vector2 other,bool repair)
+        {
+            bool turns=(g.EnRoute || g.Pending) && !SameGoal(stop,other);
+            if (Hesitates(g,turns && StopStands(stop,repair) && (repair ? Unseen(g.Position,stop) : !picture.Swept(stop)),
+                !AtSite(other,repair) || (other-g.Position).sqrMagnitude>(stop-g.Position).sqrMagnitude)) return true;
+            if (turns) NoteTurn(g);
+            return false;
+        }
+
+        bool AtSite(Vector2 stop,bool repair) => own.Sites.Exists(site=>
+            (repair ? site.Plan.Serves(true) && SafeService(site) : !site.Lost && site.Capture<=0) &&
+            (site.Position-stop).sqrMagnitude<Laws.Square(Mathf.Max(own.ResupplyReach,own.CareReach(site))));
+
+        // Whether anything there can help at all, be it busy or out of stores just now.
+        bool StopStands(Vector2 stop,bool repair) => AtSite(stop,repair) || !repair && desk.Units.Exists(truck=>
+            truck.Ready && !truck.Disabled && !truck.Pending && !truck.EnRoute && (truck.Role==Role.Ambulance || truck.Stats.Cargo>0) &&
+            (truck.Position-stop).sqrMagnitude<Laws.Square(truck.Role==Role.Ambulance ? Skirmish.AmbulanceReach : own.TruckReach));
+
         bool Repairing(Group g) => Notes(g).Repair is { retry:0 };
 
         bool RepairDue(Group g)
@@ -1422,6 +1473,7 @@ namespace Siltline
             }
             if (stop is Vector2 at)
             {
+                if (ours && KeepsStop(g,g.Destination,at,true)) at=g.Destination;
                 int hull=g.Hull;
                 float gap=Vector2.Distance(g.Position,at);
                 if (!active || hull>visit.hull || gap<visit.gap-4 || gap==0 && visit.gap>0)
@@ -1491,7 +1543,7 @@ namespace Siltline
                 {
                     // Sample cover across the exposed approach, including the stretch before the final assault.
                     var q=own.Size.Clamp(target+dir*Mathf.Lerp(8,Person.RifleRange,k/8f));
-                    if (!map.ClearView(target,1.6f,q,1.4f)) cover += 1;
+                    if (!map.ClearSight(target,1.6f,q,1.4f,smoke:false,reach:Laws.Eye.Clear)) cover += 1;
                     if (map.Sheltered(q)) cover += .5f;
                 }
                 approachesOnMap.Add((angle,cover*10-Mathf.Abs(angle)*.06f,at));
@@ -1515,8 +1567,9 @@ namespace Siltline
         // cover: closer in it only gets hit more often, further out it is blind.
         // No closer than where it sees one who lies still. Then the flank,
         // 75 to 110 degrees round from it: the pair of wide and close points whose
-        // way in is most hidden from the target. Planned on the starting
-        // terrain, like every route.
+        // way in is most hidden from the target. Of both, the way there counts too:
+        // what reported weapons see of it. Planned on the starting terrain, like
+        // every route.
         // Sight samples per metre when planning: a post or a flank is chosen
         // on approximate cover; a hundred long sight lines at full density cost
         // the commander 2.7 ms in one decision.
@@ -1536,6 +1589,18 @@ namespace Siltline
                 ? Look.Through(map,house,window,at,Skirmish.BodyHeight(map,at,true,Stance.Stand),planning:Planning)
                 : map.ClearView(threat,armour!=null ? 2.24f : 1.6f,at,1.4f,Planning));
             return (visible ? 0 : 2)+(map.Sheltered(at) ? 1 : 0);
+        }
+
+        [LanLocal("Scratch for one weighing")] readonly List<Vector2> legs=new(2);
+        // How much longer riflemen's way there is for the reported weapons that see it: what they can expect to lose on the
+        // whole of it, as a share of the walk. It weighs like that many threats standing over a post.
+        float WayWatched(Vector2 from,Vector2 to,Vector2? then=null)
+        {
+            legs.Clear();
+            legs.Add(to);
+            if (then is Vector2 next) legs.Add(next);
+            var fire=own.Known?.For(Profile.Roster[(int)Role.Line],own.Faction,0,0,default,from,legs[^1],legs);
+            return fire==null ? 0 : Mathf.Max(0,fire.Way(from,legs,0)/Mathf.Max(1,map.Routes.Ride(from,legs,0,null))-1);
         }
 
         internal bool PlanFlank(Vector2 target,Vector2 from,Vector2? hold=null)
@@ -1559,8 +1624,8 @@ namespace Siltline
                         float score=(map.AtEdge(at) ? 12 : 0)-picture.Danger(at)*25-Recent(at)*20-
                             Mathf.Abs(angle)*.08f+25*Record(target,Approach.Flank,Sector(target,at));
                         if (Style==Habit.Haddad && map.Sheltered(at)) score+=12*Preference;
-                        // The sight line only filters: skip it for a post that can't win.
-                        if (score<=best) continue;
+                        // The way and the sight line only take away: skip them for a post that can't win.
+                        if (score<=best || (score-=WayWatched(from,at)*25)<=best) continue;
                         // Planning on the starting terrain: a sample every two metres.
                         if (!map.ClearView(at,1.5f,target+(at-target).normalized*7,1.2f,Planning)) continue;
                         best=score; attack.FirePost=at;
@@ -1596,6 +1661,7 @@ namespace Siltline
                     hidden+=FlankCover(target+dir*6,q);
                 }
                 float score=hidden*10+rest;
+                if (score>best) score-=WayWatched(from,wide,close)*25;
                 if (score>best) { best=score; attack.FlankWay=wide; attack.FlankPost=close; }
             }
             if (best==float.MinValue) return false;
@@ -2118,8 +2184,10 @@ namespace Siltline
             }
             if (g.Stats.PilotsDrone)
             {
-                if (ScoutPost(g,desk,anchor) is not Vector2 pad) return true;
-                anchor=pad;
+                var pad=ScoutPost(g,desk,anchor);
+                if (Hesitates(g,pad.HasValue && !picture.UnderGuns(g.Position),settled:Notes(g).Post.HasValue) || !pad.HasValue) return true;
+                NoteTurn(g);
+                anchor=pad.Value;
             }
             var back=Back(anchor,home);
             var point=g.Role switch
@@ -2142,6 +2210,10 @@ namespace Siltline
             point=own.Size.Clamp(point);
             if (map.Routes.NearestReachable(g.Position,point,g.Stats.Travel,out var open,12)) point=open;
             Notes(g).Post=(point,now+600);
+            // Whoever mans an outpost there, or is on the way into it, covers it from inside.
+            if (g.Order==Intent.Garrison && g.Target>=0 && g.Target<buildings.Count && (g.EnRoute || g.Held>0) &&
+                buildings[g.Target] is { Collapsed:false, Service:{ Lost:false, Plan:{ Ring:true } } } manned &&
+                Skirmish.NearPlace(manned.Center,point)) return true;
             // Start walking. After town assignments, a free truck can catch the operators on the way.
             Task(g,new Direction(g.Id,point,g.Role is Role.Sniper or Role.Drone or Role.Scout?"Observe post":Profile.Indirect(g.Role)?"Fire position":"Cover services"),200);
             return true;
@@ -2239,18 +2311,22 @@ namespace Siltline
                         Orders.Add(Direction.Smoke(g.Id,Vector2.MoveTowards(p.Position,screen,Skirmish.SmokeRange-2)));
                         break;
                     }
-                if (gun is not Sighting danger || !danger.Stats.Human) continue;
-                // A section in position is best. On a lone crossing the men
-                // still facing the threat can cover the rest of their squad.
-                int cover=Least<(bool,bool,float)>(desk.Units.Count,i=>
-                {
-                    var other=desk.Units[i];
-                    if (other.Role is not (Role.Line or Role.Guard) || !CanRelieve(other,now) || Riding(other)) return null;
-                    bool marching=other.EnRoute || other.Pending || Notes(other).Last is { } sent && sent.tick==now;
-                    return (other==g,marching,(other.Position-danger.Position).sqrMagnitude);
-                },fits:i=>picture.InView(desk.Units[i].Position,danger.Position));
-                if (cover>=0) Orders.Add(Direction.Suppress(desk.Units[cover].Id,danger.Position));
+                if (gun is Sighting danger && danger.Stats.Human) Suppression(g,danger);
             }
+        }
+
+        // A section in position is best. On a lone crossing the men still facing the threat can cover the rest of their
+        // squad. A method of its own, so that what it asks with is only made where there is somebody to suppress.
+        void Suppression(Group g,Sighting danger)
+        {
+            int cover=Least<(bool,bool,float)>(desk.Units.Count,i=>
+            {
+                var other=desk.Units[i];
+                if (other.Role is not (Role.Line or Role.Guard) || !CanRelieve(other,now) || Riding(other)) return null;
+                bool marching=other.EnRoute || other.Pending || Notes(other).Last is { } sent && sent.tick==now;
+                return (other==g,marching,(other.Position-danger.Position).sqrMagnitude);
+            },fits:i=>picture.InView(desk.Units[i].Position,danger.Position));
+            if (cover>=0) Orders.Add(Direction.Suppress(desk.Units[cover].Id,danger.Position));
         }
 
         bool CanCross(Group g)
@@ -2710,6 +2786,13 @@ namespace Siltline
 
         bool OnBase => attack.Launched>=0 && objectiveKey!=0 && !attack.Stop;
 
+        bool SentForService(int group)
+        {
+            foreach (var d in Orders)
+                if (d.Group==group && d.Purpose==MovePurpose.Service) return true;
+            return false;
+        }
+
         // Who is free for what: squads, vehicles, teams against armour. Whoever can't go on is looked after first.
         // Returns what is on its way to the threatened site already.
         int RollCall(Vector2? danger,bool pressed,bool armoured)
@@ -2728,8 +2811,7 @@ namespace Siltline
                     attack.Squads.Remove(g);
                     continue;
                 }
-                if (g.Stats.Human && g.Stats.CanCapture && (g.Purpose==MovePurpose.Service && g.ActiveOrder ||
-                    Orders.Exists(d=>d.Group==g.Id && d.Purpose==MovePurpose.Service))) continue;
+                if (g.Stats.Human && g.Stats.CanCapture && (g.Purpose==MovePurpose.Service && g.ActiveOrder || SentForService(g.Id))) continue;
                 // Outside Town Control the escort's first support position is the drop.
                 if (towns.Count==0 && g.Issued==0 && g.Riding is { Role:Role.IFV, EnRoute:false } driver &&
                     driver.AllowsDispatch && LiftOf(driver)==null && ReportedTask(driver,out var trip))
@@ -2888,6 +2970,7 @@ namespace Siltline
                     }
                 }
                 if (Boxed(g) || RecoveryPoint(g,low,lastGuard) is not Vector2 at) return true;
+                if (notes.Recovering is { } agreed && KeepsStop(g,agreed.at,at,false)) at=agreed.at;
                 // Hurt or out of rounds, it waits in cover until nobody fires at it, no gun has its door in view and the straight way back is clear.
                 if (!AtOrHeadingTo(g,at) && (!CanTask(g,100,false) ||
                     g.Garrison>=0 && (Engaged(g) || picture.UnderGuns(Departure(g))) || !SafeWithdrawal(Departure(g),at))) return true;
@@ -3824,6 +3907,8 @@ namespace Siltline
             (g.EnRoute ? SameGoal(g.Destination,point) : (g.Position-point).sqrMagnitude<12) ||
             g.Order==Intent.Move && ReportedTask(g,out var last) && SameGoal(last.point,point) && !FailedMove(g).HasValue &&
             (g.EnRoute || g.Details.Pause!=OrderPause.None || Taken(g,point) ||
+                // Into the trench beside it or to a look at them: their own step doesn't ask for the order again.
+                g.Reports[g.LeaderSlot].Aside!=OwnStep.None ||
                 // The driver can have reached the nearest place his hull fits.
                 g.Stats.DirectArmor && SameGoal(g.Position,g.Destination));
 
@@ -3858,7 +3943,7 @@ namespace Siltline
             return true;
         }
 
-        const string OutOfSight="Wait out of its sight";
+        internal const string OutOfSight="Wait out of its sight";
 
         static bool Hides(Group g) => g.Details.Pause is OrderPause.Breaking or OrderPause.Outgunned;
 
@@ -3871,7 +3956,15 @@ namespace Siltline
             float way=Vector2.Distance(from,goal), hidden=0;
             for (float gone=0;gone<=way;gone+=5)
             {
-                if (picture.Covers(tank,Vector2.MoveTowards(from,goal,gone))) return hidden<Town.SearchRadius+10 ? from : Vector2.MoveTowards(from,goal,hidden-Town.SearchRadius);
+                if (picture.Covers(tank,Vector2.MoveTowards(from,goal,gone)))
+                {
+                    var near=hidden<Town.SearchRadius+10 ? from : Vector2.MoveTowards(from,goal,hidden-Town.SearchRadius);
+                    // The spot they have stays theirs while it is as good: a new one at every look would walk them to and fro.
+                    var had=g.Destination;
+                    if (g.Task==OutOfSight && (had-near).sqrMagnitude<Town.SearchRadius*Town.SearchRadius && !picture.Covers(tank,had) && picture.OutOfSight(had)) return had;
+                    // Ground they can walk to and nobody sees. With none about, they stay where they are.
+                    return Hidden(near,from,Town.SearchRadius,step:6,travel:Travel.Foot,away:near==from ? (from-tank.At).normalized : null) ?? from;
+                }
                 hidden=gone;
             }
             return null;

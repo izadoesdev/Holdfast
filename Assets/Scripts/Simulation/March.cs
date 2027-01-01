@@ -118,15 +118,28 @@ namespace Siltline
 
         Vector2 MarchEnd => BrokenApproach ?? Destination;
 
-        bool SentWith(Section other) => other!=this && Accepted.OrderedAt==other.Accepted.OrderedAt &&
+        // The road the leader had to go when he set out on this order: what he had ahead when he first had one, and the way he had come by then.
+        int roadOrder;
+        float roadWhole;
+        bool Road(out float left)
+        {
+            var lead=Leader;
+            left=lead.RouteLeft;
+            if (!lead.HasRoad) return false;
+            if (roadOrder!=LastOrder) (roadOrder,roadWhole)=(LastOrder,left+(lead.Position-Accepted.From).magnitude);
+            return true;
+        }
+
+        internal bool SentWith(Section other) => other!=this && Accepted.OrderedAt==other.Accepted.OrderedAt &&
             other.Accepted.Kind==Intent.Move && !other.Stats.Helicopter &&
             (Accepted.From-other.Accepted.From).sqrMagnitude<=FormationWidth*FormationWidth &&
             (MarchEnd-other.MarchEnd).sqrMagnitude<=FormationWidth*FormationWidth;
 
-        bool StillComing(int tick) => !Wiped && !Isolated && !Safe && Carrier==null && Leader.Mobile && !Leader.Crew.Disabled &&
+        bool StillComing(int tick) => !Wiped && !Isolated && !Safe && Carrier==null && Leader.Mobile && !Leader.Crew.Disabled && PausedFor!=OrderPause.Supplies &&
             tick-movedAt<Patience && (MarchEnd-Position).sqrMagnitude>=SupportReach*SupportReach/4;
 
-        // One click sends them out together, so whoever gets ahead waits for those who can still come. Told to run, nobody waits.
+        // One click sends them out together, so whoever gets ahead waits for those who can still come, and a vehicle for another
+        // only eases off. Told to run, nobody waits.
         internal void KeepTogether(Skirmish game)
         {
             int tick=game.Ticks;
@@ -141,45 +154,69 @@ namespace Siltline
                 {
                     if (!SentWith(other) || !other.StillComing(tick) || Attacking(other)) continue;
                     // He can't come while we stand in his way, and nobody gets past us nose to tail on a road.
-                    if (Leader.Driver is { } mine && other.Leader.Driver is { } his &&
-                        (mine.Stops(his) || game.Map.OnRoad(Position) && mine.Leads(his))) continue;
-                    // Both by the same point, so that two on different roads never wait for one another.
+                    var mine=Leader.Driver;
+                    var his=other.Leader.Driver;
+                    if (mine!=null && his!=null && (mine.Stops(his) || game.Map.OnRoad(Position) && mine.Leads(his))) continue;
+                    // How far on he is than the other: by the road each still has to go, and until both have one by the same point.
+                    // One number for the pair, so that two never wait for one another.
                     var end=(MarchEnd+other.MarchEnd)/2;
                     float Lead(Vector2 mine,Vector2 his) => (his-end).magnitude-(mine-end).magnitude;
+                    bool byRoad=Road(out float left) & other.Road(out float theirs);
+                    float lead=byRoad ? theirs-left : Lead(Position,other.Position);
+                    float start=byRoad ? other.roadWhole-roadWhole : Lead(Accepted.From,other.Accepted.From);
                     // Supplies, medics and mortars belong behind the fighters.
                     float reach=Skirmish.Rank(Stats)==3 && Skirmish.Rank(other.Stats)<3 ? SupportReach/2 : SupportReach;
-                    float room=Mathf.Max(reach,Lead(Accepted.From,other.Accepted.From))-Lead(Position,other.Position);
+                    float room=Mathf.Max(reach,start)-lead;
+                    float pace=other.Vehicle?.OffRoadSpeed ?? Commander.MarchPace(other.Stats);
+                    if (mine!=null && his!=null)
+                    {
+                        // Vehicles don't halt for one another: a standing hull is in the way of all behind it. Whoever draws away
+                        // drives no faster than the other can. The whole lead ahead, or while the other has got nowhere for five
+                        // seconds, he drives half that, so that the others close up.
+                        if (room<SupportReach/2)
+                            GroupLimit=Mathf.Min(GroupLimit,room>0 && tick-other.movedAt<5*Production.TicksPerSecond ? pace : pace/2);
+                        continue;
+                    }
                     // They stop at the next cover, and start again once the others are well within reach.
                     if (room<=0 || room<SupportReach/2 && (waiting || Stats.Human && Leader.Sheltered)) wait=true;
-                    float pace=other.Vehicle?.OffRoadSpeed ?? Commander.MarchPace(other.Stats);
                     GroupLimit=Mathf.Min(GroupLimit,pace*Mathf.Clamp01(2*room/SupportReach)+.78f*Mathf.Max(0,room-SupportReach/2));
                 }
             if (wait) PauseOrder(OrderPause.Together,tick);
             else if (waiting && ResumeOrder(OrderPause.Together,tick) && Leader.Driver!=null) Leader.Driver.Still=0;
         }
 
-        // Compare work left to each man's own station. A wide frontage
-        // or a bend on one route isn't a reason to stop the others.
+        // Compare what is left to each man's own station, by road and straight. Only who is ahead both ways waits: round a wall
+        // the straight line puts the wrong man in front, and one who takes a long way round isn't behind the others for it.
+        // A wide frontage or a bend on one route stays within the room below.
         void GatherFile(int tick)
         {
-            float back=0;
+            float back=0, along=0;
+            // Somebody without a road yet, or resting: then all are measured straight only.
+            bool byRoad=true;
             bool together=Accepted.Kind==Intent.Move && Accepted.Purpose!=MovePurpose.Withdraw &&
                 MarchOrder==LastOrder && TrenchOrder!=LastOrder && !Accepted.Approach && Pickup==null &&
                 PausedFor is OrderPause.None or OrderPause.Regrouping;
+            // Told to run, the fit don't gather for a wounded man.
+            if (RunOrder==LastOrder && System.Array.Exists(People,p=>p.Mobile && p.Health==Condition.Injured)) together=false;
             foreach (var p in People)
             {
                 p.LineTurn=MarchTurn.Move;
-                if (together && p.OnMarch && (p.TravelPending || p.Short) && !p.OutOfAttack)
+                // One who has stopped short isn't coming. Who tries the whole way again is waited for again.
+                if (together && p.OnMarch && p.TravelPending && !p.Short && !p.OutOfAttack)
+                {
+                    byRoad&=p.HasRoad;
+                    along=Mathf.Max(along,p.RouteLeft);
                     back=Mathf.Max(back,(p.Goal-p.Position).magnitude);
+                }
             }
             // Leave room for a whole file to deploy. Once separated, let
             // the rear close to one interval before setting off again.
             // Clear the bridge before waiting for a file on the other deck.
             bool wait=false;
             float room=PausedFor==OrderPause.Regrouping ? Skirmish.OpenInterval : Skirmish.LocalReach;
-            if (back>room)
+            if (back>room && (!byRoad || along>room))
                 foreach (var p in People)
-                    if (p.MarchingToGoal && !p.Short && (p.Goal-p.Position).magnitude<back-room &&
+                    if (p.MarchingToGoal && !p.Short && (p.Goal-p.Position).magnitude<back-room && (!byRoad || p.RouteLeft<along-room) &&
                         !p.InPassage && !p.UnderFire(tick) && (p.BelowDeck || !Field.Bridge(p.Position)))
                     {
                         p.LineTurn=MarchTurn.Cover;
@@ -215,8 +252,11 @@ namespace Siltline
             }
             if (Garrison!=null && OrderedStance==null && System.Array.Exists(People,p=>p.SeekingEntry && !p.Inside))
             {
-                if (RunInOrder!=LastOrder && System.Array.Exists(People,p=>p.SeekingEntry && !p.Inside && p.Post>=0 && (Answer.Active(tick) || p.UnderFire(tick))))
-                    (RunInOrder,RunInAll)=(LastOrder,false);
+                // A plain loop: a lambda over tick would cost a new object on every call of this method.
+                if (RunInOrder!=LastOrder)
+                    foreach (var p in People)
+                        if (p.SeekingEntry && !p.Inside && p.Post>=0 && (Answer.Active(tick) || p.UnderFire(tick)))
+                            (RunInOrder,RunInAll)=(LastOrder,false);
                 if (!RunsFromArmour && (tick+Id)%Person.ScanInterval==0 && game.UnderArmour(this,out _))
                     (RunInOrder,RunInAll)=(LastOrder,true);
             }
@@ -296,6 +336,13 @@ namespace Siltline
             RunOrder!=LastOrder && TrenchOrder!=LastOrder && Accepted.Kind==Intent.Move && Accepted.Escort==0 && !Accepted.Approach &&
             Accepted.Purpose is MovePurpose.Direct or MovePurpose.Other && !ForcedTarget.HasValue && !SuppressionOrdered && !SuppressArea.HasValue;
 
+        // Questions over the men, each in a method of its own: a lambda over tick inside Stalk would cost a new object on
+        // every call of it, for every squad on every tick.
+        bool StillAhead(int tick) => System.Array.Exists(People,p=>p.Mobile && p.LastReport is Sighting last && last.Located(tick) &&
+            Person.FiringPlatform(last.Stats,last.Airborne) && Vector2.Dot(p.WayOn,last.Position-p.Position)>0);
+        bool HasFound(int tick) => System.Array.Exists(People,p=>p.Mobile && p.Target!=null && tick>=p.AcquiredAt);
+        bool StillLaying(int tick) => System.Array.Exists(People,p=>p.StillLaying(tick));
+
         void Stalk(Skirmish game)
         {
             int tick=game.Ticks;
@@ -325,8 +372,7 @@ namespace Siltline
             if (foe==null)
             {
                 // Out of sight he is still there, until they are past the place or nobody can say any more where he is.
-                if (Stalks!=Stalking.None && !System.Array.Exists(People,p=>p.Mobile && p.LastReport is Sighting last && last.Located(tick) &&
-                    Person.FiringPlatform(last.Stats,last.Airborne) && Vector2.Dot(p.WayOn,last.Position-p.Position)>0)) End(false);
+                if (Stalks!=Stalking.None && !StillAhead(tick)) End(false);
                 return;
             }
             var eyes=new Look(foe,tick);
@@ -343,10 +389,10 @@ namespace Siltline
             if (Stalks==Stalking.Aiming)
             {
                 // The first who has found him shows him to the others.
-                if (System.Array.Exists(People,p=>p.Mobile && p.Target!=null && tick>=p.AcquiredAt))
+                if (HasFound(tick))
                     foreach (var p in People) p.Shown(tick);
                 if (!ready) End(true);
-                else if (!System.Array.Exists(People,p=>p.StillLaying(tick))) Stalks=Stalking.Firing;
+                else if (!StillLaying(tick)) Stalks=Stalking.Firing;
                 return;
             }
             if (!ready) return;
@@ -477,6 +523,8 @@ namespace Siltline
 
         internal void KeepWith(Section team)
         {
+            // The player at the wheel waits for nobody.
+            if (vehicle.Driving) return;
             if (team.PausedFor==OrderPause.Together) { CornerStop=true; crossingLimit=0; }
             else crossingLimit=Mathf.Min(crossingLimit,team.GroupLimit);
         }
@@ -484,7 +532,7 @@ namespace Siltline
         internal void CoverFiles(Section team,int tick)
         {
             // Files that wait for somebody else hold no vehicle back. It may be the one they wait for.
-            if (vehicle==null || !team.SameColumn(vehicle.Team) || team.PausedFor==OrderPause.Together ||
+            if (vehicle==null || vehicle.Driving || !team.SameColumn(vehicle.Team) || team.PausedFor==OrderPause.Together ||
                 team.MarchOrder!=team.LastOrder || team.Accepted.Purpose==MovePurpose.Withdraw) return;
             float left=(vehicle.Goal-At).magnitude, ahead=100, second=100;
             foreach (var p in team.People)
@@ -545,6 +593,8 @@ namespace Siltline
         internal MarchTurn LineTurn;
         internal int StandingAt(int tick) => Held(Stance.Stand,tick);
         internal bool MarchingToGoal => Walking && Duty==Duty.Moving && OnMarch;
+        // His way to the place he was given is worked out, so what is left of it can be measured.
+        internal bool HasRoad => Walking && Duty==Duty.Moving && destination==Goal && !pendingFoot;
         // On his way to a house he is as much in the open as on any other march, and stops to fire like anyone else. The last
         // bound to the door, or to a house that is held against them, he runs: nothing covers him sooner.
         bool HouseBound => SeekingEntry && Walking && Duty==Duty.Moving && !Inside && !pendingFoot &&
@@ -598,6 +648,9 @@ namespace Siltline
             return close ? MarchTurn.Cross : MarchTurn.Move;
         }
 
+        // Up with a man who catches his breath, or the one who stays with him. Whoever is still behind walks up first.
+        bool StandsBy => Marching && MarchLimit<.1f && (Team.RestHalt || Team.RestMate==this);
+
         bool WaitTurn(Battlefield map,int tick,float left,out bool dash)
         {
             if (Fleeing) return dash=false;
@@ -618,6 +671,14 @@ namespace Siltline
                     (Goal-Position).sqrMagnitude<(armorAt-Position).sqrMagnitude && !map.ClearView(armorAt,Laws.StandingEye,Goal,Laws.StandingEye);
                 if (dash) return false;
                 Brace(map,armorAt-Position,tick);
+            }
+            else if (duty is not (MarchTurn.Wait or MarchTurn.Cover) && StandsBy)
+            {
+                // Down on a knee and looking outward, the leader up the road.
+                if (Team.OrderedStance==null && Stance==Stance.Stand && !Sheltered) Take(Stance.Crouch,tick);
+                var ahead=WayOn.normalized;
+                Brace(map,MarchThreat(tick)-Position ?? (this==Team.Leader ? ahead :
+                    ahead*.45f+Vector2.Perpendicular(ahead)*(Slot%2==0 ? 1 : -1)),tick,kneel:false);
             }
             else if (duty is MarchTurn.Wait or MarchTurn.Cover)
             {

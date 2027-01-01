@@ -388,7 +388,7 @@ namespace Siltline
             var sun=RenderSettings.sun;
             // An hour the player holds is an hour of the same day. Half past five on Red Salt is after sunset on Foundry,
             // so the golden hour is one height of the sun, with shadows five times as long as a thing is high.
-            // Over the title camp it stands at 21.7 degrees, early or late.
+            // Over the title camp it stands at 21.7 degrees, early or late. Rimewater's winter sun only gets to 15, at noon.
             float low=Vale.HourAt(land,21.7f);
             float hour=lighting switch
             {
@@ -461,8 +461,15 @@ namespace Siltline
 
         internal static float FieldShadows(Camera lens,float setting)
         {
-            float reach=Mathf.Max(setting,1.25f*FieldCamera.FieldDepth(lens));
+            float depth=FieldCamera.FieldDepth(lens), reach=Mathf.Max(setting,1.25f*depth);
             if (setting<Preferences.FieldShadowRange) reach=Mathf.Min(reach,1.6f*setting);
+            // From the standard setting up, no further than the farthest ground in the picture needs: every metre past it makes
+            // the same shadow map coarser. That is the far corner on the lowest ground, short of where the pipeline begins the fade.
+            else if (!lens.orthographic)
+            {
+                float tall=Mathf.Tan(.5f*lens.fieldOfView*Mathf.Deg2Rad), wide=tall*lens.aspect;
+                reach=Mathf.Min(reach,depth*Mathf.Sqrt(1+wide*wide+tall*tall)/(1-UniversalRenderPipeline.asset.cascadeBorder));
+            }
             // Hold shadow texels steady through zoom. The perspective frustum scales
             // with depth, while the survey keeps its diagonal at every distance.
             float Step(float value) => Mathf.Pow(2,Mathf.Ceil(8*Mathf.Log(value,2))/8);

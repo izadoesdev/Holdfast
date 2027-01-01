@@ -390,7 +390,8 @@ namespace Siltline.Editor
                     throw new InvalidOperationException($"Editor model also present in player resources: {path}");
                 var importer = (ModelImporter)AssetImporter.GetAtPath(path);
                 string model = System.IO.Path.GetFileNameWithoutExtension(path);
-                bool readable = (HasWreck(model) || model.EndsWith("Falls") ||
+                // The far soldier is bent into his poses at load (FieldView.DistantSoldiers).
+                bool readable = (HasWreck(model) || model.EndsWith("Falls") || model.EndsWith("DistantPerson") ||
                     model.EndsWith("Far") && Structure.Enterable(model[..^3]) && Architecture.Find(model[..^3])==null ||
                     Structure.Enterable(model) || model.StartsWith("Salt") && Structure.DesertHouses.Contains(model[4..])) && !importer.isReadable;
                 bool rigged=model==FieldView.SoldierRig;

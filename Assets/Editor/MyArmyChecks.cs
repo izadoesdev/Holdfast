@@ -27,9 +27,37 @@ namespace Siltline.Editor
                 $"{f.Faction} {yard.Name}: units, issue or change");
         }
 
+        // In an ordinary battle each commander opens with his own support, worth no more than the standard pieces.
+        static void Openings(Vale land)
+        {
+            foreach (Difficulty level in Enum.GetValues(typeof(Difficulty)))
+            {
+                var rules=new MatchRules(BattleMode.TownControl,rival:level);
+                var seen=new System.Collections.Generic.Dictionary<Habit,string>();
+                var standard=Skirmish.Contest.OpeningYard(rules,land,-1,0).Select(Profile.Find).ToArray();
+                for (int seed=0;seen.Count<4;seed++)
+                {
+                    var game=new Skirmish(land,rules,seed);
+                    var style=game.Resident.Style;
+                    if (seen.ContainsKey(style)) continue;
+                    var units=game.Sections(-1).Where(t=>!t.Stats.Attached).Select(t=>t.Stats).ToArray();
+                    seen.Add(style,string.Join(",",units.Select(u=>u.OrderId)));
+                    int Price(Profile unit) => game.Rival.RecruitOffer(unit).cost;
+                    int extra=units.Where(u=>u!=Profile.Find(Role.Line)).Sum(Price);
+                    int pieces=standard.Sum(Price);
+                    Require(units.Count(u=>u==Profile.Find(Role.Line))==rules.OpeningSquads(-1) && units.Contains(Profile.Find(Role.Hauler)) &&
+                        extra<=pieces && game.Rival.Personnel>=0 && game.Rival.Supplies==rules.Supplies+pieces-extra,
+                        $"{level} {style} opened with {string.Join(",",units.Select(u=>u.OrderName(game.Rival.Faction)))} for {extra} of {pieces}");
+                }
+                Require(level==Difficulty.Easy || seen.Values.Distinct().Count()==4,$"{level}: two commanders open alike");
+            }
+        }
+
         internal static string Run()
         {
+            Require(LanLink.CleanName("José Müller Ян")=="Jose Muller --","An accented name lost its letters");
             var land=Vale.Load(District.Foundry);
+            Openings(Vale.Load(District.RedSalt));
             var rules=new MatchRules(BattleMode.TownControl);
             var line=Profile.Find(Role.Line);
             var truck=Profile.Find(Role.Hauler);
@@ -81,6 +109,9 @@ namespace Siltline.Editor
             Require(desk.Changed,"edited army still shown as stock");
             desk.Choose(1);
             Require(!desk.Changed && desk.Yard.InYard.SequenceEqual(desk.Presets[1].InYard),"preset did not restore its units");
+            Require(desk.Yard.Remove(0),"could not edit preset again");
+            var held=new ArmyDesk(YardVisit.Solo,rules,land,draft:desk.Yard.Snapshot(),drafted:1);
+            Require(held.Preset==1 && held.Yard.InYard.SequenceEqual(desk.Yard.InYard),"a draft left with Back did not reopen");
             string file=Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".json");
             try
             {
@@ -103,6 +134,24 @@ namespace Siltline.Editor
                 different.Company.Supplies=match.Company.Supplies;
                 Require(match.LanFingerprint()!=different.LanFingerprint() && match.StateHash()!=different.StateHash(),"kit absent from fingerprint");
                 ShortWarChecks.Replay(file,match,opening);
+                var fleet=new MyArmy(rules.AlderFaction,rules,land);
+                Require(fleet.Add(line),"cannot put infantry in yard");
+                while (fleet.Add(truck)) {}
+                Require(fleet.Save(file),"could not save the fleet");
+                var poorer=rules.With(supplies:rules.Supplies/2);
+                var fitted=MyArmy.Load(poorer,land,file);
+                Require(fitted!=null && fitted.LeftOut>0 && fitted.CanStart && fitted.InYard.Count==fleet.InYard.Count-fitted.LeftOut &&
+                    ShortWar.Opening.Battle(fitted,poorer,land)!=null,"an army over budget did not open with what fits");
+                var cut=new ArmyDesk(YardVisit.Solo,poorer,land,draft:fleet.Snapshot());
+                Require(cut.Keeps && cut.Error!=null,"a cut army would be written over the saved one, or says nothing");
+                Require(cut.Yard.Remove(0),"could not edit the cut army");
+                cut.Refresh();
+                Require(!cut.Keeps && cut.Error==null,"an edited army is not saved");
+                Require(army.Save(file),"could not save over the fleet");
+                File.WriteAllText(file,"{");
+                Require(MyArmy.Load(rules,land,file,out var damaged,out _)?.InYard.SequenceEqual(fleet.InYard)==true && damaged!=null,
+                    "a damaged army did not come back from the one saved before it");
+                File.Delete(file+".bak");
                 foreach (var bad in new[]{"", "null", "{", "{}", "{\"Version\":0,\"Faction\":0,\"Name\":\"x\",\"Orders\":[]}",
                     "{\"Version\":1,\"Faction\":0,\"Name\":\"x\",\"Orders\":[-1]}"})
                 {
@@ -110,7 +159,7 @@ namespace Siltline.Editor
                     Require(MyArmy.Load(rules,land,file)==null,"accepted an invalid army");
                 }
             }
-            finally { File.Delete(file); }
+            finally { foreach (var end in new[]{"",".bak",".damaged"}) File.Delete(file+end); }
 
             foreach (var setup in new[]{rules.With(mode:BattleMode.Conquest),rules.With(mode:BattleMode.Breakthrough),
                 rules.With(mode:BattleMode.Holdout),rules.Armies(4,14,true),rules.With(rival:Difficulty.Easy,supplies:0)})

@@ -157,7 +157,8 @@ namespace Siltline
             else if (input.Heading!=default)
             {
                 // Supersede only our click, even if its radio order is still in flight.
-                if (team.Departure!=null && hull.DriveOrder==unit.Issued+1) team.Departure=null;
+                // A drive that only waits for those who climb in gives way to the wheel as well.
+                if (team.Departure!=null && (team.Departure.Standing || hull.DriveOrder==unit.Issued+1)) ForgetDeparture(team);
                 else if (hull.DriveOrder!=0 && hull.DriveOrder==unit.Issued)
                     Transmit(team,Intent.Move,hull.Position,"Move",purpose:MovePurpose.Direct,told:true);
                 hull.DriveOrder=0;

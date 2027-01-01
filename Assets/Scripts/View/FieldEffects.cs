@@ -166,8 +166,10 @@ namespace Siltline
 
         readonly Lamps lamps;
 
-        // One crackle per visible burning wreck or building, and how hard that fire burns at this moment.
+        // One crackle per burning wreck or building, in the picture or beside it, and how hard that fire burns at this moment.
         public readonly List<(Vector3 At,float Megawatts)> Burning = new(6);
+        // Hulls that burn where no picture of them is drawn. The pose pass gathers them before the fires are listed anew.
+        internal readonly List<(Vector3 At,float Megawatts)> BurningOutside = new();
 
         readonly LandingSurface impactSurface=new();
 
@@ -383,8 +385,10 @@ namespace Siltline
             Frame.Part((e:this,field,game,fraction),static x => x.e.DrawAircraft(x.e.lens,x.field,x.game,x.fraction,x.e.pixel));
             clock=Timings.Lap(Timings.Part.Lasting,clock);
             Spawn(game,tick,field);
+            if (thuds.Count!=0) Thuds(tick);
             clock=Timings.Lap(Timings.Part.Pieces,clock);
             Burning.Clear();
+            Burning.AddRange(BurningOutside);
             var viewer=(field.RevealEnemies,field.AirFeed,game.Viewer);
             if (sourceViewer!=viewer)
             {
@@ -410,6 +414,7 @@ namespace Siltline
             if (burnt.Count!=0) Frame.Part((e:this,time),static x => x.e.Smoulders(x.time));
             if (dents.Count!=0 && smokeView.Height<60) Frame.Part((e:this,field,tick),static x => x.e.Scars(x.field,x.tick));
             if (fleet.Count!=0) Frame.Part((e:this,game,time,field.Thermal),static x => x.e.Fleet(x.game,x.time,x.Thermal));
+            if (!field.RevealEnemies) Frame.Part((e:this,game),static x => x.e.FarDust(x.game));
             Frame.Part(field,static field => field.DrawSalvage());
             clock=Timings.Lap(Timings.Part.Fires,clock);
             if (moteCount>0) Motes(field,tick,dug);
@@ -943,6 +948,7 @@ namespace Siltline
                 Roll(Film.Skirt,slab.To+slab.Away*(.5f*slab.Size),(.18f+.1f*Noise())*slab.Size,strikes,rolls,.7f,.6f,1.1f,1.5f);
             }
             LetGo(house,tick);
+            Thud(house,last ? 1 : .4f,tick,slabs);
             // The floors above press the air of the rooms out through their windows.
             if (last) Exhale(house,dust,tick+.08f/Skirmish.Step,5.2f,0,3,float.NegativeInfinity);
             Fall(house,last ? house.Center.World(house.Foundation) : foot,last,tick,slabs);
@@ -952,7 +958,35 @@ namespace Siltline
         internal void Collapse(Structure house,int tick)
         {
             LetGo(house,tick);
+            Thud(house,1,tick,null);
             Fall(house,house.Center.World(house.Foundation),true,tick,null);
+        }
+
+        // The lens feels the main landing of a house, once, as the ear hears it. What falls is the built volume at BuiltDensity,
+        // from half the height, and the energy of a whole kick is one scale for every house.
+        const float BuiltDensity=300, WholeKick=4e6f; // kg/m³ of the building, J
+        readonly List<(float due,Vector3 at,float charge)> thuds=new();
+        internal static float FallCharge(Structure house,float share) =>
+            Mathf.Min(1,share*BuiltDensity*4*house.Half.x*house.Half.y*house.Height*Siltline.Shell.Gravity*house.Height*.5f/WholeKick);
+        void Thud(Structure house,float share,float tick,List<Slab> slabs)
+        {
+            System.Span<(float time,Vector2 at)> hits=stackalloc (float,Vector2)[12];
+            int count=FieldAudio.Landings(house,slabs,hits);
+            var (time,at)=hits[house.Tower ? count-1 : 0];
+            thuds.Add((tick+time/Skirmish.Step,at.World(house.Foundation),FallCharge(house,share)));
+        }
+
+        void Thuds(float tick)
+        {
+            const float Late=Production.TicksPerSecond/3f, Ahead=30*Production.TicksPerSecond;
+            for (int i=thuds.Count-1;i>=0;i--)
+            {
+                var (due,at,charge)=thuds[i];
+                if (tick<due && due-tick<Ahead) continue;
+                // A picture built again after the fact, or wound back, has nothing to feel.
+                if (tick>=due && tick-due<Late) Shake(at,BlastCharge.Tank.Scale*Mathf.Pow(charge,1/3f));
+                thuds.RemoveAt(i);
+            }
         }
 
         // The simulated building is a block of flats at a third of its size. It has its bulk, and the moment of its film when all of

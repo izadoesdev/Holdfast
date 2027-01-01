@@ -18,6 +18,7 @@ namespace Siltline
         internal void StartWar()
         {
             if (Lan.Active) return;
+            SaveSetup();
             if (War.Start(SoloMatch(Setup),Environment.TickCount,ChosenArmy)) ContinueWar(false);
             else Notify("Could not save the war.");
         }
@@ -65,7 +66,7 @@ namespace Siltline
                 var front=(game.Map.Layout.Middle-army.Yard).normalized;
                 if (!game.FindBay(army,Model.Family,out var at,front:front,returning:true))
                     throw new InvalidOperationException("No room for "+Model.Name);
-                var team=game.Add(army.Side,Model,game.NextCall(army,Model.Family,Model,Equipment),at,yardFront:front,
+                var team=game.Add(army.Side,Model,Skirmish.NextCall(army,Model.Family,Model,Equipment),at,yardFront:front,
                     equipment:Equipment,damage:repaired ? 0 : Damage,crew:repaired ? default : Crew);
                 if (Captured) team.EquipmentSide=-army.Side;
             }
@@ -135,7 +136,7 @@ namespace Siltline
                     throw new InvalidOperationException("A short war needs two solo armies");
                 var chosen=Army?.Open(rules,land,Continuing ? this : null);
                 if (Army!=null && chosen==null) throw new InvalidDataException("Invalid opening army");
-                var game=new Skirmish(land,rules,seed,ground,Regroup,chosen==null ? null : Deploy);
+                var game=new Skirmish(land,rules,seed,ground,Regroup,chosen==null ? null : Deploy,campaign:!Solo);
                 if (Solo) { roster=null; return game; }
                 game.Resident.Style=Leader;
                 game.Resident.Learned=Learned;
@@ -185,17 +186,22 @@ namespace Siltline
 
         readonly string path;
         Save state;
+        internal string Problem { get; private set; }
+        readonly bool unread;
         internal ShortWar(string path)
         {
             this.path=path;
-            if (!File.Exists(path)) return;
-            try
+            state=VeteranRoster.ReadSave(path,"short war",Parse,out var problem,out unread);
+            Problem=problem;
+
+            static Save Parse(string text)
             {
-                var saved=JsonConvert.DeserializeObject<Save>(File.ReadAllText(path));
-                if (saved?.Valid==true && (saved.Next.Army==null || saved.Wins.Count!=0 ||
-                    saved.Next.Army.Open(saved.Rules,Vale.Load(Stages[0]))!=null)) state=saved;
+                var saved=JsonConvert.DeserializeObject<Save>(text);
+                if (saved?.Valid!=true || saved.Next.Army!=null && saved.Wins.Count==0 &&
+                    saved.Next.Army.Open(saved.Rules,Vale.Load(Stages[0]))==null) return null;
+                saved.Next.Roll.Counted();
+                return saved;
             }
-            catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException) {}
         }
 
         internal bool Active => state!=null && !Finished;
@@ -278,14 +284,20 @@ namespace Siltline
         internal bool Abandon() => Store(null);
         bool Store(Save next)
         {
+            if (unread) return false;
             try
             {
                 if (path!=null)
                 {
-                    if (next==null) File.Delete(path);
+                    if (next==null)
+                    {
+                        File.Delete(path+".bak");
+                        File.Delete(path);
+                    }
                     else VeteranRoster.Write(path,JsonConvert.SerializeObject(next));
                 }
                 state=next;
+                Problem=null;
                 return true;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return false; }

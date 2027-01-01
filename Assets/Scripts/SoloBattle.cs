@@ -6,24 +6,26 @@ namespace Siltline
 {
     public sealed partial class FieldGame
     {
-        BattleFile battleFile,lastBattle;
+        BattleFile battleFile,lastBattle,warBattle,playBattle;
         LanSession solo;
         bool pauseOnArrival;
         int nextSave;
         internal BattleResume OpenBattle => battleFile?.Open;
-        // OpenBattle already passed this build's checks. Dismissing an offer doesn't change its version.
-        internal BattleResume BattleAtRisk => OpenBattle is BattleResume saved &&
+        // A war battle is kept beside the single one, and goes on only while the war still stands where it was saved.
+        internal BattleResume WarSaved => War.Active && warBattle?.Open is { War: { Solo:false } } saved && saved.Seed==War.Seed ? saved : null;
+        // A battle taken over from a replay has no file: it must not take the place of one that does. Nor does the playground, which
+        // is kept in a file of its own.
+        BattleFile Autosave => solo?.Branched==true ? null : WarBattle ? warBattle : Game?.Rules.Contest.Sandbox==true ? playBattle : battleFile;
+        // A saved battle already passed this build's checks. Dismissing an offer doesn't change its version.
+        internal BattleResume BattleAtRisk => (OpenBattle ?? WarSaved) is BattleResume saved &&
             Updates?.Version is string offered && !Lan.SameVersion(offered) ? saved : null;
-        internal string BattleProblem => battleFile?.Problem;
+        internal string BattleProblem => battleFile?.Problem ?? warBattle?.Problem ?? playBattle?.Problem ?? War.Problem;
         // Leaving this battle for the title loses nothing.
-        internal bool BattleKept => !WarBattle && battleFile!=null && solo!=null;
+        internal bool BattleKept => Autosave is { Failed:false } && solo!=null;
         internal string ContinueProgress { get; private set; }
         internal float ContinueFraction { get; private set; }
 
         Receipt SoloOrder(BattleOrder order) => solo?.SoloOrder(order) ?? order.Apply(Game);
-
-        // The weather system reserves this seed for dust or fog already over the field.
-        internal const int StormSeed=int.MinValue;
 
         void BeginSolo()
         {
@@ -35,15 +37,20 @@ namespace Siltline
             if (WarBattle)
             {
                 veterans=warOpening.Veterans;
+                // A continued battle goes on with the recording its replay filled.
+                if (resume) return;
                 solo=new LanSession();
                 solo.Record(Game);
+                nextSave=0;
                 return;
             }
             if (!resume) veterans=Training.Guided ? null : VeteranRoster.Open(Game);
+            if (veterans?.Problem is string damaged) Notify(damaged);
             if (resume || Training.Guided) return;
 
             // Even where there is no save file, Reset needs a recording of the opening.
-            bool extras=warOpening==null && StartChoice is not (BattleStart.Standard or BattleStart.Storm);
+            // A storm goes over any army, one of the player's own as well.
+            bool extras=StartChoice==BattleStart.Storm || warOpening==null && StartChoice!=BattleStart.Standard;
             if (sandbox || extras && battleFile!=null)
             {
                 solo=new LanSession();
@@ -64,6 +71,10 @@ namespace Siltline
             if (path==null) return;
             battleFile=new BattleFile(path,Lan);
             lastBattle=new BattleFile(System.IO.Path.ChangeExtension(path,"last.silt"),Lan);
+            warBattle=new BattleFile(System.IO.Path.ChangeExtension(path,"war.silt"),Lan);
+            playBattle=new BattleFile(System.IO.Path.ChangeExtension(path,"playground.silt"),Lan);
+            // A playground that no longer opens is dropped without a word: the title's line would read as the open battle's.
+            if (playBattle.Problem!=null) playBattle.Forget();
             StartCoroutine(KeepBattle());
         }
 
@@ -76,14 +87,18 @@ namespace Siltline
             var opening=new LanSession();
             opening.Record(camp);
             var first=Moment(opening);
+            bool told=false;
             while (isActiveAndEnabled)
             {
                 yield return null;
                 if (solo!=null) veterans?.Muster(Game);
-                if (!WarBattle && solo!=null && Game.Own.Beaten && battleFile.Open!=null) battleFile.Forget();
+                // Said once for as long as writing fails.
+                if (Autosave is not { Failed:true }) told=false;
+                else if (solo!=null && !told) { Notify(BattleFile.Unwritten); told=true; }
+                if (solo!=null && Game.Own.Beaten && Autosave?.Open!=null) Autosave.Forget();
                 if (solo!=null && (loading!=null || Root!=Panel.Field || Game.Winner!=0))
                     EndRecording();
-                if (WarBattle || loading!=null || Root!=Panel.Field || Lan.Stage!=LanStage.Idle || Training.Guided ||
+                if (loading!=null || Root!=Panel.Field || Lan.Stage!=LanStage.Idle || Training.Guided ||
                     Game.Winner!=0 || Game.Own.Beaten)
                 {
                     if (Game!=camp) { camp=null; opening=null; first=null; }
@@ -94,20 +109,20 @@ namespace Siltline
                     if (Game==camp)
                     {
                         solo=opening;
-                        battleFile.Write(first);
+                        Autosave.Write(first);
                     }
                     else
                     {
                         solo=new LanSession();
                         solo.Record(Game);
-                        battleFile.Write(Moment(solo));
+                        Autosave.Write(Moment(solo));
                     }
                     camp=null; opening=null; first=null;
                     nextSave=LanSession.MinuteTicks;
                 }
                 if (Game.Ticks>=nextSave)
                 {
-                    battleFile.Write(Moment(solo));
+                    Autosave?.Write(Moment(solo));
                     nextSave+=LanSession.MinuteTicks;
                 }
             }
@@ -122,15 +137,30 @@ namespace Siltline
 
         void EndRecording()
         {
+            if (solo.Branched)
+            {
+                // Its report can still watch it. The last battle, the veterans and the saved battle stay as they were.
+                if (Game.Winner!=0)
+                {
+                    remainder=0;
+                    recorded=Moment(solo);
+                }
+                solo.Dispose();
+                solo=null;
+                return;
+            }
             if (WarBattle)
             {
                 if (Game.Winner!=0)
                 {
                     remainder=0;
-                    if (!War.RecordResult(Game,veterans)) Notify("Could not save the war.");
+                    // A result that didn't save leaves the last autosave, so the end can be fought again.
+                    if (War.RecordResult(Game,veterans)) warBattle?.Forget();
+                    else Notify("Could not save the war.");
                     recorded=Moment(solo);
                     lastBattle?.Write(recorded);
                 }
+                else Shelve(warBattle);
                 solo.Dispose();
                 solo=null;
                 return;
@@ -143,10 +173,17 @@ namespace Siltline
                 lastBattle.Write(Moment(solo));
                 recorded=lastBattle.Open;
             }
-            if (Game.Winner!=0 || Game.Own.Beaten || loading!=null && dialogs.Contains(Panel.Confirm)) battleFile?.Forget();
-            else battleFile?.Write(Moment(solo));
+            if (Game.Winner!=0) battleFile?.Forget();
+            else Shelve(Autosave);
             solo.Dispose();
             solo=null;
+        }
+
+        // An unfinished battle is kept to continue, unless the army is lost or Restart was confirmed.
+        void Shelve(BattleFile file)
+        {
+            if (Game.Own.Beaten || loading!=null && dialogs.Contains(Panel.Confirm)) file?.Forget();
+            else file?.Write(Moment(solo));
         }
 
         void OnApplicationQuit()
@@ -154,11 +191,22 @@ namespace Siltline
             if (solo!=null) EndRecording();
             battleFile?.Flush();
             lastBattle?.Flush();
+            warBattle?.Flush();
+            playBattle?.Flush();
         }
 
         internal void ContinueBattle()
         {
             if (Menu==Panel.Main && OpenBattle is BattleResume saved) Resume(saved);
+        }
+
+        // The playground goes on as it was left. Another land, army, enemy, difficulty or start begins a new one.
+        BattleResume KeptPlayground()
+        {
+            int chosen=1+(int)StartChoice+8*((int)Setup.Rival+4*(ComputerNation(1)+1+8*((int)Setup.AlderFaction+8*(int)district)));
+            if (playBattle?.Open is { } kept && SavedOptions.Read("Playground",0)==chosen) return kept;
+            SavedOptions.Write("Playground",chosen);
+            return null;
         }
 
         void Resume(BattleResume saved)
@@ -192,7 +240,7 @@ namespace Siltline
                 using (camp)
                     while (!CancelContinue && camp?.MoveNext()==true) yield return null;
                 bool replayed=false;
-                var replay=new LanSession();
+                var replay=new LanSession { Branched=saved.Branched };
                 while (!CancelContinue)
                 {
                     bool more;
@@ -217,6 +265,8 @@ namespace Siltline
                         SetPhase(Game.Seconds+remainder);
                         solo=replay;
                         nextSave=Game.Ticks-Game.Ticks%LanSession.MinuteTicks+LanSession.MinuteTicks;
+                        // Restart and Play again give the opening this battle had.
+                        StartChoice=Game.Started;
                         pauseOnArrival=true;
                         ContinueProgress=null;
                         yield break;
@@ -225,11 +275,16 @@ namespace Siltline
                     {
                         // Run while the builder has a simulation but no view, voices or report listeners.
                         Game.OwnDesk.Notice-=Notify;
-                        veterans=VeteranRoster.Open(Game);
+                        // Careers are not written a second time for a battle fought again.
+                        veterans=saved.Branched ? null : WarBattle ? warOpening.Veterans : VeteranRoster.Open(Game);
                         replay.Replay(saved,Game);
                         while (!CancelContinue)
                         {
-                            if (!AdvanceReplay(replay,saved,out replayed)) { battleFile?.Forget(); break; }
+                            if (!AdvanceReplay(replay,saved,out replayed))
+                            {
+                                if (!saved.Branched) Autosave?.Discard();
+                                break;
+                            }
                             Progress(saved,Game.Ticks);
                             if (replayed) break;
                             yield return null;

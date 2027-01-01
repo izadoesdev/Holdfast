@@ -447,14 +447,14 @@ namespace Siltline
         internal Rect HealthLine(Rect sign) => new(sign.x+Corner,sign.yMax-Tip*SignUnit-3,sign.width-2*Corner,2);
 
         // What it is, how many there are, and once it is less than whole, how much is left of it.
-        void Badge(Rect r,string sign,string count,Color32 face,Color32 edge,bool hot=false,float whole=1)
+        void Badge(Rect r,string sign,string count,Color32 face,Color32 edge,bool hot=false,float whole=1,bool hurt=false)
         {
             UnitPlate(r,edge,hot);
             float foot=r.yMax-Tip*SignUnit, y=(r.y+foot)*.5f, words=count==null ? 0 : Length(count,Letters.Small)+1;
             float x=r.center.x-words*.5f;
             Sign(sign,new Vector2(x,y),Signs.Small,face);
             if (count!=null) Text(count,x+Cell(Signs.Small)*.5f+1,y,Letters.Small,face);
-            if (whole<1) Line(HealthLine(r),whole);
+            if (whole<1) Line(HealthLine(r),whole,hurt);
         }
 
         bool CounterHit(Rect area,Group g) =>
@@ -1396,7 +1396,7 @@ namespace Siltline
         {
             ref var t=ref tracks[g.Id];
             Badge(r,g.Stats.Sign,SignCount(g,together),g.Ready?white:muted,
-                t.TakingFire || g.PinnedDown?enemyMark:hot?white:picked || t.Heard!=null?rimLit:rim,hot,Health(g));
+                t.TakingFire || g.PinnedDown?enemyMark:hot?white:Cued(g)?Color32.Lerp(rim,friendlyMark,Beat):picked || t.Heard!=null?rimLit:rim,hot,Health(g),Hurt(g));
         }
 
         // The bearing already shows incoming fire. Keep the brief casualty count
@@ -1687,10 +1687,25 @@ namespace Siltline
                 body.Stats.Helicopter && play.Picture.TryGetValue(body.Key,out var target)) hint=LauncherHint(target);
             Frame.Each((h:this,inspect,launcher),clusters,static (x,m) => x.h.EnemyCounter(m,x.inspect,x.launcher),
                 static (x,m) => ContactAt(x.h.play.Picture[x.h.enemies[m].First]));
+            if (inspect && !DistrictOpen)
+                foreach (var g in Game.OwnDesk.Units)
+                    if (HeldGun(g,out var gun) && Place(gun.Position.World(Game.Map.Elevation(gun.Position)),out var spot) &&
+                        (mouse-spot).sqrMagnitude<20*20)
+                    {
+                        hint=Join(ContactName(gun),LastSeen(gun),Join(" · ",g.Call," waits because of it"));
+                        break;
+                    }
             if (!SeenFromAbove) FallenAtWindows();
             opacity = 1;
             counterGlyphs = glyphs-drawn;
             return aimHint;
+        }
+
+        // A gun we only remember, that one of ours waits for. A live marker shows it better.
+        internal bool HeldGun(Group g,out Sighting gun)
+        {
+            gun=g.HeldBy ?? default;
+            return g.HeldBy!=null && g.LostAt<0 && !g.Safe && !play.Picture.ContainsKey(gun.Key) && !Game.OwnDesk.Lost(gun.Key);
         }
 
         string ReachHint => Join(" · Hold ",Shortcut(Action.CheckSight)," for reach");

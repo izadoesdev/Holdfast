@@ -490,15 +490,18 @@ namespace Siltline
             internal readonly float Ceiling;
             internal (int building,float top,int bag,TrenchBanks.Cut bank)[] Walls;
             float silhouette, canopy;
+            [LanLocal("Follows from the growth that still stands")] float leaves;
             internal SightCell(float ceiling)
             {
                 Top=Ceiling=ceiling;
                 Walls=null;
                 // Zero is a real height above some trench floors.
-                silhouette=canopy=float.NegativeInfinity;
+                silhouette=canopy=leaves=float.NegativeInfinity;
             }
             internal float Silhouette { get=>silhouette; set { silhouette=value; Update(); } }
             internal float Canopy { get=>canopy; set { canopy=value; Update(); } }
+            // The top of a hedge or bush standing here. It dims a look and stops nothing.
+            internal float Leaves { get=>leaves; set { leaves=value; Update(); } }
             internal readonly float Obstacle => Mathf.Max(canopy,silhouette);
             internal readonly bool Blocks(Battlefield map,double low,Vector3 a,Vector3 b,Structure from,Structure into,ref (Structure room,int prop) tested,
                 SurveyMask survey=null,int slot=-1,bool pressure=false)
@@ -577,7 +580,7 @@ namespace Siltline
             }
             internal void Update()
             {
-                Top=Mathf.Max(Ceiling,Obstacle);
+                Top=Mathf.Max(Ceiling,Mathf.Max(Obstacle,leaves));
                 if (Walls!=null)
                     foreach (var wall in Walls) Top=Mathf.Max(Top,wall.top);
             }
@@ -695,7 +698,7 @@ namespace Siltline
                 {
                     high=Mathf.Max(high,cell.Top);
                     uniform=uniform && cell.Walls==first.Walls && cell.Ceiling==first.Ceiling &&
-                        cell.Canopy==first.Canopy && cell.Silhouette==first.Silhouette && cell.Top==first.Top;
+                        cell.Canopy==first.Canopy && cell.Silhouette==first.Silhouette && cell.Leaves==first.Leaves && cell.Top==first.Top;
                 }
                 if (uniform) sight[tile]=new[] { first };
             }
@@ -1093,6 +1096,7 @@ namespace Siltline
                 if (remove) RemoveCover(mesh,at);
                 else PlaceCover(prop,mesh);
             }
+            else if (Leafy(prop.model)) MarkLeaves(prop,remove);
             else if (prop.model=="SplitRail")
             {
                 fences??=new ushort[Width*RailScale,Height*RailScale];
@@ -1108,6 +1112,45 @@ namespace Siltline
                     ref ushort count=ref RailCell(p);
                     count=checked((ushort)(count+(remove ? -1 : 1)));
                 }
+            }
+        }
+
+        // How high each shape grows its leaves and how far they stand out from its stems, as Art/autumn.py scrub() draws them
+        // at full size. The last hedge shape is the ragged end of a row, which slopes down towards its gateway.
+        static readonly float[] hedgeTops={1.78f,1.67f,1.94f,1.62f,1.72f}, hawthornTops={1.6f,2.18f,1.32f,1.92f};
+        const float HedgeHalfWidth=.85f, HawthornRadius=1.05f, EndSlope=.38f;
+        static bool Leafy(string model) => Grows(model,"Hawthorn") || Grows(model,"Hedge");
+
+        // Every metre of ground whose middle lies under the leaves.
+        void MarkLeaves(Vale.Prop prop,bool remove)
+        {
+            bool hedge=Grows(prop.model,"Hedge"), end=prop.model=="HedgeEnd";
+            var tops=hedge ? hedgeTops : hawthornTops;
+            float top=tops[end ? tops.Length-1 : prop.model[^1]-'0']*prop.size, spread=(hedge ? HedgeHalfWidth : HawthornRadius)*prop.size;
+            var axis=(BattleMath.Yaw(prop.yaw)*Vector3.right).Ground();
+            float run=Reach(prop), span=run+spread;
+            for (int z=Mathf.Max(0,(int)(prop.z-span));z<=Mathf.Min(Height-1,(int)(prop.z+span));z++)
+            for (int x=Mathf.Max(0,(int)(prop.x-span));x<=Mathf.Min(Width-1,(int)(prop.x+span));x++)
+            {
+                var middle=new Vector2(x+.5f,z+.5f);
+                var from=middle-prop.Point;
+                float along=Mathf.Clamp(Vector2.Dot(from,axis),-run,run);
+                // The smallest bush still stands on its own metre.
+                if ((from-axis*along).sqrMagnitude>spread*spread && (x!=(int)prop.x || z!=(int)prop.z)) continue;
+                float high=end && along>0 ? top*(1-EndSlope*along/prop.size) : top;
+                ref var cell=ref EditSight(z*Width+x);
+                cell.Leaves=remove ? float.NegativeInfinity : Mathf.Max(cell.Leaves,Natural(middle)+high);
+            }
+            if (!remove) return;
+            // Its neighbours in the row keep the ground they share.
+            const float Near=12;
+            for (int z=Mathf.Max(0,(int)(prop.z-Near)/GrowthCell);z<=Mathf.Min(growth.Length/GrowthColumns-1,(int)(prop.z+Near)/GrowthCell);z++)
+            for (int x=Mathf.Max(0,(int)(prop.x-Near)/GrowthCell);x<=Mathf.Min(GrowthColumns-1,(int)(prop.x+Near)/GrowthCell);x++)
+            {
+                if (growth[z*GrowthColumns+x] is not { } list) continue;
+                foreach (var (other,flat) in list)
+                    if (!flat && Leafy(other.model) && (other.model!=prop.model || other.Point!=prop.Point) &&
+                        (other.Point-prop.Point).sqrMagnitude<=Near*Near) MarkLeaves(other,false);
             }
         }
 
@@ -1766,6 +1809,7 @@ namespace Siltline
             // The next ray looks there first.
             internal int Blocker;
             internal ShotPath.Solid Wall;
+            internal Leafage Leaves;
             internal bool Reject(Look.Obstruction reason,Structure building=null)
             {
                 LastBlock=(reason,building);
@@ -2374,12 +2418,12 @@ namespace Siltline
 
         // Live sight sees haze. Static planning uses ClearView.
         internal bool ClearSight(Vector2 a,float aHeight,Vector2 b,float bHeight,Structure from=null,Structure into=null,
-            SurveyMask survey=null,bool smoke=true,float reach=0,bool search=false)
+            SurveyMask survey=null,bool smoke=true,float reach=0,bool search=false,bool eyeAtB=false)
         {
             if (survey==null)
             {
                 SightHint blocker=default;
-                return CachedView(a,aHeight,b,bHeight,from,into,false,0,0,ref blocker,smoke && Smoke.Count!=0,reach);
+                return CachedView(a,aHeight,b,bHeight,from,into,false,0,0,ref blocker,smoke && Smoke.Count!=0,reach,eyeAtB);
             }
             // Whoever asks here may want the reason, and that is the first thing on the way, not a remembered one. A search
             // through thousands of places only wants to know whether, and the same wall hides most of them.
@@ -2388,6 +2432,7 @@ namespace Siltline
             if (!Size.Inside(a) || !Size.Inside(b)) return false;
             float start=SightBase(a,from,survey)+aHeight, end=SightBase(b,into,survey)+bHeight;
             if (!SurveyGeometry(a,start,b,end,survey,from,into)) return false;
+            if (!ThroughLeaves(survey.Leaves,eyeAtB,(a-b).sqrMagnitude,ref reach)) return survey.Reject(Look.Obstruction.Cover);
             return !smoke || Smoke.Count==0 || ClearSmoke(a.World(start),b.World(end),reach:reach) ||
                 survey.Reject(Look.Obstruction.Smoke);
         }
@@ -2398,6 +2443,7 @@ namespace Siltline
             // The barrel of a vehicle at the edge of the land reaches out over it.
             if (!Size.Inside(a)) a=Size.Clamp(a);
             if (!Size.Inside(b)) b=Size.Clamp(b);
+            if (survey!=null) survey.Leaves=default;
             return ClearCells(a,start,b,end,from,into,survey:survey);
         }
 
@@ -2438,10 +2484,37 @@ namespace Siltline
         {
             public int Cell,Panel;
         }
+        // Metres of leaves a look crosses, and those of them within LeafReach of either end.
+        internal struct Leafage
+        {
+            public float All,NearA,NearB;
+        }
+        // Whoever is at a hedge looks through its gaps. Its drawn leaves are 1.7 m deep.
+        const float LeafReach=2;
+
+        // What is left of the eye's reach behind the leaves on its way. A look asked without one is about walls and ground.
+        internal static bool ThroughLeaves(in Leafage met,bool fromB,float squared,ref float reach)
+        {
+            float metres=met.All-(fromB ? met.NearB : met.NearA);
+            if (metres<=0 || reach<=0) return true;
+            reach*=Laws.LeafShare(metres);
+            return squared<=reach*reach;
+        }
+
+        // The same as a number, for how long the search for him takes.
+        internal float LeafShare(Vector2 eye,float eyeHeight,Vector2 point,float height)
+        {
+            SightHint blocker=default;
+            TraceSight(eye,SightBase(eye,null)+eyeHeight,point,SightBase(point,null)+height,null,null,ref blocker);
+            var met=sightLines[ProbeSlot].Leaves;
+            return Laws.LeafShare(met.All-met.NearA);
+        }
+
         struct SightLine
         {
             public int Revision;
             public SightHint Blocker;
+            [LanLocal("Part of the cached trace")] public Leafage Leaves;
             public Vector2 A, B;
             public float HeightA, HeightB, BaseA, BaseB;
             public bool Sampled, Clear;
@@ -2489,6 +2562,7 @@ namespace Siltline
                 return CachedView(a,aHeight,b,bHeight,null,null,true,aBase,bBase,ref blocker,Smoke.Count!=0,reach);
             float start=aBase+aHeight,end=bBase+bHeight;
             return TraceSight(a,start,b,end,null,null,ref blocker) &&
+                ThroughLeaves(sightLines[ProbeSlot].Leaves,false,(a-b).sqrMagnitude,ref reach) &&
                 (Smoke.Count==0 || ClearSmoke(a.World(start),b.World(end),reach:reach));
         }
 
@@ -2496,6 +2570,7 @@ namespace Siltline
         {
             ++SightTraces;
             sightLines[ProbeSlot].Blocker=blocker;
+            sightLines[ProbeSlot].Leaves=default;
             bool clear=ClearViewAt(a,start,b,end,SightDensity,from,into,ProbeSlot);
             blocker=sightLines[ProbeSlot].Blocker;
             return clear;
@@ -2521,10 +2596,11 @@ namespace Siltline
         }
 
         bool CachedView(Vector2 a,float aHeight,Vector2 b,float bHeight,Structure from,Structure into,
-            bool sampled,float aBase,float bBase,ref SightHint blocker,bool smoke=false,float reach=0)
+            bool sampled,float aBase,float bBase,ref SightHint blocker,bool smoke=false,float reach=0,bool eyeAtB=false)
         {
             // Opposite views share the solid trace, including the room at each end.
-            if (ReverseSight(a,aHeight,b,bHeight))
+            bool turned=ReverseSight(a,aHeight,b,bHeight), hazy=smoke;
+            if (turned)
             {
                 (a,b)=(b,a);
                 (aHeight,bHeight)=(bHeight,aHeight);
@@ -2564,11 +2640,14 @@ namespace Siltline
                 if (!sampled && !match) blocker=sightLines[recent^1].Blocker;
                 bool clear=TraceSight(a,start,b,end,from,into,ref blocker);
                 line=new SightLine { Revision=sightRevision, A=a, B=b, HeightA=aHeight, HeightB=bHeight,
-                    From=from, Into=into, Blocker=blocker, Sampled=sampled, BaseA=aBase, BaseB=bBase, Clear=clear };
+                    From=from, Into=into, Blocker=blocker, Leaves=sightLines[ProbeSlot].Leaves, Sampled=sampled, BaseA=aBase, BaseB=bBase, Clear=clear };
             }
             if (!firstHit) recentSight[bucket]^=1;
             blocker=line.Blocker;
-            return line.Clear && (!smoke || ClearSmoke(a.World(line.BaseA+aHeight),b.World(line.BaseB+bHeight),reach:reach));
+            float left=reach;
+            if (!line.Clear || !ThroughLeaves(line.Leaves,turned!=eyeAtB,(a-b).sqrMagnitude,ref left)) return false;
+            // Smoke was weighed against the whole reach. Behind leaves it has less to take.
+            return !(smoke || hazy && left<reach) || ClearSmoke(a.World(line.BaseA+aHeight),b.World(line.BaseB+bHeight),reach:left);
         }
 
         // Live sight follows the grid. Route and post planning keep their sparse samples.
@@ -2670,6 +2749,7 @@ namespace Siltline
             double nextX=0, nextZ=0;
             double lastEnd=double.NaN, lastGap=0;
             (Structure room,int prop) tested=default;
+            Leafage met=default;
             if (slot>=0)
             {
                 int hint=sightLines[slot].Blocker.Cell;
@@ -2683,8 +2763,13 @@ namespace Siltline
                 survey.Blocker=0;
             }
             int stride=Math.Abs(dx)<GrowthCell && Math.Abs(dz)<GrowthCell ? TileSize : GrowthCell;
+            // A look at an old blocker has walked some cells already.
+            met=default;
             bool clear=Walk(cellX&~(stride-1),cellZ&~(stride-1),stride,0,1);
             groundRise=lift;
+            if (reverse) (met.NearA,met.NearB)=(met.NearB,met.NearA);
+            if (slot>=0) sightLines[slot].Leaves=met;
+            else if (survey!=null) survey.Leaves=met;
             return clear;
 
             // Retest old blockers with the same double crossings and half-open cells as Walk.
@@ -2751,6 +2836,7 @@ namespace Siltline
                             else
                             {
                                 ref readonly var cell=ref entries[LocalCell(entries,x,z)];
+                                if (cell.Leaves>low && layer==SightLayer.All) Brush(cell.Leaves,enter,leave);
                                 // An unobstructed shell was checked against the whole ray.
                                 clear=cell.Top<=low || cell.Ceiling<=low &&
                                     (layer==SightLayer.Terrain || crest || tested.room!=null &&
@@ -2796,6 +2882,16 @@ namespace Siltline
                     nextX=tx; nextZ=tz;
                 }
                 return true;
+            }
+
+            // What this ray runs through the leaves of one metre of ground, until it rises over them.
+            void Brush(float top,double enter,double leave)
+            {
+                if (rise>0) leave=Math.Min(leave,(top-(double)start)/rise);
+                double flat=Math.Sqrt(dx*dx+dz*dz), near=LeafReach/flat;
+                met.All+=(float)((leave-enter)*flat);
+                met.NearA+=(float)(Math.Max(0,Math.Min(leave,near)-enter)*flat);
+                met.NearB+=(float)(Math.Max(0,leave-Math.Max(enter,1-near))*flat);
             }
 
             bool ClearCell(in SightCell cell,int x,int z,double low,double enter,double stop,bool dug)

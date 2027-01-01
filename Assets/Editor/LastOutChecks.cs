@@ -49,7 +49,7 @@ namespace Siltline.Editor
                 Require(order.Apply(a).Ok && copy.Apply(b).Ok,"crew order rejected");
                 Same();
             }
-            a.AdvanceTicks(20*Production.TicksPerSecond,Step);
+            a.AdvanceTicks(8*Production.TicksPerSecond,Step);
             var ours=Survivor(a,pilot);
             var theirs=Survivor(a,driver);
             int staff=a.Company.Personnel;
@@ -75,7 +75,7 @@ namespace Siltline.Editor
         {
             var game=CheckTerrain.Flat().Duel();
             var hull=Down(game,1);
-            game.AdvanceSeconds(16);
+            game.AdvanceSeconds(8);
             var man=Survivor(game,hull);
             var (vehicle,unit)=game.Stage(1,role,man.Position+Vector2.up*24);
             var board=new BattleOrder(Request.Board,game.Groups[man.Id]){Target=unit};
@@ -93,10 +93,12 @@ namespace Siltline.Editor
         {
             var game=CheckTerrain.Flat().Duel();
             var hull=Down(game,rescue ? 1 : -1);
-            game.AdvanceSeconds(20);
+            game.AdvanceSeconds(8);
             var crew=Survivor(game,hull);
             var desk=game.Desk(1);
             var squad=game.StageCheck(1,Role.Line,crew.Position+Vector2.up*48);
+            // Alone he walks home by himself. The one to be taken has been told to stay.
+            if (!rescue) Require(game.HoldOrder(game.Desk(-1).Units[crew.Id])==null,"no Hold for the crew");
             var ai=game.Map.Planner(game.Company);
             if (!rescue)
             {
@@ -202,6 +204,9 @@ namespace Siltline.Editor
             }
             Require((fire || Crew(game,hull,1)==null) && hull.Rescuer==null && (driver.Position-foot).magnitude>2,
                 $"{(fire ? "under fire" : "in the flames")}: {driver.Duty} {(driver.Position-foot).magnitude} m from the door");
+            // Nobody to hide from and nothing to hide behind: he still gets well clear of the fire.
+            if (!fire) Require(game.Wait(()=>(driver.Position-hull.Position).magnitude>10,30),
+                $"stopped {(driver.Position-hull.Position).magnitude} m from the burning hull, {driver.Duty}");
         }
 
         // Sent away from his mate he comes back to him by himself, but not before a gun he knows of.
@@ -222,6 +227,24 @@ namespace Siltline.Editor
                 if (gun && game.Ticks%20==0) game.Desk(1).Receive(new Sighting(501,game.Ticks,"Tank",tank,(hull.Position-tank).normalized,Role.Tank),game.Ticks);
             });
             Require(back!=gun,gun ? "back to his mate in front of a gun" : $"left his mate lying, {driver.Duty} at {driver.Position}");
+        }
+
+        // Far from home with nobody by, he sets out once it has been quiet, unless a weapon he knows of commands the way.
+        static void WalksHome(bool gun)
+        {
+            var game=CheckTerrain.Flat().Duel();
+            var hull=Down(game,1);
+            game.AdvanceSeconds(8);
+            var crew=Survivor(game,hull);
+            var home=game.Company.Sites[0].Position;
+            var tank=Vector2.MoveTowards(crew.Position,home,90)+Vector2.Perpendicular((home-crew.Position).normalized)*40;
+            float far=(home-crew.Position).magnitude;
+            game.AdvanceUntil(40*Production.TicksPerSecond,()=>false,()=>
+            {
+                if (gun && game.Ticks%20==0) game.Desk(1).Receive(new Sighting(501,game.Ticks,"Tank",tank,(crew.Position-tank).normalized,Role.Tank),game.Ticks);
+            });
+            float walked=far-(home-crew.Position).magnitude;
+            Require(gun ? walked<5 : walked>15,(gun ? "set out in front of a gun" : "stood in the quiet")+$", {walked:F0} m nearer home");
         }
 
         // The driver of a truck that doesn't burn gets his mate out, drags him off and sees to him. Out of the flames nobody is pulled.
@@ -277,6 +300,8 @@ namespace Siltline.Editor
             LeftInTheCab(fire:false);
             ComesBack(gun:false);
             ComesBack(gun:true);
+            WalksHome(gun:false);
+            WalksHome(gun:true);
             Interception();
             Race();
             Pickup(Role.Hauler);

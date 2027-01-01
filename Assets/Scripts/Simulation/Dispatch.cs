@@ -59,6 +59,9 @@ namespace Siltline
 
         void Dispatch(Commander planner,Force force,CommandPost desk,List<Section> teams)
         {
+            // The guided battle shows him the enemy as it is. An order given in the same review ends the wait on arrival.
+            if (!Rules.Guided)
+                foreach (int id in planner.Ambushes) teams[id].LieInWait(Ticks);
             foreach (var d in planner.Orders)
             {
                 var (squad,team)=d.Group<0 ? default : (desk.Units[d.Group],teams[d.Group]);
@@ -138,6 +141,14 @@ namespace Siltline
                         break;
                     case Directive.Cancel:
                         Cancel(force.WorkByTicket(d.Building));
+                        break;
+                    case Directive.Stock:
+                        var post=force.Sites[d.Building];
+                        var source=SupplyPickup(post,null,single:true);
+                        // Never a truck that is out on another errand, or one with nothing to bring.
+                        if (CurrentDelivery(SupplyPickup(post,null),post,null) && !Contested(post) &&
+                            SupplyTruck(source,post,null) is Group truck && (truck.ReportedSupply.stock>0 || ReportedSurplus(source)>0) &&
+                            planner.FreeToHelp(truck) && AssignSupply(truck,source,post)==null) truck.Supply.Once=true;
                         break;
                     default:
                         if (team.Safe) break;

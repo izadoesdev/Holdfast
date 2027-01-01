@@ -210,6 +210,7 @@ namespace Siltline
             if (DistrictOpen && !play.Watching) Draw(static h => h.HudCapture());
             if (!ExpandedMap)
             {
+                Draw(static h => h.FriendSigns(true));
                 reserved.RemoveRange(insetStart,reserved.Count-insetStart);
                 insetStart=-1;
                 return;
@@ -222,6 +223,7 @@ namespace Siltline
             Draw(static h => h.EnemyCounters());
             Draw(static h => h.Counters());
             Draw(static h => h.PaintLabels());
+            Draw(static h => h.FriendSigns(true));
         }
 
         // What stands still, on the maps and in the field from high up: buildings, bases, works and the marks of an order.
@@ -311,11 +313,12 @@ namespace Siltline
                 { Type:Works.Depot }=>(Action.Depot,null),
                 { Ring:true }=>(Action.Outpost,"Choose which teams it gets by itself"),
                 { Medical:true }=>(Action.Care,"See the wounded and request medics"),
+                _ when PlainService(site)=>(Action.Care,site.Plan.Description),
                 _=>(Action.LocateBase,(string)null)
             };
             if (Hitbox(badge,action,text,i) && text==null)
                 hint=site.Lost ? Join(site.Name," (lost)") : !site.Node ? site.Name :
-                    Join(site.Name," · ",StockReport(site),action==Action.Base ? BaseHint(i) : null);
+                    Join(site.Name," · ",StockReport(site),action==Action.Base && ExpandedMap ? BaseHint(i) : null);
         }
 
         // Enemy buildings use the same visibility as the field.

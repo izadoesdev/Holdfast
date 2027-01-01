@@ -52,7 +52,7 @@ namespace Siltline.Editor
                 ()=>report.Add(PassingCarrier()), FlankWatch, WindowFallback, EngineOutside, ()=>WindowAmbush(rear:true),
                 ()=>WindowAmbush(rear:false), MarkedTransport, ()=>ContactWatch(1), ()=>ContactWatch(-1), StairOrders,
                 StairTraffic, ()=>report.Add(StairPace()), ()=>report.Add(HouseTraffic()), ()=>report.Add(WreckOnTheStep()), ()=>report.Add(SharedWatch()), ()=>report.Add(NoRoom()),
-                ()=>report.Add(RoofWatch()), ()=>report.Add(RoofLanding()), ()=>report.Add(RoofStorm()), FileInside, StormOdds, HouseMemory, PlannedDoor, EmptiedHouse, LastGuard, ()=>report.Add(CityBlock()), WordOfAnEmptyHouse, AmongTheFallen, NextDoor, RaidersInLine, ()=>report.Add(RoofRope()), InterruptedDrop, RoofStaysOn, ()=>report.Add(HeldRoof()),
+                ()=>report.Add(RoofWatch()), ()=>report.Add(RoofLanding()), ()=>report.Add(RoofStorm()), FileInside, StormOdds, HouseMemory, PlannedDoor, EmptiedHouse, ShotOnTheWayOut, LastGuard, HouseWatch, BackWindow, FallenStay, ()=>report.Add(CityBlock()), WordOfAnEmptyHouse, AmongTheFallen, NextDoor, RaidersInLine, ()=>report.Add(RoofRope()), InterruptedDrop, RoofStaysOn, ()=>report.Add(HeldRoof()),
                 ()=>report.Add(Arrivals()), ()=>report.Add(RoomCare()), RoomCareOrders, NestCare, BunkerWatch, ()=>BunkerSteps(passage:false), ()=>BunkerSteps(passage:true),
                 ()=>report.Add(PostRing()), ()=>report.Add(Placeable()), ()=>report.Add(Reasons()), TornRoof, WallBreaches,
                 TowerBreaches, Heaps, ()=>report.Add(Flattened()), ()=>report.Add(RubbleTraffic()), BreakingUp, ()=>FloorChange("MerchantHouse"), ()=>FloorChange("CourtTower"), OldRuin, ()=>report.Add(StructuralDamage()), Yardstick, ShelledOut, Conversions,
@@ -2716,6 +2716,116 @@ namespace Siltline.Editor
             return men;
         }
 
+        // A house order drawn out says which way to watch: they take the windows that look that way and keep their eyes there,
+        // also when they are in already, and then they stay. A scout team in a house is shown where to look the same way.
+        static void HouseWatch()
+        {
+            foreach (var role in new[]{Role.Line,Role.Scout})
+            {
+                var (game,house)=WatchGame("Printworks");
+                var (squad,unit)=game.Stage(1,role,Outside(house,9));
+                var back=(house.Center-house.Door).normalized;
+                int Looking(Vector2 way) => squad.People.Count(p=>p.AtPost && Vector2.Dot(p.Facing,way)>.7f);
+                bool Settled() => squad.People.All(p=>p.AtPost);
+                Require((role==Role.Line ? game.GarrisonOrder(unit,house,back*3) : game.GarrisonOrder(unit,house))==null &&
+                    game.Wait(Settled,90),role+" did not take the house");
+                if (role==Role.Scout)
+                {
+                    Require(game.ReconOrder(unit,unit.Position+back*60,apply:true)==null,"a scout team in a house cannot be shown where to look");
+                    game.AdvanceSeconds(30);
+                }
+                Require(Looking(back)*2>squad.People.Length,$"{role}: only {Looking(back)} of {squad.People.Length} watch the side they were told");
+                var side=Vector2.Perpendicular(back);
+                int before=Looking(side);
+                if (role==Role.Line) Require(game.GarrisonOrder(unit,house,side)==null,"the order to watch another side was refused");
+                else Require(game.ReconOrder(unit,unit.Position+side*60,apply:true)==null,"the second look was refused");
+                game.AdvanceSeconds(30);
+                Require(Looking(side)>before && Looking(side)*2>squad.People.Length && Settled(),
+                    $"{role}: {before} then {Looking(side)} of {squad.People.Length} watch the new side");
+                game.AdvanceSeconds(30);
+                var posts=squad.People.Select(p=>p.Post).ToArray();
+                for (int t=0;t<90*Production.TicksPerSecond;t++)
+                {
+                    game.Tick();
+                    Require(squad.People.Select(p=>p.Post).SequenceEqual(posts),role+": they went on changing windows");
+                }
+            }
+        }
+
+        // Told to leave while their door is being stormed, they go over the sill of a back window. Boarded up, there is no
+        // such way and they stay until it is over.
+        static void BackWindow()
+        {
+            foreach (bool boarded in new[]{false,true})
+            {
+                var (game,house)=WatchGame("Farm");
+                var (squad,unit)=game.Stage(1,Role.Line,Outside(house,9));
+                Require(game.GarrisonOrder(unit,house)==null && game.Wait(()=>squad.People.All(p=>p.AtPost),90),"the squad did not take the house");
+                var (foes,enemy)=game.Stage(-1,Role.Line,Outside(house,14));
+                foreach (var p in squad.People.Concat(foes.People)) (p.Grenades,p.NextRound)=(0,Never);
+                if (boarded) house.Fortification=Structure.Fortified;
+                Require(game.Garrison(enemy,house) && game.Wait(()=>house.Contested,30),"nobody came to storm the house");
+                var back=house.BackWay(1);
+                Require(back.HasValue!=boarded,boarded ? "a boarded window still counts as a way out" : "the farm has no window at the back to leave by");
+                Require(new BattleOrder(Request.Move,unit){Point=back ?? house.Door}.Apply(game).Ok,"the order to leave was refused");
+                var front=(house.Door-house.Center).normalized;
+                var climbed=new HashSet<Person>();
+                for (int t=0;t<30*Production.TicksPerSecond && house.Contested && squad.People.Any(p=>p.Inside);t++)
+                {
+                    game.Tick();
+                    foreach (var p in squad.People)
+                        if (p.Climbing && p.WallLink.Wall?.Id<0)
+                        {
+                            climbed.Add(p);
+                            Require(Vector2.Dot(p.WallLink.To-house.Center,front)<0,"he climbed out on the side of the door");
+                        }
+                }
+                if (boarded) Require(climbed.Count==0 && squad.People.All(p=>p.Inside),"they left a boarded house under the storm");
+                else Require(climbed.Count==squad.People.Length && squad.People.All(p=>p.Mobile && !p.Inside),
+                    $"{climbed.Count} of {squad.People.Length} got out by the back, {squad.People.Count(p=>p.Inside)} still inside");
+            }
+        }
+
+        // Whoever is killed inside stays where he fell, in the fight and when it is decided, and his window is free again.
+        static void FallenStay()
+        {
+            var (game,house)=WatchGame("Farm");
+            var (squad,unit)=game.Stage(1,Role.Line,Outside(house,9));
+            Require(game.GarrisonOrder(unit,house)==null && game.Wait(()=>squad.People.All(p=>p.AtPost),90),"the squad did not take the house");
+            var fell=new List<(Person man,Vector2 at,float lift)>();
+            void Kill(Person p)
+            {
+                fell.Add((p,p.Position,p.Lift));
+                int post=p.Post;
+                p.Die(game.Map,game.Ticks);
+                Require(p.Inside && house.Holders[post]!=p,"a man killed at his window did not stay inside, or kept the window");
+            }
+            void Unmoved(string when) => Require(fell.All(f=>f.man.Inside && f.man.Position==f.at && f.man.Lift==f.lift),"the fallen did not stay where they fell "+when);
+            Kill(squad.People.OrderByDescending(p=>p.Lift).First());
+            game.AdvanceSeconds(5);
+            Unmoved("in a quiet house");
+            // Orders to his squad leave him where he is, also in a house that has been hit, and he holds no house for it.
+            house.Integrity=.7f;
+            Require(new BattleOrder(Request.Garrison,unit){House=house}.Apply(game).Ok && new BattleOrder(Request.Hold,unit).Apply(game).Ok,
+                "the squad took no order with one of them down inside");
+            game.AdvanceSeconds(10);
+            Unmoved("when the squad was told to hold again");
+            house.Integrity=1;
+            Require(new BattleOrder(Request.Move,unit){Point=Outside(house,20)}.Apply(game).Ok &&
+                game.Wait(()=>!squad.People.Any(p=>p.Mobile && p.Inside),60),"the squad did not leave");
+            game.AdvanceSeconds(10);
+            Unmoved("when the squad left");
+            Require(game.Desk(1).Units[squad.Id].Garrison<0,"a man who lies dead inside still holds the house for his squad");
+            Require(game.GarrisonOrder(unit,house)==null && game.Wait(()=>squad.People.All(p=>!p.Mobile || p.AtPost),90),"the squad did not go back in");
+            var (foes,enemy)=game.Stage(-1,Role.Line,Outside(house,14));
+            foreach (var p in squad.People.Concat(foes.People)) (p.Grenades,p.NextRound)=(0,Never);
+            Require(game.Garrison(enemy,house) && game.Wait(()=>house.Contested,30),"nobody came to storm the house");
+            foreach (var p in squad.People.Where(p=>p.AtPost).ToArray()) Kill(p);
+            Require(game.Wait(()=>!house.Contested && house.Side==-1,60),"the house did not change hands");
+            game.AdvanceSeconds(10);
+            Unmoved("when the house was taken");
+        }
+
         // Half the squad is down at the door and it draws back. Then the last guard bleeds out. Those who are left beside the
         // house go in after all once they are over the shock, unless they have been sent elsewhere meanwhile, even if that
         // order is still on the air. When the house comes down there is nothing to go back to.
@@ -2753,6 +2863,25 @@ namespace Siltline.Editor
                 while (!sent && game.Ticks<shock) { Require(squad.Garrison==null,"they went back in before they were over the shock"); game.Tick(); }
                 Require(game.Wait(()=>house.Side==-1,60)!=sent,sent ? "they went into the house against their orders" :
                     $"nobody can fight in there any more, and it still belongs to {house.Side}, luck {luck}: "+string.Join(", ",squad.People.Select(p=>$"{p.Health} {(p.Position-house.Door).magnitude:0} m")));
+            }
+        }
+
+        // Ordered out of a house with an enemy firing into it, everybody who can still walk leaves. Nobody turns back to a window
+        // on the stairs and stays behind for good, with the squad and its truck waiting for him.
+        static void ShotOnTheWayOut()
+        {
+            for (int luck=0;luck<4;luck++)
+            {
+                var (game,house)=WatchGame("Farm",luck:luck);
+                foreach (var team in game.Teams(1)) team.Isolated=true;
+                var (squad,unit)=game.Stage(1,Role.Line,Outside(house,9));
+                Require(game.Garrison(unit,house) && game.Wait(()=>squad.People.All(p=>p.Inside && p.AtPost),90),$"the squad did not man the house, luck {luck}");
+                var away=(house.Door-house.Center).normalized;
+                game.Stage(-1,Role.Line,house.Center+away*45);
+                game.AdvanceSeconds(6);
+                Require(game.DirectedMove(unit,house.Center-away*45)==null,"no way to the rear");
+                Require(game.Wait(()=>squad.People.All(p=>!p.Mobile || !p.Inside),45),$"still in the house 45 s after the order to leave, luck {luck}: "+
+                    squad.People.Count(p=>p.Mobile && p.Inside));
             }
         }
 
@@ -5968,6 +6097,8 @@ namespace Siltline.Editor
             Require(bay.Treating==0 && bay.Recovered==0,"Contested medbay still claimed a patient");
             site.Capture=0;
             Require(game.Wards.For(treated)==site,"The squad did not offer care again when the medbay reopened");
+            var lorry=game.StageCheck(1,Role.Hauler,at+Vector2.right*30);
+            Require(game.Wards.Send(game.Groups[lorry.Id],site)=="Only infantry use the medbay","A truck sent to the medbay was not told why");
             game.AdvanceTicks(CheckLuck.CareTicks(patient,true));
             Require(patient.Health==Condition.Fit && bay.Treating==0 && bay.Recovered==1,"Medbay failed to count recovery once");
 

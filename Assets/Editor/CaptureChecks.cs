@@ -319,7 +319,8 @@ namespace Siltline.Editor
                 return contacts.Exists(e => e.Key==enemy.Key);
             }
 
-            // All that side 1 can see, hear and read about the hull.
+            // All that side 1 can see, hear and read about the hull. Dust a moving hull raises is in plain sight and
+            // names nothing but a direction, so those calls are left out.
             internal (Motion? hull,bool marked,int seenAt,bool live,int unseen,int log) Picture()
             {
                 Motion? hull=null;
@@ -327,7 +328,9 @@ namespace Siltline.Editor
                 else foreach (var wreck in Game.WitnessedWrecks) if (wreck.Key==Old.Leader.Key) hull=wreck.Motion;
                 Game.CaptureMarks(marks);
                 int mark=marks.FindIndex(mark => mark.at==at);
-                return (hull,mark>=0,mark<0 ? -1 : marks[mark].seenAt,Sees(Old.Leader),Game.UnseenLosses,Game.OwnDesk.Log.Count);
+                int log=0;
+                foreach (var line in Game.OwnDesk.Log) if (!line.Text.Contains("Dust to the")) log++;
+                return (hull,mark>=0,mark<0 ? -1 : marks[mark].seenAt,Sees(Old.Leader),Game.UnseenLosses,log);
             }
         }
 

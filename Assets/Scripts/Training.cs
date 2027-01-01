@@ -45,7 +45,7 @@ namespace Siltline
 
         // The enemy is one whose tank every army's launcher team stops in about a minute (docs/FORMULAS.md).
         internal static MatchRules Rules(Faction army) => new(BattleMode.TownControl,rival:Difficulty.Easy,
-            alderFaction:army,thornFaction:army==Faction.FreeTowns ? Faction.Frontier : Faction.FreeTowns);
+            alderFaction:army,thornFaction:army==Faction.FreeTowns ? Faction.Frontier : Faction.FreeTowns,guided:true);
 
         internal void Start()
         {

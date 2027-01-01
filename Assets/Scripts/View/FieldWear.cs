@@ -246,7 +246,8 @@ namespace Siltline
         internal static readonly int WearColor=Shader.PropertyToID("_BaseColor"), WearMap=Shader.PropertyToID("_BaseMap"),
             WearGloss=Shader.PropertyToID("_Smoothness"), WearNormal=Shader.PropertyToID("_BumpMap"),
             WearRelief=Shader.PropertyToID("_BumpScale"), WearFire=Shader.PropertyToID("_Unburnt"), WearChar=Shader.PropertyToID("_Charred"),
-            WearSoot=Shader.PropertyToID("_Fouled"), WearWarm=Shader.PropertyToID("_Warm"), WearBlown=Shader.PropertyToID("_Blown"), PlateWear=Shader.PropertyToID("_Plate");
+            WearSoot=Shader.PropertyToID("_Fouled"), WearWarm=Shader.PropertyToID("_Warm"), WearBlown=Shader.PropertyToID("_Blown"),
+            PlateRepeats=Shader.PropertyToID("_ClearCoatMask"), PlateClean=Shader.PropertyToID("_ClearCoatSmoothness");
 
         // Faded has no pictures of its own. A house and the glass of a cab lend
         // it both of their maps for the duration of the material swap.
@@ -294,9 +295,27 @@ namespace Siltline
             // His shadow goes in grains. The paint of who stands there has no holes, so it doesn't ask for any. Leaving.mat
             // has these settings only so that the game is built with their shader.
             thin.EnableKeyword("_ALPHATEST_ON");
+            thin.enableInstancing=false; // as Own
             Blend(thin,BlendMode.SrcAlpha,BlendMode.OneMinusSrcAlpha);
             VeilOf(thin);
             return thinned[paint]=thin;
+        }
+
+        // Every vehicle carries its own dirt, soot and snow, so no two are ever drawn as copies. Drawn as copies, parts with values
+        // of their own got no light from the sky on a Mac: the shaded side of an Abrams was pure black.
+        // What makes its sand paint look worn is the same for the whole model and stands in the paint, so a clean hull has no such values.
+        readonly Dictionary<(Material,bool),Material> owned=new();
+        Material Own(Material paint,VehicleModel model,bool hull)
+        {
+            bool worn=hull && scansLoaded && model.Paint.x>0;
+            if (owned.TryGetValue((paint,worn),out var own) && own) return own;
+            own=new Material(paint) { name=paint.name+(worn ? " worn" : " own"), enableInstancing=false };
+            if (worn)
+            {
+                own.SetFloat(PlateRepeats,model.Paint.x);
+                own.SetFloat(PlateClean,model.Paint.y);
+            }
+            return owned[(paint,worn)]=own;
         }
 
         bool SeeThrough(Material paint) => veils.ContainsKey(paint);
@@ -402,12 +421,8 @@ namespace Siltline
                         fade.SetVector(WearColor,new Vector4(heat,heat,heat,alpha));
                     }
                     else if (!clearBlock) fade.SetColor(WearColor,paint);
-                    if (scansLoaded && part==WearPart.Hull && f.Heat==0 && rig!=null && rig.Model.Paint is { x: >0 } worn)
-                    {
-                        // A wreck keeps its worn paint until it burns off.
-                        fade.SetVector(PlateWear,worn);
-                        clearBlock=false;
-                    }
+                    // Heat hides the paint, and its scan with it. A wreck keeps its worn paint until it burns off.
+                    if (f.Heat>0) fade.SetFloat(PlateRepeats,0);
                     if (wreck && rig.Burns)
                     {
                         // Soot spreads from where the fire stands in the hull and from the other hatch, and from the middle of a turret that is thrown off.

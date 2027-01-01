@@ -89,7 +89,7 @@ namespace Siltline
             {
                 spot=default;
                 if (!game.FieldUnit(unit) || !unit.Stats.FieldRepairs)
-                    return "Select engineers or an excavator";
+                    return "Select engineers or a digger";
                 var span=Site(at);
                 if (span==null) return "Choose a marked gap or ruined bridge";
                 if (span.Open) return "Crossing already open";

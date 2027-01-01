@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
+using UnityEngine.Rendering.Universal;
 
 namespace Siltline.Editor
 {
@@ -157,6 +158,7 @@ namespace Siltline.Editor
                     var (label,order)=hud.CheckReading(panel,factor,dpi);
                     Require(label<=17 && order<=21 && label*hud.Scale>=33*factor-.01f && order*hud.Scale>=42*factor-.01f,
                         "Dense display lost the reading size or grew letters beyond the controls");
+                    Require(hud.CheckAlertLine()*hud.Scale>=42*factor-.01f,"Warnings are drawn smaller than the size for orders");
                     var window=hud.CheckReading(new Vector2(1440,900),factor,dpi);
                     Require(window.label<=17 && window.order<=21,"Window text overlapped the squad or orders");
                 }
@@ -214,20 +216,21 @@ namespace Siltline.Editor
                 Report(1);
                 var clean=hud.CheckVehicleMarks();
                 var frame=hud.hits.Single(hit=>hit.action==Action.Frame).rect;
-                Require(frame.yMin>=200 && frame.yMax<=300,"Vehicle portrait took clicks above its strip");
+                var strip=hud.CheckStrip;
+                Require(frame.yMin>=strip.yMin && frame.yMax<=strip.yMax && frame.xMin>=strip.xMin && frame.xMax<=strip.xMax,"Vehicle portrait took clicks above its strip");
                 hull.Leader.Crew.Drive=HullPart.LeftTrack;
                 Require(hud.CheckVehicleMarks()==clean,"Unreported hit leaked into the HUD");
                 Report(2);
                 var track=hud.CheckVehicleMarks();
-                Require(track.fault=="Left track broken" && track.badge>clean.badge && track.portrait>clean.portrait,
+                Require(track.fault=="Left track broken" && track.badge=="damage" && clean.badge!="damage" && track.portrait>clean.portrait,
                     "Track damage missing from the badge or portrait");
                 hull.Leader.Crew.Wound(1);
                 Report(3);
                 var both=hud.CheckVehicleMarks();
-                Require(both.badge>track.badge && both.portrait>track.portrait,"Gunner wound displaced track damage");
+                Require(both.badge=="damage" && both.fault=="Left track broken · Gunner hurt" && both.portrait>track.portrait,"Gunner wound displaced track damage");
                 hull.Leader.Crew.Treat();
                 Report(4);
-                Require(hud.CheckVehicleMarks()==("Gunner hurt",track.portrait,track.badge),"Track repair hid the wounded gunner");
+                Require(hud.CheckVehicleMarks()==("Gunner hurt",track.portrait,"wounded"),"Track repair hid the wounded gunner");
                 hull.Leader.Crew.Treat();
                 Report(5);
                 Require(hud.CheckVehicleMarks()==clean,"Repair left stale vehicle marks");
@@ -295,6 +298,14 @@ namespace Siltline.Editor
                 Require(hud.CheckHouseSigns(house)==(0,1),"Leaving the roof left stale squad controls");
                 Require(hud.CheckReservations(out int taken,out int cells) && cells>1 && taken<=cells,
                     $"Signs lie over each other, or one large place took {taken} cells on a screen of {cells}");
+                foreach (var hiding in game.Structures.Take(40))
+                {
+                    float before=rig.Bearing;
+                    // From the door the house itself hides him on some bearings. The view is in shares of the screen.
+                    rig.Visit(hiding.Door,new Rect(0,0,1,1),hud,0);
+                    RunFrames(rig,120);
+                    Require(Mathf.Abs(Mathf.DeltaAngle(before,rig.Bearing))<=90.5f,"A radio call swung the view past a quarter turn");
+                }
             }
             finally { UnityEngine.Object.DestroyImmediate(root); }
         }
@@ -302,6 +313,7 @@ namespace Siltline.Editor
         public static void Run()
         {
             SightShortcut();
+            LowAir();
             ArrivalSigns();
             PiledSigns();
             AirReports();
@@ -540,7 +552,7 @@ namespace Siltline.Editor
 
             // Both far corners must still receive sunlight shadows after
             // crossing the old 76 m cutoff, including a zoom reversal.
-            foreach (float span in new[]{18f,42f,75.78f,77.2f,84f,75.78f,42f})
+            foreach (float span in new[]{10f,18f,20f,30f,42f,75.78f,77.2f,80f,84f,75.78f,42f})
             {
                 rig.Frame(Middle,span);
                 levels.Apply(lens,1,false,false);
@@ -549,8 +561,10 @@ namespace Siltline.Editor
                 {
                     var ray=lens.ViewportPointToRay(new Vector3(x,1,0));
                     var ground=ray.GetPoint((rig.Pivot-ray.origin.y)/ray.direction.y);
-                    Require(Vector3.Distance(ground,lens.transform.position)<VideoSettings.FieldShadows(lens,Preferences.FieldShadowRange),
-                        $"field shadow range misses the far edge at {span} m");
+                    float reach=VideoSettings.FieldShadows(lens,Preferences.FieldShadowRange);
+                    Require(Vector3.Distance(ground,lens.transform.position)<reach*(1-UniversalRenderPipeline.asset.cascadeBorder),
+                        $"shadows fade before the far corner of the picture at {span} m: reach {reach}");
+                    if (x==0) Debug.Log($"CameraChecks: at {span} m shadows reach {reach:F0} m, the far corner is {Vector3.Distance(ground,lens.transform.position):F0} m off");
                 }
             }
             lens.cullingMask=original;
@@ -776,6 +790,23 @@ namespace Siltline.Editor
                 RenderSettings.sun=previous;
                 UnityEngine.Object.DestroyImmediate(light.gameObject);
             }
+        }
+
+        // Near the ground the street stands in clear air to well past rifle range and the rim still ends in the haze.
+        // What the mist and the dust wall read from it stays what it was.
+        static void LowAir()
+        {
+            foreach (float sees in new[]{ 256f,384 })
+            {
+                float Shows(float start,float at) => Mathf.Clamp01((sees-at)/(sees-start));
+                var (start,cleared)=FieldCamera.Air(90,sees,sees,1,true);
+                Require(Shows(start,150)==1 && Shows(start,sees)==0,"haze lay over the street from a low view");
+                for (float at=0;at<=sees;at+=8)
+                    Require(Mathf.Abs((sees-at)/(sees-start)*(1-cleared)-(sees-at)/(sees-Camp.Clear))<.0001f,
+                        "the mist lost its ramp with the clear air");
+            }
+            Require(FieldCamera.Air(90,460,256,1,false)==(Camp.Clear,0),"a camp picture changed its air");
+            Require(FieldCamera.Air(90,1758,256,0,true)==(90,0),"the air changed before the camera came down");
         }
 
         static void Require(bool ok,string message)

@@ -156,8 +156,6 @@ namespace Siltline
             var command=group.Issued;
             var watch=pilot+Vector2.right*125;
             yield return Click(Action.Patrol);
-            yield return Click(hud.ChartPixel(pilot+Vector2.right*240));
-            Require(field.Mode==Tool.Patrol && team.DroneTask==Patrol.Local ? null : "Invalid patrol consumed the order");
             yield return PressKey(Key.M);
             yield return PointFor(hud.ChartPixel(watch));
             Require(hud.ExpandedMap && field.Mode==Tool.Patrol ? null : "Map cancelled patrol");
@@ -176,6 +174,10 @@ namespace Siltline
             game.AdvanceUntil(260,()=>team.DronePoint==team.PatrolCenter);
             Require(team.DronePoint==team.PatrolCenter && group.Scouting ? null : "Drone missed hover");
             yield return SaveAfter(1,"DroneWatch");
+            // Beyond radio range the crew goes closer first.
+            yield return Click(Action.Patrol);
+            yield return Click(hud.ChartPixel(team.Position+Vector2.right*240));
+            Require(field.Mode==Tool.Select && group.Issued!=command ? null : "A patrol beyond radio range did not move the crew");
             Require(game.Move(group,game.Map.Yard) ? null : "Drone team refused movement");
             yield return Frames(60,()=>!group.Scouting);
             Require(!group.Scouting ? null : "Drone kept scouting after recall");

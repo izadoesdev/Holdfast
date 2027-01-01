@@ -47,6 +47,8 @@ namespace Siltline.Editor
             f.Supplies=LineShare(f);
             game.AdvanceTicks(60);
             Require(team.ReplacementDue==0,"Ordinary replacement started beyond the assembly area");
+            var waits=game.ReplacementWaits(game.Desk(1).Units[team.Id]);
+            Require(waits=="Replacement: stop by a base or supply truck",$"the card gave the reason as: {waits}");
 
             foreach (var member in team.People) member.Position+=new Vector2(-30,-6);
             game.AdvanceTicks(BeforeDelivery-game.Ticks);
@@ -120,6 +122,32 @@ namespace Siltline.Editor
             Require(game.AdvanceUntil(400,()=>recruit.AtPost) && recruit.Post!=survivor.Post &&
                 house.Holders[recruit.Post]==recruit && group.Fallen.Count==1 && !group.Fallen[0].Recovered,
                 "Garrison failed to admit the replacement");
+        }
+
+        // A man who joins a squad in a trench takes the post that is empty. He does not stand beside it, out in the open.
+        static void TrenchRelief()
+        {
+            // Nobody else in the yard to stand on a post.
+            var game=new Skirmish(Vale.Load(),new MatchRules(BattleMode.Playground));
+            var at=game.Company.Yard+new Vector2(12,0);
+            game.Map.Excavate(at-Vector2.right*9,at+Vector2.right*9,1);
+            var team=game.StageCheck(1,Role.Line,at-Vector2.up*6);
+            var unit=game.Groups[team.Id];
+            var selected=new System.Collections.Generic.List<Group> { unit };
+            var posts=new System.Collections.Generic.List<Vector2>();
+            game.PlanOccupation(selected,at,posts);
+            // With a front drawn by the player as well.
+            Require(game.OccupyTrench(selected,posts,false,Vector2.up) && game.Wait(()=>unit.Trench.posted==unit.Present,60),
+                "the squad never took its posts");
+            var lost=team.People[1];
+            // Off the post, so whoever fetches him doesn't stand on it.
+            lost.Position=lost.Previous=at-Vector2.up*8;
+            lost.Health=Condition.Dead;
+            Recover(game,lost);
+            Require(game.Wait(()=>team.People[1]!=lost,90),"no replacement in the trench: "+game.ReplacementWaits(unit));
+            var recruit=team.People[1];
+            Require(game.Wait(()=>recruit.AtTrench && unit.Trench.posted==unit.Present,30),
+                $"the new man has no post: {unit.Trench.posted}/{unit.Present} posted, {unit.Activity}");
         }
 
         // An opening squad at its base that has lost one man and mustered his replacement.
@@ -334,6 +362,7 @@ namespace Siltline.Editor
                 team.People[0]==casualty,"Wiped section revived");
             PlaygroundRelief();
             Relief();
+            TrenchRelief();
             FieldRelief(Role.Sniper);
             FieldRelief(Role.Engineer);
             FieldRelief(Role.Scout);

@@ -231,7 +231,11 @@ namespace Siltline
                 if (SpanIn(FieldArea,SightSource(seen),SightEnd(to,preview.House),out var a,out var b))
                     Trace(a,b,enemyMark,1.25f);
             if (several) { }
-            else if (group.Stats.Human) DrawFeet();
+            else if (group.Stats.Human)
+            {
+                DrawFeet();
+                if (preview.House==null) OpenSides();
+            }
             else
             {
                 var point=MoveScreen(centre);

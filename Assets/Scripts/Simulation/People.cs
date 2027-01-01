@@ -147,6 +147,7 @@ namespace Siltline
             InjuryTick = tick;
             Crawled=false;
             crawlTo=null;
+            Tied=0;
             HeadImpact = head;
             InjuryIndoors = tick>=0 && Inside;
             LimbLoss = LostLimb.None;
@@ -155,6 +156,8 @@ namespace Siltline
         }
         public Duty Duty;
         public float Aid;
+        // His own work towards stopping the bleeding. It doesn't get him up.
+        internal float Tied;
         float fatigue;
         internal float FastFatigue;
         public float Fatigue
@@ -211,8 +214,10 @@ namespace Siltline
         internal int AidDeadline => Laws.LossTicks(WoundSite,Laws.FatalLoss);
         bool Downed => Health==Condition.Unable && Team.Stats.Human;
         internal bool Unconscious => Downed && Bleeding>=Laws.LossTicks(WoundSite,Laws.UnresponsiveLoss);
-        internal bool BleedingAt(int tick) => Downed && !Team.Safe &&
+        internal bool BleedingAt(int tick) => Downed && !Team.Safe && Tied<1 &&
             (Aid==0 || TreatedAt<tick-1 || TreatedAt<PressureAt);
+        // The time left to reach him in. None runs once he has stopped it himself: then anybody may set out, however far.
+        internal int AidLeft => Tied<1 ? AidDeadline-Bleeding : int.MaxValue;
         // Where the current route ends, and how many waypoints are left on it.
         internal Vector2 Destination => destination;
         internal int StepsLeft => steps.Count-cursor;
@@ -229,6 +234,10 @@ namespace Siltline
         // Orders can change while the map is processing an earlier request.
         int pendingOrder, footRequest;
         bool pendingFoot, startingOrder;
+        internal bool AwaitingRoad => pendingFoot;
+        // When he began to wait for it. Past a second his squad says so.
+        int pendingSince;
+        internal bool FindingWay(int tick) => pendingFoot && tick-pendingSince>=Production.TicksPerSecond;
         Vector2 footStart, footEnd;
         Duty footDuty;
         bool yardTail;
@@ -272,6 +281,7 @@ namespace Siltline
         bool IsMedic => Team.Stats.Human && Team.Stats.Medical;
         bool PairedForAid => patient!=null || Helper!=null;
         internal bool InCare => PairedForAid || Duty==Duty.Evacuated;
+        internal bool HasPatient => patient!=null;
         // He tends and carries nobody, and nobody tends him. What an act needs besides stands with the act.
         // Whether he is busy firing or throwing is HandsFree.
         internal bool HandsEmpty => Mobile && !Pinned && !Climbing && !Helping && Helper==null;
@@ -351,20 +361,22 @@ namespace Siltline
                 steadyTicks=pauseUntil=moveUntil=fallBackAt=0;
                 if (Team.Stats.Human) FireUntil=0;
                 regrouped = false;
+                bool boarding=Team.Accepted.Purpose==MovePurpose.Board;
                 if (patient!=null)
                 {
-                    // Finish a carry, hands-on treatment or the way to a man of his own squad before a march.
-                    // A halt or other work still releases on the way, and so does any order on the way to a stranger.
+                    // Finish a carry, hands-on treatment or the way to a man of his own squad before a march or boarding.
+                    // Another halt or other work still releases on the way, and so does any order on the way to a stranger.
                     // A man out of a lost vehicle, alone and unarmed, lets go of his mate at once.
-                    bool finish=(Duty!=Duty.Carrying || LeftHull==null) && ((tending || patient.Team==Team) && Team.MarchOrder==number ||
-                        Duty==Duty.Carrying && (at-Position).sqrMagnitude>=.02f);
+                    bool finish=(Duty!=Duty.Carrying || LeftHull==null) && ((tending || patient.Team==Team) && (Team.MarchOrder==number || boarding) ||
+                        Duty==Duty.Carrying && (boarding || (at-Position).sqrMagnitude>=.02f));
                     if (!SentTo(patient) && (!finish || Team.Work!=null)) Release();
                     else if (pendingFoot) pendingOrder=number;
                 }
-                if (Health==Condition.Injured && Helper?.Duty==Duty.Assisting &&
+                if (Health==Condition.Injured && !boarding && Helper?.Duty==Duty.Assisting &&
                     (at-Position).sqrMagnitude>16 && !Helper.tending) Helper.Release();
             }
             LastOrder = number;
+            wayShut=-1;
             Goal = Asked = at;
             if (Flight!=null)
             {
@@ -640,16 +652,27 @@ namespace Siltline
                 steps.Clear();
                 steps.Add(point);
             }
-            else if (redirect && map.Routes.Around(Position,point,shut[^1].at,shut[^1].axis,mode,steps,driver:Driver,closed:shut) ||
+            else if ((redirect=redirect && map.Routes.Around(Position,point,shut[^1].at,shut[^1].axis,mode,steps,driver:Driver,closed:shut)) ||
                 map.Routes.Plan(Position,point,mode,steps,false,null,Driver))
+            {
+                // A way round a place he didn't fit past stands: going round the wrecks alone could lead him back into it.
+                if (mode==Travel.Wheel && !redirect) map.Routes.RoundWrecks(Position,point,steps,Driver);
                 map.Routes.KeepRight(map,Position,steps,Routes.WreckSize(Team).y);
+            }
             else
             {
-                // Beyond water, wire or tank traps, go as near as the ground allows.
-                if (next==Duty.SeekingShelter || !map.Routes.NearestReachable(Position,point,mode,out var near) ||
-                    !map.Routes.Plan(Position,near,mode,steps,false,null,Driver)) return RouteFailed(next);
+                // Beyond water, wire or tank traps, go as near as the ground allows. A drive the player ordered there keeps
+                // the order until the way opens.
+                bool ordered=next==Duty.Moving && Team.Destination==point && Team.Accepted.Kind==Intent.Move;
+                if (next==Duty.SeekingShelter || !map.Routes.NearestReachable(Position,point,mode,out var near,ordered ? map.Routes.WholeMap : 48) ||
+                    !map.Routes.Plan(Position,near,mode,steps,false,null,Driver))
+                {
+                    if (ordered) ShutOut(map.Routes,Position);
+                    return RouteFailed(next);
+                }
                 Short |= (near-point).sqrMagnitude > 6.25f;
-                if (Team.Destination==point && Team.Accepted.Kind==Intent.Move) Team.Destination=near;
+                if (ordered) Team.Destination=near;
+                if (ordered && (near-Asked).sqrMagnitude>6.25f) ShutOut(map.Routes,near);
                 destination = near;
             }
             FitHull(map.Routes);
@@ -773,6 +796,33 @@ namespace Siltline
             Team.Heading=place.heading;
         }
 
+        // Which layout of the ground shut a driver out of the place he was given, or -1.
+        int wayShut=-1;
+
+        void ShutOut(Routes nav,Vector2 end)
+        {
+            wayShut=nav.RevisionOf(Team.Stats.Travel);
+            if (Team.Leader!=this || Team.Reply is not (OrderReply.Acknowledged or OrderReply.Short)) return;
+            float by=(Asked-end).magnitude;
+            Team.RespondShort(by,$"Stopping {by:F0} m short: no way through");
+            Team.NextReport=nav.Tick;
+        }
+
+        // The ground has changed since he was shut out. With the way open again he drives on by himself.
+        bool WayOpens(Battlefield map)
+        {
+            var nav=map.Routes;
+            if (wayShut<0 || Duty!=Duty.Waiting || Stalled || wayShut==nav.RevisionOf(Team.Stats.Travel) || !nav.Spare ||
+                !HasTeamOrder || Team.Accepted.Kind!=Intent.Move || AtAsked) return false;
+            wayShut=nav.RevisionOf(Team.Stats.Travel);
+            if (!nav.Reachable(Position,Asked,Team.Stats.Travel)) return false;
+            Goal=Team.Destination=Asked;
+            if (!Route(map,Asked,Duty.Moving)) return false;
+            Team.Respond("Way open, moving on",OrderReply.Acknowledged);
+            Team.NextReport=nav.Tick;
+            return true;
+        }
+
         bool RouteFailed(Duty next)
         {
             steps.Clear();
@@ -791,7 +841,8 @@ namespace Siltline
             else if (!nav.Nearest(Position,Travel.Foot,out var start) ||
                 !nav.Nearest(point,Travel.Foot,out footEnd) || !nav.Reachable(start,footEnd,Travel.Foot))
             {
-                if (next==Duty.SeekingShelter || !nav.NearestReachable(Position,point,Travel.Foot,out footEnd))
+                bool ordered=next==Duty.Moving && point==Goal && Team.Accepted.Kind==Intent.Move;
+                if (next==Duty.SeekingShelter || !nav.NearestReachable(Position,point,Travel.Foot,out footEnd,ordered ? nav.WholeMap : 48))
                     return RouteFailed(next);
                 Short|=(footEnd-point).sqrMagnitude>6.25f;
                 destination=footEnd;
@@ -818,6 +869,7 @@ namespace Siltline
             steps.Add(Position);
             pendingOrder=LastOrder;
             pendingFoot=true;
+            pendingSince=nav.Tick;
             footDuty=next;
             nav.Enqueue(this,++footRequest,map);
             face=Vector2.zero;
@@ -946,7 +998,7 @@ namespace Siltline
             bool? found=nav.PlanRound(footStart,steps[last],mode,bypass,fire,Driver,queued);
             if (found!=true) return found;
             if (mode==Travel.Wheel && Vector2.Dot(footStart-Position,Driver?.TravelAxis ?? Facing)>.5f) bypass.Insert(0,footStart);
-            if (!nav.OpenSegment(Position,bypass[0],mode)) return false;
+            if (!nav.OpenSegment(Position,bypass[0],mode,tracked:Tracked)) return false;
             if (last+1<steps.Count) bypass.Add(steps[last+1]);
             // The way he has may lead round somebody who lies on this one.
             return Driver?.ShutByFallen(Position,bypass)!=true;
@@ -955,7 +1007,9 @@ namespace Siltline
         bool ResumeRound(Battlefield map)
         {
             // A detour to the destination must not replace the reverse leg out of fire.
-            if (!Mobile || !Walking || Turning || retracing || Driver?.ReverseStop!=null || Fears(destination) is not { } fire) return true;
+            if (!Mobile || !Walking || Fears(destination) is not { } fire) return true;
+            // His turn came while he was backing out. Nothing has been answered, so he asks again.
+            if (retracing || Driver?.ReverseStop!=null) { reckoned=Ride(); return true; }
             var nav=map.Routes;
             var mode=Team.Stats.Travel;
             var fit=nav.Fitting;
@@ -969,7 +1023,7 @@ namespace Siltline
                 if (Driver==null || fit.Revision!=nav.RevisionOf(mode) || Docking) return true;
                 if (!nav.Sweep(fit.Start,fit.Line,Routes.WreckSize(Team),new Laws.GroundPace(Hull,GroundLoad),fire,fit)) return false;
                 // He kept driving while we fitted the bends. Check the join and price it again from here.
-                if (!nav.OpenSegment(Position,fit.Line[0],mode) || Driver.ShutByFallen(Position,fit.Line)) return true;
+                if (!nav.OpenSegment(Position,fit.Line[0],mode,tracked:Tracked) || Driver.ShutByFallen(Position,fit.Line)) return true;
             }
             var path=fit?.Line ?? bypass;
             // Each change must earn back the extra walk spent going round fire. Braking loses
@@ -1296,7 +1350,7 @@ namespace Siltline
                 if (gun is { } at)
                 {
                     if (HoldHere || !down || (tick+other.ScanTurn)%14!=0 ||
-                        Team.Field.CoverBy(place,Team.Side,at.At,p=>!SeenFrom(at,p)) is not { } cover) return 1;
+                        Team.Field.CoverBy(place,Team.Side,at.At,HiddenFrom(at)) is not { } cover) return 1;
                     seconds=LiftTicks*Skirmish.Step+Vector2.Distance(place,cover)/(FreePace*CarryPace);
                 }
                 // Out of its sight only the way counts.
@@ -1327,6 +1381,10 @@ namespace Siltline
             return Mathf.Min(1,hits/saved);
         }
 
+        System.Predicate<Vector2> HiddenFrom((Vector2 At,float Eye) gun) => p=>!SeenFrom(gun,p);
+        System.Predicate<Vector2> CrawlCover(Battlefield map,(Vector2 At,float Eye) gun) =>
+            p=>!SeenFrom(gun,p) && map.Routes.OpenSegment(Position,p,Travel.Foot);
+
         // Whether somebody kneeling there would be in front of that gun. A low wall stops a rifle, not a cannon that looks over it.
         internal bool SeenFrom((Vector2 At,float Eye) gun,Vector2 at) =>
             Team.Field.ClearSight(gun.At,gun.Eye,at,Skirmish.BodyHeight(Team.Field,at,true,Stance.Crouch));
@@ -1334,7 +1392,7 @@ namespace Siltline
         // Where the last round at him came from, as long as he lies in front of it.
         internal (Vector2 At,float Eye)? UnseenGun() => shotTick>=0 && SeenFrom(shotFrom,Position) ? shotFrom : null;
 
-        KnownFire Known(Vector2 from,Vector2 to) => Team.Company?.Known?.For(Team.Stats,Team.Equipment,0,0,default,from,to,squad:Team);
+        internal KnownFire Known(Vector2 from,Vector2 to) => Team.Company?.Known?.For(Team.Stats,Team.Equipment,0,0,default,from,to,squad:Team);
 
         internal bool OnWayTo(Person other) => Inside!=other.Inside || !Inside && !Dragging && (other.Position-Position).sqrMagnitude>=AidReachSquared;
 
@@ -1375,7 +1433,7 @@ namespace Siltline
         bool FightsFirst(Person other,float walk,int tick) => !IsMedic && Ammo>0 && RecentReport(tick) is { ByEar:false } foe && foe.Stats.Human &&
             (foe.Position-Position).sqrMagnitude<Laws.Square((walk+Laws.AidSeconds(other.WoundSite,other.Health,false))*(foe.Stats.Speed+RunBonus));
 
-        // Lower is better. The fallen come first, then the walking wounded. A squad knows where its own men are, and
+        // Lower is better. The fallen come first, the bleeding ones before the rest, then the walking wounded. A squad knows where its own men are, and
         // whoever is in the same house as he is counts as one of them. Whoever looks around still checks sight before
         // committing. A fallen man in a house can also be pulled out through the door by one of his squad.
         internal float AidCost(Person other,float gap,int tick)
@@ -1383,6 +1441,7 @@ namespace Siltline
             if (other.Inside && !Inside) gap=(other.Entrance-Position).sqrMagnitude;
             bool own=other.Team==Team || LeftHull!=null && other.LeftHull==LeftHull || Inside && other.Inside, near=gap<AidReachSquared, down=other.Health==Condition.Unable;
             if (other.PairedForAid || other.Recovered || other.Scrapped || !other.Grounded || other.Team.Safe || !other.Team.Stats.Human ||
+                other.Inside && other.Health==Condition.Dead ||
                 (!other.Inside ? other.Building!=null && other.Mobile : Inside ? other.Building!=Building || !other.Staying :
                     !own || !down || other.Building.Contested) ||
                 AidDeferred(other,tick) || !near && (HoldHere || !own && HoldingStation)) return float.PositiveInfinity;
@@ -1397,7 +1456,7 @@ namespace Siltline
                 !IsMedic && (!own || OnMarch) || DressingWaits(other,tick) ||
                 other.Walking && (gap>16 || other.UnderFire(tick)))) return float.PositiveInfinity;
             float walk=TimeToAid(other,gap,out var start);
-            float cost=down ? Laws.RescueCost(other.AidDeadline-other.Bleeding,walk,IsMedic) : 512+walk;
+            float cost=!down ? 512+walk : other.Tied<1 ? Laws.RescueCost(other.AidLeft,walk,IsMedic) : 384+walk;
             if (float.IsInfinity(cost)) return cost;
             if (FightsFirst(other,walk,tick)) return float.PositiveInfinity;
             float risk=AidRisk(other,start,walk,tick);
@@ -1422,20 +1481,23 @@ namespace Siltline
         void CrawlAway(Battlefield map,int tick)
         {
             Velocity=default;
-            if (WoundSite==Laws.Wound.Junction || Unconscious || Inside || !Grounded || Duty==Duty.Evacuated || Helper?.Helping==true)
+            if (WoundSite==Laws.Wound.Junction || Unconscious || !Grounded || Duty==Duty.Evacuated || Helper?.Helping==true)
             {
                 crawlTo=null;
                 return;
             }
+            if (Inside) crawlTo=null;
             float pace=FreePace*CrawlPace*Laws.WoundedPace;
             if (crawlTo==null)
             {
                 if ((tick-Mathf.Max(InjuryTick,LastImpact))*Skirmish.Step<Laws.RefreshSeconds) return;
-                // Out of it and alone, he ties off the wound himself until somebody comes.
-                if (Crawled) Dress(this,tick);
-                if (!Downed || (tick+ScanTurn)%14!=0 ||
+                // Out of it and alone, he ties off the wound himself until somebody comes. Where he hasn't crawled he only stops
+                // the bleeding and lies there: whoever cleared the place doesn't find him behind them again.
+                if (Crawled && !Inside) Dress(this,tick);
+                else if (Tied<1) Tied+=Skirmish.Step/Laws.AidSeconds(WoundSite,Condition.Unable,false,true);
+                if (Inside || !Downed || (tick+ScanTurn)%14!=0 ||
                     (Known(Position,Position)?.Reaches(Position) ?? UnseenGun()) is not { } gun ||
-                    map.CoverBy(Position,Team.Side,gun.At,p=>!SeenFrom(gun,p) && map.Routes.OpenSegment(Position,p,Travel.Foot)) is not { } cover ||
+                    map.CoverBy(Position,Team.Side,gun.At,CrawlCover(map,gun)) is not { } cover ||
                     Vector2.Distance(Position,cover)>pace*Skirmish.Step*(Laws.LossTicks(WoundSite,Laws.UnresponsiveLoss)-Bleeding)) return;
                 crawlTo=cover;
             }
@@ -1538,7 +1600,7 @@ namespace Siltline
         }
 
         // He goes on bleeding on the way, so the way and the first pressure at its end have to fit into the blood he has left.
-        bool LastsTheWay() => patient.Health!=Condition.Unable || float.IsFinite(Laws.RescueCost(patient.AidDeadline-patient.Bleeding,
+        bool LastsTheWay() => patient.Health!=Condition.Unable || float.IsFinite(Laws.RescueCost(patient.AidLeft,
             LiftTicks*Skirmish.Step+(Walking ? Remaining()/(FreePace*CarryPace) : 0),IsMedic));
 
         bool StartCarry(Battlefield map,Vector2 point,int tick,bool drag,List<Vector2> refugePath=null)
@@ -2508,6 +2570,32 @@ namespace Siltline
             SideThreat=null;
             Reply=reply;
         }
+        // How far short the last such word put them.
+        internal float ShortBy;
+        internal void RespondShort(float by,string message)
+        {
+            ShortBy=by;
+            Respond(message,OrderReply.Short);
+        }
+        internal bool GoingIn
+        {
+            get
+            {
+                if (Accepted.Kind==Intent.Garrison && Garrison!=null)
+                    foreach (var p in People)
+                        if (p.Inside && p.HasTeamOrder && p.Building==Garrison) return true;
+                return false;
+            }
+        }
+        // Once they are clearly nearer than that, or men are in the house after all, it is no longer so. Trying again alone isn't enough.
+        internal void TakeBackShort(int tick)
+        {
+            if (Reply!=OrderReply.Short || !Leader.HasTeamOrder) return;
+            var wanted=Accepted.Kind==Intent.Move ? Leader.Asked : Leader.Goal;
+            if (!GoingIn && !(Leader.Walking && !Leader.OnLocalStep && (wanted-Position).magnitude<ShortBy-Skirmish.OpenInterval/2)) return;
+            Respond(Accepted.Task,OrderReply.Acknowledged);
+            NextReport=tick;
+        }
         public Vector2 Position => Leader.Position;
 
         // Keep the same tail guard through small changes in marching order.
@@ -2583,8 +2671,12 @@ namespace Siltline
         }
 
         // A stranger leaves a wounded man to his own squad when one of them is nearer and may go.
-        internal bool HasNearer(Person wounded,float cost,int tick) => System.Array.Exists(People,mate => mate!=wounded &&
-            mate.AvailableForAid(tick) && mate.AidCost(wounded,(wounded.Position-mate.Position).sqrMagnitude,tick)<=cost);
+        internal bool HasNearer(Person wounded,float cost,int tick)
+        {
+            foreach (var mate in People)
+                if (mate!=wounded && mate.AvailableForAid(tick) && mate.AidCost(wounded,(wounded.Position-mate.Position).sqrMagnitude,tick)<=cost) return true;
+            return false;
+        }
 
         // Where the fire came from that one of them was hit in. Until he has been seen to, whoever has nothing else to do watches
         // that way from cover.
@@ -2596,7 +2688,9 @@ namespace Siltline
             foreach (var p in People) if (p.LastFire.At>last.At) last=p.LastFire;
             bool fight=last.At>tick-CommandPost.FightQuiet;
             // An attack comes first. And once the fight is over they keep down only while somebody is with him, not for one nobody can get to.
-            if (ForcedTarget.HasValue || SuppressArea.HasValue || Fetch==null && !System.Array.Exists(People,p=>p.Helper!=null || fight && p.Health==Condition.Unable))
+            bool tended=false;
+            foreach (var p in People) tended|=p.Helper!=null || fight && p.Health==Condition.Unable;
+            if (ForcedTarget.HasValue || SuppressArea.HasValue || Fetch==null && !tended)
             {
                 Guard=null;
                 return;
@@ -2611,12 +2705,19 @@ namespace Siltline
         int fetchOrder;
         Condition fetchState;
         internal void GoFetch(Person wounded,int serial) => (Fetch,fetchOrder,fetchState)=(wounded,serial,wounded?.Health ?? default);
+        // The order that walked them to him, and what it broke off.
+        internal int FetchWalk;
+        internal PassengerDeparture FetchBack;
 
         // The one who is done with him soonest goes, as soon as he could call to him or the squad has got as near as it is to. The rest stay and
         // cover. If he is stopped, he or another one goes again.
         void SendOne(int tick)
         {
-            if (Fetch==null) return;
+            if (Fetch==null)
+            {
+                if (FetchBack!=null && !System.Array.Exists(People,static p=>p.HasPatient)) Field.Routes.Game.GoBack(this);
+                return;
+            }
             // Once he is better than he was, they see to him like to anybody else.
             if (Fetch.Health is not (Condition.Unable or Condition.Injured) || Fetch.Health<fetchState ||
                 Fetch.Team.Safe || Fetch.Recovered || Fetch.Aboard)
@@ -2656,7 +2757,8 @@ namespace Siltline
             StandGuard(tick);
             Person helper=null, wounded=null;
             float best=float.PositiveInfinity;
-            bool hit=System.Array.Exists(People,p=>p.InjuryTick>=tick-1);
+            bool hit=false;
+            foreach (var p in People) hit|=p.InjuryTick>=tick-1;
             foreach (var p in People)
             {
                 if (p.Health is not (Condition.Unable or Condition.Injured)) continue;
@@ -2692,12 +2794,19 @@ namespace Siltline
         (Person Escort, Person Companion, Vector2 Stride) escortStride;
         [LanLocal("Pace of the slowest marcher this step.")]
         float marchLimit=float.PositiveInfinity;
+        // The squad stands by for a man who catches his breath. On a run only the one man with him does.
+        [LanLocal("Who waits for whom is worked out again before anyone steps.")]
+        internal bool RestHalt;
+        [LanLocal("Who waits for whom is worked out again before anyone steps.")]
+        internal Person RestMate;
 
         // Snapshot before anybody steps. In quiet the slowest stride sets the
         // pace. On contact only the nearest fit partner stays alongside.
         internal void PaceEscort(Routes nav,int tick)
         {
             escortStride=default;
+            RestHalt=false;
+            RestMate=null;
             marchLimit=GroupLimit;
             if (MarchOrder!=LastOrder || Work!=null || Garrison!=null) return;
             bool wounded=false, contact=Overwatch;
@@ -2709,11 +2818,11 @@ namespace Siltline
             if (!wounded) return;
 
             float best=float.PositiveInfinity;
-            Person escort=null, companion=null;
+            Person escort=null, companion=null, spent=null;
             foreach (var slow in People)
             {
                 // A wounded marcher catching his breath has no stride until he can set off again.
-                if (!contact && slow.Health==Condition.Injured && slow.MarchPaused) marchLimit=0;
+                if (!contact && slow.Health==Condition.Injured && slow.MarchPaused) spent=slow;
                 if (!slow.InFile(tick)) continue;
                 if (!contact) marchLimit=Mathf.Min(marchLimit,slow.Stride(nav,tick));
                 if (slow.Health!=Condition.Injured || !CanPair(slow)) continue;
@@ -2728,6 +2837,16 @@ namespace Siltline
                     best=cost;
                     (escort,companion)=(peer,slow);
                 }
+            }
+            if (spent!=null)
+            {
+                // Told to run, the fit get on and only the nearest of them stays with him.
+                if (RunOrder!=LastOrder) (RestHalt,marchLimit)=(true,0);
+                else
+                    foreach (var p in People)
+                        if (p.Health==Condition.Fit && p.InFile(tick) &&
+                            (RestMate==null || (p.Position-spent.Position).sqrMagnitude<(RestMate.Position-spent.Position).sqrMagnitude))
+                            RestMate=p;
             }
             if (escort==null || escort.InPassage || companion.InPassage) return;
             Vector2 gapToMan=escort.Position-companion.Position;
@@ -2769,7 +2888,7 @@ namespace Siltline
 
         internal Section(int id, int side, Profile stats, string call, Vector2 at, int party,
                          Battlefield map, int firstKey, Production order=null, Faction faction=Faction.Union, int tick=0,
-                         int matchSeed=0,Vector2 yardFront=default)
+                         int matchSeed=0,Vector2 yardFront=default,string name=null)
         {
             Id = id;
             // Give opposing squads the same turns regardless of creation order.
@@ -2808,7 +2927,7 @@ namespace Siltline
                 }
                 int key = firstKey+i;
                 var veteran=order is { Paid:true } && i<order.Staff ? order.Force.TakeCrew(key) : null;
-                People[i] = new Person(Stats.Human ? veteran?.Name ?? Surname(faction,ScanStart+i) : call,this,point,key,i);
+                People[i] = new Person(Stats.Human ? veteran?.Name ?? name ?? Surname(faction,ScanStart+i) : call,this,point,key,i);
                 if (veteran!=null) People[i].Experience=veteran.Experience;
                 if (order!=null) People[i].Facing=Heading=order.Front;
                 if (yardFront!=default) People[i].PreviousFacing=People[i].Facing=yardFront;

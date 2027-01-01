@@ -13,7 +13,7 @@ namespace Siltline
         int flightCount;
         FlightChoice landing;
 
-        // One helicopter that would only fly there. It keeps the ordinary marks of a move.
+        // Helicopters that would only fly there, told by the one that answers. It keeps the ordinary marks of a move.
         FlightChoice outlook;
         readonly List<(string text,Color32 tint)> flightNotes=new(3);
 
@@ -21,7 +21,7 @@ namespace Siltline
         {
             if (!play.TryFlight(out var choice)) return;
             if (choice.Act!=FlightAct.Move || choice.Refusal!=null) landing=choice;
-            else if (play.Selection.Count==1) outlook=choice;
+            else if (play.Flying) outlook=choice;
         }
 
         // The sign of the button that gives the order.

@@ -53,6 +53,14 @@ namespace Siltline
             return true;
         }
 
+        // The battle where this replay stands, ready to be fought on.
+        internal BattleResume Branch(Vector2 focus,float span,float bearing)
+        {
+            var branch=orders.Branch(focus,span,bearing);
+            branch.War=saved.War;
+            return branch;
+        }
+
         internal bool Advance(int ticks)
         {
             if (Finished) return true;
@@ -117,6 +125,20 @@ namespace Siltline
             hud.ResetMenuFocus();
         }
 
+        // Any moment of a finished solo battle can be taken over while somebody there can still fight. A Short War
+        // battle has had its say in the war.
+        internal bool WarReplay => recorded?.War is { Solo:false };
+        internal bool CanFight => OnCourse && !Seeking && !Filming && !Lan.Active && !WarReplay &&
+            Game.Winner==0 && !Game.Own.Beaten;
+
+        // The finished battle, its result and the saves stay as they are.
+        void FightFromHere()
+        {
+            if (!CanFight) return;
+            soloPaused=true;
+            Resume(showing.Branch(Rig.Focus,Rig.Span,Rig.Bearing));
+        }
+
         void SwitchView()
         {
             bothSides=!bothSides;
@@ -143,7 +165,8 @@ namespace Siltline
 
         void WatchTurn(int which)
         {
-            if (which>=0)
+            if (which==BattleReport.ByFight && Report.Fight is { } fight) BeforeEvent(fight.tick,fight.dearest.At);
+            else if (which>=0)
             {
                 var change=Report.Handovers[which];
                 BeforeEvent(change.Tick,change.At);
@@ -275,7 +298,9 @@ namespace Siltline
             Review=null;
             showing=null;
             foreach (var frame in BuildBattle(recorded.Rules,null,rebuilt:result.Match)) yield return frame;
-            if (opening) { Conclude(); yield break; }
+            // A battle opened from the title was decided long ago: its page is not held back.
+            if (opening) { Conclude(); holdLeft=0; yield break; }
+            if (film?.Record is {} fought) Game.BattleEvents.NameAfter(fought.BattleEvents);
             SetRoot(Panel.Report);
             // BuildBattle has removed the old view, audio and report listeners.
             if (previous!=null)

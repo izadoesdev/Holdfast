@@ -90,7 +90,7 @@ namespace Siltline
             }
             internal override bool Launcher(Vale layout) => Carrier(layout);
             internal override Vector2? Approach(Skirmish game,int side) =>
-                game.Rules.OpeningCarrier(game.Map.Layout) ? game.Map.Layout.Middle : null;
+                game.Rules.OpeningCarrier(game.Map.Layout,side) ? game.Map.Layout.Middle : null;
 
             // Both armies' squads sit in their vehicles when the battle opens, one in the carrier and one on the truck. A
             // player finds them on the road to the town halfway, where each army gets out on its own side. A computer
@@ -99,7 +99,7 @@ namespace Siltline
             {
                 foreach (var f in game.sides)
                 {
-                    if (Approach(game,f.Side) is not Vector2 town) return;
+                    if (Approach(game,f.Side) is not Vector2 town) continue;
                     var routes=game.Map.Routes;
                     var way=new Passage(routes,f.Yard,town);
                     var desk=game.Desk(f.Side);
@@ -129,9 +129,11 @@ namespace Siltline
                 "Take the enemy HQ and keep yours.";
             internal override string Detail(in MatchRules rules,int side,Vale layout) =>
                 $"With a forward base you have {TimeLabel.Seconds(Force.RallySeconds)} to retake your HQ.";
-            internal override string OpeningReport(in MatchRules rules,int side,Vale layout) => rules.OpeningCarrier(layout) ?
-                "Your squads are riding to the town halfway. The enemy is on his way there too. An AT team stays at your HQ."+
-                " The third truck pays for a tank. Cancel the tank if you want something else." : base.OpeningReport(rules,side,layout);
+            internal override string OpeningReport(in MatchRules rules,int side,Vale layout) => rules.OpeningCarrier(layout,side) ?
+                "Your squads are riding to the town halfway."+
+                (rules.OpeningCarrier(layout,-side) ? " The enemy is on his way there too." : "")+
+                " An AT team stays at your HQ. The third truck pays for a tank. Cancel the tank if you want something else." :
+                base.OpeningReport(rules,side,layout);
             internal override string FirstOrder(int side,Vale layout) => "Right-click an enemy base with a combat squad.";
             internal override string Tip(int side) =>
                 $"Combat squads take an undefended base in {TimeLabel.Seconds(Site.CaptureSeconds)}.";
@@ -139,6 +141,7 @@ namespace Siltline
             internal override Ending Settle(Skirmish game) =>
                 game.Won(game.LastCommand(),Ending.BasesTaken,Ending.BasesLost);
 
+            internal override bool TurnsOnFight => true;
             internal override string ScoreName => "Bases left";
             internal override int? Score(Skirmish game,int side) => game.Of(side).Bases;
             // A headquarters lies outside the towns, so it is the nearest one.
@@ -227,7 +230,8 @@ namespace Siltline
                 desk.Discount(gone,Ticks);
                 CeaseFire(other.Side);
                 desk.LogAt(Ticks,Hostile(other.Side,f.Side) ? DeskUpdate.EnemySurrender : DeskUpdate.HeadquartersLost,
-                    Rules.ArmyName(f.Side)+" has lost its HQ and is out of the battle",true,f.Yard);
+                    Rules.ArmyName(f.Side)+" has lost its HQ and is out of the battle",true,f.Yard,
+                    subject:Hostile(other.Side,f.Side) ? Rules.ArmyName(f.Side) : null);
             }
         }
     }

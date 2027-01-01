@@ -11,7 +11,7 @@ from mathutils import Vector
 from mathutils.geometry import normal
 from PIL import Image, ImageDraw
 
-from mesh import ROOT, blender, KIT, Atlas, Model, MODELS, UV_INSET, UV_SPAN, circle, paint, rotation
+from mesh import ROOT, blender, Atlas, Model, MODELS, UV_INSET, UV_SPAN, circle, paint, rotation
 
 SIDES = (-1, 1)
 # Enamel in sun, shade and road dust, then canvas.
@@ -627,8 +627,8 @@ class Card(namedtuple("Card","pitch turn shift front",defaults=({},{},True))):
     is seen from the front unless told otherwise."""
 
 
-class Row(namedtuple("Row","script gear parts seats points bed card loss atlas editor",
-                     defaults=("","TailLight",False,None,"",None,False))):
+class Row(namedtuple("Row","script gear parts seats points bed card loss atlas",
+                     defaults=("","TailLight",False,None,"",None))):
     """Everything a vehicle's Blender file must hold, and nothing else. `script` sculpts
     that file and `loss` breaks an aircraft. `gear` says what it stands on. `?` stands for L and R, `*4` for 0 to 3, `#12` for 00 to 11.
     Wheels, track links and arms are counted in the file."""
@@ -704,12 +704,6 @@ VEHICLES = {
     "FreeScoutDrone": Row("nazgul","air",QUADCOPTER,points=""),
     "FreeReaper": Row("shaheen","air","Gimbal Propeller",points=""),
 
-    # Retired from the game. The editor's checks still open them.
-    "FreeDistrictBus": Row("","wheels","",points="",atlas=KIT,editor=True),
-    "FreeLogger": Row("","wheels","",points="",atlas=FLEET,editor=True),
-    "FreeShunter": Row("","rail","",points="",atlas=KIT,editor=True),
-    "FreePassenger": Row("","rail","",points="",atlas=KIT,editor=True),
-    "FreeFreight": Row("","rail","",points="",atlas=KIT,editor=True),
 }
 
 
@@ -774,7 +768,6 @@ class Vehicle(FieldModel):
     def __init__(self, name):
         self.row = VEHICLES[name]
         super().__init__(name, self.row.atlas or Atlas("Finish"+name, {}))
-        self.editor_only = self.row.editor
 
     def assemble(self, material, group):
         master = self.name
@@ -784,8 +777,8 @@ class Vehicle(FieldModel):
         rig = source.collections[0]
         if not rig or rig.children:
             raise ValueError(f"{master}: expected a flat collection")
-        if self.atlas in (FLEET,KIT):
-            forbidden = (3,6,7,56) if self.atlas is FLEET else (0,8,40)
+        if self.atlas is FLEET:
+            forbidden = (3,6,7,56)
             for data in {o.data for o in rig.objects if o.type=="MESH"}:
                 uv = data.uv_layers["Paint"].data
                 coords = np.empty((len(uv),2),dtype=np.float32)
@@ -835,20 +828,12 @@ class Vehicle(FieldModel):
 
         row = self.row
         ground = row.gear!="air"
-        at = {tag:mesh(tag) for tag in ("",*("Detail",)*ground,*joints(row.parts),*("Breach","Debris")*(ground and not row.editor))}
+        at = {tag:mesh(tag) for tag in ("",*("Detail",)*ground,*joints(row.parts),*("Breach","Debris")*ground)}
         at |= {tag:take(prefix+tag,"EMPTY") for tag in (*("Seat"+seat for seat in joints(row.seats)),*joints(row.points))}
         if row.gear=="tracks":
             self.tracks(rig,mesh,marker,parts)
         elif row.gear=="rotor":
             self.rotors(at)
-        elif row.gear=="rail":
-            # Wagon axles are solid. The shunter has separate left and right wheels.
-            axles = [mesh(f"Wheel{i:02}") for i in range(1,5)]
-            for i,p in enumerate(axles):
-                if p.y<=0 or abs(p.x)>.001 or i and p.z<=axles[i-1].z:
-                    raise ValueError(f"{master}: invalid rail axle {i+1}")
-                if master=="FreeShunter" and (mesh(f"Wheel{i+5:02}")-p).length>.001:
-                    raise ValueError(f"{master}: split wheelset {i+1}")
         elif row.gear=="wheels":
             count = sum(name.startswith(prefix+"Wheel") for name in parts)
             if count not in (4,6,8):
@@ -963,12 +948,8 @@ class Vehicle(FieldModel):
         marker("TrackSpec", (pitch,radius,stroke))
 
 
-def aid():
-    return (Vehicle(name) for name,row in VEHICLES.items() if row.editor)
-
-
 def district():
-    return (Vehicle(name) for name,row in VEHICLES.items() if name.startswith("Free") and not row.editor)
+    return (Vehicle(name) for name,row in VEHICLES.items() if name.startswith("Free"))
 
 
 def models(rival=False):

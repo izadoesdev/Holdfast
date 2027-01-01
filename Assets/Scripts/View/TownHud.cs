@@ -58,10 +58,11 @@ namespace Siltline
             bool taking=claim!=null;
             var (side,held,need)=Race(town,intel,claim);
             if (side==0) return OwnerName(0);
-            if (!taking && town.Owner==side && held<need) return OwnerName(side);
+            if (!taking && town.Owner==side && held<need && (side!=play.ViewerAlliance || held==0)) return OwnerName(side);
             if (held>need) return Join(OwnerName(side)," · ",Number(held)," blocks");
             string who=side==play.ViewerAlliance && !Game.Rules.Pairs ? "You" : OwnerName(side);
             string line=Join(who," ",Pair(held,need),compact ? null : " blocks");
+            if (!compact && !taking && side==play.ViewerAlliance && held<need) line=Join(line," · ",town.SecondBlockReason(side));
             return taking ? Join(line," · ",TimeLabel.Seconds(claim.PhaseLeft)) : line;
         }
 
@@ -191,9 +192,10 @@ namespace Siltline
                 _ when play.View.Observe(town).Required(play.ViewerAlliance)==1=>"Hold one block to earn 1 point a second.",
                 _=>"Right-click to send squads in. Hold 2 blocks to earn 1 point a second."
             };
+            // What to do comes first, so a narrow view never loses it behind the rest.
             if (Game.Rules.Towns && Game.Relative(town.Owner)!=1 && TownVisibility(play.View.Observe(town),play.ViewerAlliance) is string sight)
-                tip=Join(sight," · ",tip);
-            if (TownSwing(town) is string swing) tip=Join(swing," · ",tip);
+                tip=Join(Unstopped(tip)," · ",sight);
+            if (TownSwing(town) is string swing) tip=Join(Unstopped(tip)," · ",swing);
             if (selectionInfo.HeldTown==town)
                 tip=Join(play.First.Call," holds ",selectionInfo.HeldStreet,Join(" · ",tip));
             if (town.Contested)
@@ -205,38 +207,9 @@ namespace Siltline
         string TownSwing(Town town)
         {
             if (!Game.Rules.Towns || Game.Relative(town.Owner)==1 || Game.TownWinner()!=0) return null;
-            int count=Game.Rules.TeamCount, mine=MatchRules.IndexOf(play.ViewerAlliance);
-            System.Span<int> rates=stackalloc int[count], scores=stackalloc int[count];
-            Game.TownForecast(rates,play.View.RevealEnemies);
-            // A pair keeps one score between them, under the first of the two.
-            for (int i=0;i<count;i++) scores[i]=MatchRules.SideAt(i) is var side && Game.Rules.Alliance(side)==side ? Game.Score(side) : -1;
-            if (town.Income!=0) --rates[MatchRules.IndexOf(town.Income)];
-            ++rates[mine];
-            var (ahead,seconds)=Swing(scores,rates,mine,Game.Rules.TownTarget);
+            var (ahead,seconds)=Game.TownSwing(town,play.ViewerAlliance,0,play.View.RevealEnemies);
             string take=Join("Take ",town.Name,": ");
             return Join(take,ahead ? seconds==0 ? "holds the lead" : "ahead in " : seconds==0 ? "not enough by itself" : "lead lasts ",seconds==0 ? null : TownTime(seconds));
-        }
-
-        // Seconds until the lead changes hands at these rates. Zero when it doesn't, or when a rival has won before that.
-        internal static (bool ahead,int seconds) Swing(System.ReadOnlySpan<int> scores,System.ReadOnlySpan<int> rates,int mine,int goal)
-        {
-            int pass=0, passed=int.MaxValue, beaten=int.MaxValue;
-            bool behind=false;
-            for (int i=0;i<scores.Length;i++)
-            {
-                if (i==mine) continue;
-                int gap=scores[i]-scores[mine], gain=rates[mine]-rates[i];
-                if (rates[i]>0) beaten=Mathf.Min(beaten,Mathf.Max(0,goal-scores[i]+rates[i]-1)/rates[i]);
-                if (gap>=0)
-                {
-                    behind=true;
-                    pass=gain>0 ? Mathf.Max(pass,gap/gain+1) : int.MaxValue;
-                    if (gain<=0) break;
-                }
-                else if (gain<0) passed=Mathf.Min(passed,(gap+gain+1)/gain); // Level is no longer ahead.
-            }
-            if (behind) return pass<=beaten && pass<passed ? (true,pass) : (false,0);
-            return passed==int.MaxValue ? (true,0) : (false,passed);
         }
 
         string TownTime(int seconds) => seconds<3600 ? Minutes(seconds) :
@@ -252,7 +225,7 @@ namespace Siltline
             }
             if (winner!=0)
                 return Join(Game.Relative(winner)==1 ? "You win in " : Join(OwnerName(winner)," wins in "),TownTime(seconds)," at this pace");
-            if (seconds>0) return "Nobody wins like this";
+            if (seconds>0) return "Hold the most towns to win";
             if (own==0 && other==0) return "Nobody holds a town yet";
             for (int i=0;i<Game.Towns.Count;i++)
                 if (play.View.Observe(Game.Towns[i]).Empty)
@@ -477,7 +450,7 @@ namespace Siltline
         {
             bool into=play.Aiming ? town.Contains(play.AimPoint) : play.Mode==Tool.Select &&
                 (hover==(Action.TownLabel,town.Index-Game.Rules.FirstTown) || !play.OverHud && town.Contains(play.WorldMouse));
-            return into && play.UnitsShort(town) is >0 and var need ? Phrase("Takes {0} units",need) : null;
+            return into && play.UnitsShort(town) is >0 and var need ? Phrase("Needs {0} units",need) : null;
         }
 
         // On the district map the exits are too close for separate street captions.

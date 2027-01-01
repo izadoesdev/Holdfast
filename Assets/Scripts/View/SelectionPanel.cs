@@ -168,12 +168,14 @@ namespace Siltline
             heading.height+=CallHeight;
             if (Hitbox(Grow(heading,4),person?Action.Frame:Action.ToggleUnit))
             {
-                string note=person?"Back to the selection":g.Stats.Human?FightingStrength(g):VehicleCondition(g);
+                string note=person?"Back to the selection":!g.Stats.Human?VehicleCondition(g):
+                    Join(FightingStrength(g),Game.ReplacementWaits(g) is { } waits?Join(" · ",waits):null);
                 SquadTip(card,g.Call,person?Shortcut(Action.Frame):"Details",TargetWords(Targets.Of(g.Stats,g.Equipment,g,Profile.Indirect(g.Role)?SelectedSupply(g).stock:-1)) ?? OrderInfo(g),note);
             }
             PanelTitle(UnitType(g),state,urgent,head);
             Text(name,head.x,head.yMax+CallHeight*.5f,Letters.Small,paper,max:head.width);
             TempoSign(g,new Vector2(heading.xMax-Cell(Signs.Small)*.5f,head.yMax+CallHeight*.5f));
+            NightSign(g,new Vector2(heading.xMax-Cell(Signs.Small)*1.5f,head.yMax+CallHeight*.5f));
             var body=PanelBody;
             if (g.Stats.Human) Members(body,g);
             else Vehicle(body,g);
@@ -245,13 +247,14 @@ namespace Siltline
             Gauge(row,word,value,share,tint);
         }
 
-        // A thin line, filled as far as the thing is whole.
-        void Line(float x,float y,float width,float share) => Line(new Rect(x,y-1,width,2),share);
+        // A thin line, filled as far as the thing is whole. A unit's turns white when it is hurt, as on its card.
+        static bool Hurt(Group g) => g.Wounded>0 || g.Dead>0 || g.Damaged;
+        void Line(float x,float y,float width,float share,bool hurt=false) => Line(new Rect(x,y-1,width,2),share,hurt);
 
-        void Line(Rect r,float share)
+        void Line(Rect r,float share,bool hurt=false)
         {
             Paint(r,rim);
-            if (share>0) Paint(new Rect(r.x,r.y,r.width*Mathf.Clamp01(share),r.height),friendlyMark);
+            if (share>0) Paint(new Rect(r.x,r.y,r.width*Mathf.Clamp01(share),r.height),hurt?white:friendlyMark);
         }
 
         void Members(Rect box,Group g)
@@ -287,7 +290,7 @@ namespace Siltline
                 if (Veteran(p)) Chevrons(new Vector2(bust.xMax-6,bust.y+4));
                 IssuedWeaponSign(g,i,new Vector2(cell.center.x,(line+cell.yMax)*.5f+1),Signs.Small,gone?Fade(tint,.4f):tint);
             }
-            if (!gone) Line(cell.x+3,line,cell.width-6,p.Condition switch { Condition.Unable=>.15f, Condition.Injured=>.5f, _=>1 });
+            if (!gone) Line(cell.x+3,line,cell.width-6,p.Condition switch { Condition.Unable=>.15f, Condition.Injured=>.5f, _=>1 },p.Condition is Condition.Unable or Condition.Injured);
             if (!hot || LowView) return;
             if (play.Prefs.Hints.Enabled) PersonHint(g,i,strip:true);
             else Tag(PersonName(p),new Vector2(cell.center.x,cell.y-26),white,Letters.Body);
@@ -319,7 +322,7 @@ namespace Siltline
             UnitPicture(g,Rect.MinMaxRect(frame.x+4,frame.y,frame.xMax-4,line-3));
             if (tracks[g.Id].Fault!=default) FaultMarks(g,frame.min+Vector2.one*Cell(Signs.Small)*.5f);
             if (VeteranLeader(g)) Chevrons(new Vector2(frame.xMax-10,frame.y+4));
-            Line(frame.x+4,line,frame.width-8,g.HasReports && g.Reports[0].At>=0 && g.Durability>0 ? HullShare(g) : 0);
+            Line(frame.x+4,line,frame.width-8,g.HasReports && g.Reports[0].At>=0 && g.Durability>0 ? HullShare(g) : 0,Hurt(g));
             VehicleWeapons(Rect.MinMaxRect(frame.xMax+4,box.y,box.xMax,box.yMax-2),g);
         }
 
@@ -351,8 +354,8 @@ namespace Siltline
                 x+=cell.width;
                 return cell;
             }
-            void Count(Rect cell,string count,bool low) => Text(count,cell.center.x,foot,Letters.Small,low?muted:white,align:Align.Center,max:cell.width);
-            void Mount(VehicleMount id,Rect cell)
+            void Count(Rect cell,string count) => Text(count,cell.center.x,foot,Letters.Small,white,align:Align.Center,max:cell.width);
+            void Mount(VehicleMount id,Rect cell,bool empty)
             {
                 bool held=Game.WeaponHeld(g,id);
                 bool hot=!LowView && play.Mode==Tool.Select && (held || Game.CanHoldWeapon(g,id)) &&
@@ -372,15 +375,15 @@ namespace Siltline
                     },held?" · Allow fire":" · Hold fire");
                 }
                 var frame=new Rect(cell.x+2,cell.y,cell.width-4,foot-Tall(Letters.Small)*.6f-cell.y);
-                WeaponSign(spec.Build,stationNames[(int)id],frame,held?muted:white);
+                WeaponSign(spec.Build,stationNames[(int)id],frame,held || empty?muted:white);
                 if (held) Sign("holdfire",frame.center,Signs.Small,white);
             }
             if (main)
             {
                 var cell=new Rect(x,area.y,wide,area.height);
                 x+=wide;
-                Mount(VehicleMount.Main,cell);
-                Count(cell,shells,rounds==0);
+                Mount(VehicleMount.Main,cell,rounds==0);
+                Count(cell,shells);
             }
             foreach (var weapon in new System.ReadOnlySpan<Weapon>(sideWeapons))
             {
@@ -389,15 +392,15 @@ namespace Siltline
                 var all=Next(mounts);
                 int index=0;
                 foreach (var mount in spec.Secondary)
-                    if (mount.Weapon==weapon) Mount(mount.Id,new Rect(all.x+index++*pitch,all.y,pitch,all.height));
-                Count(all,stock<0 ? "–" : Number(stock),stock==0);
+                    if (mount.Weapon==weapon) Mount(mount.Id,new Rect(all.x+index++*pitch,all.y,pitch,all.height),stock==0);
+                Count(all,stock<0 ? "–" : Number(stock));
             }
             if (spec.SmokeBanks>0)
             {
                 int left=SmokeLeft(g);
                 var cell=Next();
                 Sign("smoke",new Vector2(cell.center.x,(cell.y+foot-Tall(Letters.Small)*.6f)*.5f),Signs.Middle,left==0?muted:white);
-                Count(cell,left<0 ? "–" : Number(left),left==0);
+                Count(cell,left<0 ? "–" : Number(left));
                 if (cell.Contains(mouse)) hint="Smoke launchers left · Refills near supplies";
             }
             if (g.Stats.Helicopter)
@@ -405,7 +408,7 @@ namespace Siltline
                 int left=FlaresLeft(g);
                 var cell=Next();
                 Sign("burst",new Vector2(cell.center.x,(cell.y+foot-Tall(Letters.Small)*.6f)*.5f),Signs.Middle,left==0?muted:white);
-                Count(cell,left<0 ? "–" : Number(left),left==0);
+                Count(cell,left<0 ? "–" : Number(left));
                 if (cell.Contains(mouse)) hint=left<0 ? "No report" : left==0 ? "No flares · Rearm at a helipad" :
                     "Flare bursts left · The crew fires them by itself when it sees a missile launch";
             }
@@ -425,7 +428,7 @@ namespace Siltline
                 var cell=new Rect(row.x+column*width,row.y,width,row.height);
                 bool some=g.ReportedAt>=0 && count>0;
                 ProfileMark(model,"",new Rect(cell.center.x-sign,cell.center.y-sign*.5f,sign,sign),some?white:muted);
-                Text(g.ReportedAt<0?"–":Number(count),cell.center.x+Gap,cell.center.y,Letters.Body,some?white:muted);
+                Text(g.ReportedAt<0?"–":Number(count),cell.center.x+Gap,cell.center.y,Letters.Body,g.ReportedAt<0?muted:white);
                 if (cell.Contains(mouse)) hint=name;
             }
             Item(0,rockets,Profile.National("AntiArmorLight",army),Join(kit.LightLauncher.Name," · anti-tank rounds"));
@@ -472,7 +475,8 @@ namespace Siltline
             float sign=Cell(Signs.Small), words=Tall(Letters.Small)*1.3f, line=cell.yMax-sign-words-2;
             UnitPicture(g,Rect.MinMaxRect(cell.x,cell.y,cell.xMax,line-3));
             TempoSign(g,new Vector2(cell.xMax-sign*.5f,cell.y+sign*.5f));
-            Line(cell.x+3,line,cell.width-6,Health(g));
+            NightSign(g,new Vector2(cell.x+sign*.5f,cell.y+sign*.5f));
+            Line(cell.x+3,line,cell.width-6,Health(g),Hurt(g));
             UnitSign(g.Stats,new Vector2(cell.center.x,line+2+sign*.5f),Signs.Small,white);
             Text(g.Number,cell.center.x,cell.yMax-words*.5f,Letters.Small,white,align:Align.Center);
         }
@@ -483,7 +487,7 @@ namespace Siltline
         internal const int ArmyColumns=8;
         internal Vector2 ArmyPitch => new(Points(56,44),Points(44,35));
 
-        // Behind the units: the mark that finds the next one without orders, the groups the player has made, and the place to make one.
+        // Behind the units: the mark that finds the next waiting one, the groups the player has made, and the place to make one.
         internal int StripTail
         {
             get
@@ -546,13 +550,13 @@ namespace Siltline
 
         Rect ArmyPlace(Rect strip,int columns,int i) => new(strip.position+ArmyPitch*new Vector2(i%columns,i/columns),ArmyPitch-Vector2.one*4);
 
-        // How many stand without orders. A click goes to the next of them.
+        // How many wait. A click goes to the next of them.
         void WaitingTile(Rect cell)
         {
             int waiting=0;
             foreach (var g in rosterUnits) if (RosterWait(g).reason!=null) waiting++;
             if (waiting==0) return;
-            bool hot=Hitbox(cell,Action.NextWaiting,Phrase(waiting==1 ? "{0} unit without orders · Click to go there" : "{0} units without orders · Click for the next",waiting));
+            bool hot=Hitbox(cell,Action.NextWaiting,Phrase(waiting==1 ? "{0} unit waiting · Click to go there" : "{0} units waiting · Click for the next",waiting));
             Plate(cell,hot?smokeHot:smoke,rim);
             string count=Number(waiting);
             float wide=Length(count,Letters.Small)+2;
@@ -590,10 +594,11 @@ namespace Siltline
             // The number stands low, so that a mark has the corner above it.
             if (foot) Text(count,r.center.x+sign*.5f-wide*.5f+2,line-Tall(Letters.Small)*.7f,Letters.Small,white);
             if (hot && play.NumberSelects(g)) Text(g.Number,r.x+3,r.y+Tall(Letters.Small)*.6f,Letters.Small,muted);
+            else NightSign(g,new Vector2(r.x+Cell(Signs.Small)*.5f+2/Scale,r.y+Cell(Signs.Small)*.5f+2/Scale));
             if (RosterWait(g).blocked)
                 Sign("stuck",new Vector2(r.xMax-Cell(Signs.Small)*.5f,r.y+Cell(Signs.Small)*.5f),Signs.Small,white);
             else TempoSign(g,new Vector2(r.xMax-Cell(Signs.Small)*.5f-2/Scale,r.y+Cell(Signs.Small)*.5f+2/Scale));
-            Line(r.x+4,line,r.width-8,Health(g));
+            Line(r.x+4,line,r.width-8,Health(g),Hurt(g));
         }
 
         // How they go: what the player chose for them, or that they run or come up on somebody quietly by themselves.
@@ -602,6 +607,16 @@ namespace Siltline
             var tempo=Game.TempoOf(g);
             if (tempo==Tempo.Auto && Game.OwnStalk(g)!=Section.Stalking.None) tempo=Tempo.Quiet;
             if (tempo!=Tempo.Auto || Game.OwnGoing(g)==Going.Runs) Sign(tempo==Tempo.Quiet ? "quiet" : "run",at,Signs.Small,white);
+        }
+
+        // While the dark shortens sight: who has something to see through it with.
+        void NightSign(Group g,Vector2 at)
+        {
+            var aid=g.NightSight;
+            if (aid==NightAid.None || Game.Map.SightShare(Game.Ticks)>=1) return;
+            Sign("eye",at,Signs.Small,white);
+            var size=Vector2.one*Cell(Signs.Small);
+            if (new Rect(at-size*.5f,size).Contains(mouse)) hint=aid==NightAid.Thermal ? "Thermal sights · Sees in the dark" : "Night-vision goggles · Sees in the dark";
         }
 
         void UnitPicture(Group g,Rect box) => CardArt(box,g.Stats,false,g.Equipment);
@@ -625,6 +640,7 @@ namespace Siltline
                 if (action is Action.Withdraw or Action.FieldOrders || i==fixedOrders) Block(cell.x,cell.y+Gap,Hairline,cell.height-2*Gap,rim);
                 if (over && enabled) Plate(Grow(cell,-2),smokeHot,rim);
                 FlashKey(cell,action,id);
+                if (action==Action.FireAtWill && play.Selection.Exists(Cued)) Paint(Grow(cell,-2),Fade(white,.24f*Beat));
                 var tint=!enabled?Fade(plain,.4f):note!=null && !active?muted:active || over?white:plain;
                 OrderCell(cell,icon,worded ? OrderWord(action,id,active,width) : null,play.Prefs.Keys.Letter(action,key),tint,charges);
                 if (active) Underline(cell);

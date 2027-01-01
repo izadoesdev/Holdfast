@@ -39,8 +39,8 @@ namespace Siltline
         int[] nearby=new int[InitialObservers];
         // A moving squad marks whole tiles, including ground still watched by a
         // stationary neighbour. Cache both clear and blocked rays in tile order.
-        readonly (long eye,int tile,int blocker,ulong tested,ulong seen)[] rays=
-            new (long,int,int,ulong,ulong)[1<<15];
+        readonly (long eye,int tile,int blocker,ulong tested,ulong seen,ulong leafy)[] rays=
+            new (long,int,int,ulong,ulong,ulong)[1<<15];
         readonly int[] best; // Who saw most of each tile.
         readonly List<Structure>[] plots; // The city houses by tile, until somebody comes near.
         long sequence, until;
@@ -297,7 +297,7 @@ namespace Siltline
             ref readonly var eye=ref slot.Eye;
             ref var entry=ref rays[(observer*197+active)&(rays.Length-1)];
             if (entry.eye!=slot.Version || entry.tile!=active)
-                entry=(slot.Version,active,entry.blocker,0,0);
+                entry=(slot.Version,active,entry.blocker,0,0,0);
             // EyeZ is only sampled inside the map and is cleared on movement.
             if (!slot.EyeZ.HasValue && !map.Size.Inside(eye.At)) return 0;
             float start=slot.EyeZ??=map.SightBase(eye.At,null,hidden)+eye.EyeHeight;
@@ -320,6 +320,14 @@ namespace Siltline
                     hidden.Wall=default;
                     seen=outside ? eye.InSurvey(at) && map.SurveyGeometry(eye.At,start,at,ends[i],hidden) : eye.Sees(map,at,hidden);
                     if (hidden.Blocker!=0) entry.blocker=hidden.Blocker;
+                    if (outside && seen && hidden.Leaves.All>0)
+                    {
+                        float reach=eye.Reach(at);
+                        entry.leafy|=bit;
+                        seen=Battlefield.ThroughLeaves(hidden.Leaves,false,(at-eye.At).sqrMagnitude,ref reach);
+                        // No wall stopped it, so the cells beside this one ask for themselves.
+                        hidden.Wall=default;
+                    }
                     if (outside)
                     {
                         entry.tested|=bit;
@@ -330,7 +338,9 @@ namespace Siltline
                         over=Over;
                     }
                 }
-                if (seen && outside && slot.Smoky) seen=map.ClearSmoke(eye.At.World(start),at.World(End(at)),reach:eye.Reach(at));
+                // Smoke behind leaves has less reach to take, so the whole question is asked again.
+                if (seen && outside && slot.Smoky) seen=(entry.leafy&bit)!=0 ? eye.Sees(map,at,hidden) :
+                    map.ClearSmoke(eye.At.World(start),at.World(End(at)),reach:eye.Reach(at));
                 if (Verified>=0 && outside)
                 {
                     if (seen!=eye.Sees(map,at,hidden))

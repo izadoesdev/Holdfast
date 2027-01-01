@@ -342,7 +342,8 @@ namespace Siltline
         internal void ReserveStreet(Routes roads,int tick)
         {
             // An earlier request in this same round may have sent us to a shoulder.
-            if (YieldingTo!=null) return;
+            // The player goes in when he likes. The others see him in the street and wait.
+            if (YieldingTo!=null || vehicle is { Driving:true }) return;
             RoadUser blocker=null;
             foreach (var other in roads.Traffic)
             {

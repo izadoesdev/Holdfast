@@ -66,7 +66,7 @@ namespace Siltline
                     Commander.Habit.Nadir=>"Raids outposts.",
                     Commander.Habit.Vale=>"Favours the central crossing."
                 };
-                challenger=$"Facing {ai.Name}. {habit}";
+                challenger=Commander.Shows(ai.Style,game.Rules.Mode) ? $"Facing {ai.Name}. {habit}" : $"Facing {ai.Name}.";
                 break;
             }
         }

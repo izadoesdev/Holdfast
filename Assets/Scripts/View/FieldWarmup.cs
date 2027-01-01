@@ -25,8 +25,8 @@ namespace Siltline
     // After a shader or material change, trace again, merging the old list (-hitch-merge).
     //
     // What the list misses is caught twice. Look draws what stands in the battle, and every
-    // material there is, while the loading page still covers the screen. And the game writes
-    // down by name what it had to build (Learn), to build that ahead at the next start.
+    // material there is, while the loading page still covers the screen. And on a Mac the game
+    // writes down by name what it had to build (Learn), to build that ahead at the next start.
     // Headless runs and -no-warmup skip the graphics collection.
     [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     internal static class FieldWarmup
@@ -145,9 +145,9 @@ namespace Siltline
 #endif
 
         // Everything this player's battles ever had to build, by name: shader, subshader, pass and keywords, a line each,
-        // beside the settings. Unity records whole pipeline states only in development players and tells a release the
-        // names alone. A name holds for every version and driver, and after a new one is when it is needed most: only then
-        // has the system nothing kept. A name that no longer exists is passed over.
+        // beside the settings. Only a Mac reads it back, so only a Mac writes it. Unity records whole pipeline states only in
+        // development players and tells a release the names alone. A name holds for every version and driver, and after a new
+        // one is when it is needed most: only then has the system nothing kept. A name that no longer exists is passed over.
         const string Learned="Shaders.txt";
         static readonly HashSet<string> known=new();
 
@@ -158,12 +158,15 @@ namespace Siltline
             double ms=0;
 #if !UNITY_EDITOR
             uint built=VariantsUploadedToGpuLastFrame.count;
+#if UNITY_STANDALONE_OSX
             StringBuilder news=null;
+#endif
             for (uint i=0;i<built;++i)
             {
                 if (!VariantsUploadedToGpuLastFrame.TryGetUploadData(i,out var one)) continue;
                 ++count;
                 ms+=one.uploadTimeInMilliseconds;
+#if UNITY_STANDALONE_OSX
                 // The half that places the points names only the keywords it knows itself. The one that paints them names all.
                 if (!one.shader || (one.stages&ShaderStageFlags.Fragment)==0) continue;
                 var line=new StringBuilder(one.shader.name).Append('\t').Append(one.passIdentifier.SubshaderIndex).Append('\t')
@@ -171,11 +174,14 @@ namespace Siltline
                 for (int k=0;k<one.keywords.Length;++k) line.Append(k>0 ? " " : "").Append(one.keywords[k].name);
                 string name=line.ToString();
                 if (known.Add(name)) (news??=new()).Append(name).Append('\n');
+#endif
             }
+#if UNITY_STANDALONE_OSX
             // Written at once, so a game that is ended by force has learned it too. The picture that built it was slow anyway.
             if (news!=null && SavedOptions.File(Learned) is { } path)
                 try { System.IO.File.AppendAllText(path,news.ToString()); }
                 catch (System.Exception e) when (e is System.IO.IOException or System.UnauthorizedAccessException) { }
+#endif
 #endif
             return (count,ms);
         }

@@ -440,7 +440,8 @@ namespace Siltline
                 Dot(p,size+3,ink,true);
                 Dot(p,size,white,true);
             }
-            if (aircraft.HasValue) DroneBadge(aircraft.Value,bounds,map,g.Scouting ? paper : white,ground);
+            // The drone he looks through has no sign in its own picture.
+            if (aircraft.HasValue && (map || g.Id!=play.LensDrone)) DroneBadge(aircraft.Value,bounds,map,g.Scouting ? paper : white,ground);
         }
 
         Vector2? DroneFoot(Vector3 aircraft)
@@ -568,8 +569,13 @@ namespace Siltline
 
         // Use the last roll call for readiness, even when the target is live.
         // Another squad seeing it is not proof this weapon has a clear shot.
-        internal string FireStatus(Group g,int key,VehicleSpec enemy,Vector2 point,float flightHeight=0)
+        internal string FireStatus(Group g,int key,VehicleSpec enemy,Vector2 point,float flightHeight=0) =>
+            FireStatus(g,key,enemy,point,out _,flightHeight);
+
+        // Harmless: nothing this unit carries does anything to it, wherever it stands.
+        internal string FireStatus(Group g,int key,VehicleSpec enemy,Vector2 point,out bool harmless,float flightHeight=0)
         {
+            harmless=false;
             if (g.Reports.IsEmpty) return "No report yet";
             bool airborne=flightHeight>0;
             if (g.Stats.AirLauncher && !airborne && enemy?.Airframe.Radius>0)
@@ -619,6 +625,7 @@ namespace Siltline
                 if (report.Focused) break;
             }
             if (!equipped && stale) return "No report yet";
+            harmless=watch || !equipped;
             if (watch) return team.ForcedTarget?.Key==key ? "Watching · Can't hurt it" : "Can't hurt it · Will watch from cover";
             string reason=!equipped ? "No weapon that works against it" : !loaded ? "Out of ammo" :
                 !close ? "Out of range" : !ready ? "Pinned" : aim;

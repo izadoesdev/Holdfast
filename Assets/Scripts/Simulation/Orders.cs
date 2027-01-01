@@ -6,7 +6,7 @@ namespace Siltline
     internal enum MissingResource : byte { None, Supplies, Personnel }
 
     internal enum OrderPause : byte { None, UnderFire, Storm, Evading, Boarding, Target, Helping,
-        Rearming, EngineOut, NoHelipad, HelipadBusy, NoStores, AirDefence, ArmorAhead, Regrouping, Supplies, Minefield, Outgunned, Watched, Guiding, Together, WayHome, RoadClosed, Breaking, Visibility }
+        Rearming, EngineOut, NoHelipad, HelipadBusy, NoStores, AirDefence, ArmorAhead, Regrouping, Supplies, Minefield, Outgunned, Watched, Guiding, Together, WayHome, RoadClosed, Breaking, Visibility, VehicleBusy }
 
     internal static class OrderPauses
     {
@@ -32,10 +32,11 @@ namespace Siltline
             OrderPause.EngineOut => "Paused, engine needs repair",
             OrderPause.NoHelipad => "Paused, no helipad to rearm at",
             OrderPause.HelipadBusy => "Paused, helipad in use",
-            OrderPause.NoStores => "Paused, the helipad has no ammunition left",
+            OrderPause.NoStores => "Paused, the helipad has no fuel or ammunition left",
             OrderPause.Supplies => "Paused, waiting for supplies",
             OrderPause.AirDefence => "Paused, air defence at its post",
             OrderPause.WayHome => "Paused, enemy air defence on the way home",
+            OrderPause.VehicleBusy => "Paused, the vehicle is in action",
             _ => null
         };
     }
@@ -44,6 +45,8 @@ namespace Siltline
     {
         // The pause belongs to the accepted order. Its replacement carries no old reason to wait.
         internal OrderPause PausedFor => Accepted.Pause;
+        // Which way the order says to watch from the house they are in, or on their way to.
+        internal Vector2 Watches(Structure house) => Garrison==house ? Accepted.Toward : default;
         // On the run from a gun they can't hurt, or out of its sight.
         internal bool Hiding => PausedFor is OrderPause.Breaking or OrderPause.Outgunned;
         // Out of ammunition, behind the last cover before the house they are to take.
@@ -140,7 +143,7 @@ namespace Siltline
         // a vehicle can be told where to go from there, and nothing else.
         bool Able(Group g,bool allowDisabled=false,bool aboard=false) => UnitError(g,allowDisabled,aboard)==null;
 
-        string UnitError(Group g,bool allowDisabled=false,bool aboard=false)
+        internal string UnitError(Group g,bool allowDisabled=false,bool aboard=false)
         {
             if (Winner!=0) return "Battle ended";
             if (g==null || !g.Commandable || g.Party>=0) return "This unit can't take orders";
@@ -251,9 +254,31 @@ namespace Siltline
             foreach (var town in towns)
             {
                 int block=town.BlockAt(at);
-                if (block>=0) return publicOnly ? town.Name : town.Name+" / "+town.BlockName(block);
+                if (block<0) continue;
+                if (publicOnly) return town.Name;
+                // Cards ask for this every frame.
+                int key=town.Index*Town.BlockCount+block;
+                if (!streetPlaces.TryGetValue(key,out string words)) streetPlaces[key]=words=town.Name+" / "+town.BlockName(block);
+                return words;
             }
-            return publicOnly ? null : Map.Size.Grid(at);
+            return publicOnly ? null : OpenPlace(at);
+        }
+
+        // Open ground is told from the nearest town, and a deck out there as the bridge it is.
+        [LanLocal("Cached words for places")] readonly Dictionary<int,string> openPlaces=new(), streetPlaces=new();
+        internal bool FromTown(string place) => openPlaces.ContainsValue(place);
+        string OpenPlace(Vector2 at)
+        {
+            Town near=null;
+            float best=float.PositiveInfinity;
+            foreach (var town in towns)
+                if ((town.Center-at).sqrMagnitude<best) (near,best)=(town,(town.Center-at).sqrMagnitude);
+            if (near==null) return Map.Size.Grid(at);
+            bool deck=Map.Bridge(at);
+            int way=Group.Octant(at-near.Center), key=(near.Index*Group.Octants+way)*2+(deck?1:0);
+            if (!openPlaces.TryGetValue(key,out string words))
+                openPlaces[key]=words=(deck ? "bridge " : "")+Group.Compass[way]+" of "+near.Name;
+            return words;
         }
 
         // The nearest other street of the same town that isn't known to be held by this side's own people.
@@ -342,12 +367,49 @@ namespace Siltline
             var team=Team(squad);
             bool near=System.Array.Exists(team.People,p=>p!=wounded && p.Mobile && p.CanGoTo(wounded) && DistanceSquared(p.Position,wounded.Position)<=LocalReach*LocalReach);
             // On the march they stop for him. In a house, or on the way into one, the others stay at it.
-            if ((!near || team.Garrison==null && (squad.Pending || squad.EnRoute)) &&
-                MoveOrder(squad,near ? team.Position : wounded.StopShort(team.Position),!near,default,null) is string halted) return halted;
+            if (!near || team.Garrison==null && (squad.Pending || squad.EnRoute))
+            {
+                // Sent on to another while still on the way to one, they keep what the first walk broke off.
+                var back=squad.Issued==team.FetchWalk ? team.FetchBack : BrokenOff(squad,team);
+                if (MoveOrder(squad,near ? team.Position : wounded.StopShort(team.Position),!near,default,null) is string halted) return halted;
+                (team.FetchBack,team.FetchWalk)=(back,squad.Issued);
+            }
             team.GoFetch(wounded,squad.Issued);
             LeaveAssault(squad);
             ++sent;
             return null;
+        }
+
+        // The march, or the house they hold or are on their way into, that a walk to a wounded man takes them from.
+        PassengerDeparture BrokenOff(Group squad,Section team)
+        {
+            // Pulled out of a storm, they don't walk on into it by themselves with the attack called off.
+            if (squad.Order==Intent.Hold || squad.Assault is { } attack && (attack.Runners==squad || attack.Follower==squad)) return null;
+            if (squad.Order==Intent.Move && squad.Purpose!=MovePurpose.Board && (squad.Pending || squad.EnRoute))
+            {
+                var (run,arrival)=squad.PendingMove ?? default;
+                return new PassengerDeparture { Point=squad.Destination, Arrival=arrival, Run=run, Text=squad.Details.Task,
+                    Purpose=squad.Purpose, Escort=squad.Details.Escort, Entry=squad.Details.Entry };
+            }
+            var house=squad.Order==Intent.Garrison && squad.Details.Building is int id ? Map.Structures[id] : team.Garrison;
+            return house==null ? null : new PassengerDeparture { House=house, Purpose=squad.Purpose, Arrival=team.Watches(house) };
+        }
+
+        // Done with the wounded man, they take that up again. A newer order stands instead.
+        internal void GoBack(Section team)
+        {
+            var record=Desk(team.Side).Units[team.Id];
+            var back=team.FetchBack;
+            team.FetchBack=null;
+            if (record.Issued!=team.FetchWalk || UnitError(record)!=null) return;
+            if (back.House is { } house)
+            {
+                if (house.Holdable) HoldPosition(team,house,purpose:back.Purpose,toward:back.Arrival);
+                return;
+            }
+            Transmit(team,Intent.Move,back.Point,back.Text,run:back.Run,arrival:back.Arrival,purpose:back.Purpose,escort:back.Escort,
+                approach:(default,back.Entry,false));
+            record.PendingMove=(back.Run,back.Arrival);
         }
 
         // The one meant, or whoever of the squad needs help first.
@@ -356,7 +418,7 @@ namespace Siltline
             Person wounded=null;
             foreach (var p in Team(target).People)
                 if ((member<0 || p.Slot==member) && p.Health is Condition.Unable or Condition.Injured && p.Grounded && !p.Aboard && !p.Recovered && !p.Team.Safe &&
-                    (wounded==null || p.Health==Condition.Unable && (wounded.Health!=Condition.Unable || p.AidDeadline-p.Bleeding<wounded.AidDeadline-wounded.Bleeding)))
+                    (wounded==null || p.Health==Condition.Unable && (wounded.Health!=Condition.Unable || p.AidLeft<wounded.AidLeft)))
                     wounded=p;
             return wounded;
         }
@@ -519,11 +581,11 @@ namespace Siltline
             var goal=origin;
             float best=float.NegativeInfinity;
             bool checkedHome=false;
-            // Somewhere none of the known enemies sees a man on his feet comes first, near by or else farther back. After that
+            // Somewhere none of the known enemies sees a man on his feet, or the vehicle, comes first, near by or else farther back. After that
             // prefer a clear run, then a screened landing or another reachable street. Keep private hazards out of the shared navigation grid.
             bool hidden=false;
-            bool Unseen(Vector2 to) => human && enemies.TrueForAll(enemy=>!Map.ClearSight(enemy,Laws.StandingEye,to,Laws.StandingEye,smoke:false));
-            for (int far=32;far==32 || human && !hidden && far*far<homeDistance2;far+=30)
+            bool Unseen(Vector2 to) => enemies.TrueForAll(enemy=>!Map.ClearSight(enemy,Laws.StandingEye,to,g.Stats.Eye,smoke:false));
+            for (int far=32;far==32 || !hidden && far*far<homeDistance2;far+=30)
             for (int i=-2;i<=2;i++)
             {
                 var bearing=(away+cross*(i*.65f)).normalized;
@@ -562,7 +624,7 @@ namespace Siltline
             }
             if (goal==origin) return "No clear retreat route";
             // A vehicle backs its people up: it goes along and turns its front to the enemy.
-            if (!human) return MoveOrder(g,goal,false,-away,null);
+            if (!human) return MoveOrder(g,goal,true,-away,null);
             Transmit(team,Intent.Move,goal,"Break contact",run:true,purpose:MovePurpose.Withdraw);
             return null;
         }
@@ -709,7 +771,7 @@ namespace Siltline
                 return MoveOrder(g,Map.Size.Clamp(enemy.Position+from*(reach-6),g.Vehicle.Airframe.Length*.5f),false,-from,null,attack:true);
             }
 
-            if (FiringPosition(g,shooter,enemy,reach,out _) is not Vector2 spot) return "No reachable firing position";
+            if (FiringPosition(g,shooter,enemy,reach,out _,ordered:true) is not Vector2 spot) return "No reachable firing position";
             // One free shooter can step around a corner without dislodging the rest of the squad.
             if (g.Stats.Human && !team.AwaitingOrder(g) && shooter.CanTakePlace(Ticks) && NearPlace(team.Destination,spot) &&
                 (!shooter.Sheltered || shooter.CoveredHere(Map,spot,Ticks)) && Map.RoomFor(shooter,spot,reserved:true,ownOnly:true))
@@ -720,8 +782,8 @@ namespace Siltline
             return MoveOrder(g,spot,false,(enemy.Aperture-spot).normalized,null,attack:true);
         }
 
-        // Where they meant to fire from won't do any more: he has gone farther off or lain down since, too small to make out from
-        // there. The attack goes on. Whoever is only behind something for a moment will show himself again.
+        // Where they meant to fire from won't do any more: he has gone farther off, lain down or got behind leaves since, too small
+        // to make out from there. The attack goes on. Whoever is only behind something for a moment will show himself again.
         void CloseIn(Section s,Person enemy)
         {
             var g=Desk(s.Side).Units[s.Id];
@@ -743,7 +805,8 @@ namespace Siltline
                     return;
                 }
                 reaches|=p.WithinWeaponRange(enemy.Team.Vehicle,d,range*range) &&
-                    d<=Laws.Square(new Look(p,Ticks,at).Recognise(enemy,delta,d,Laws.Silhouette(enemy,Ticks),false));
+                    d<=Laws.Square(new Look(p,Ticks,at).Recognise(enemy,delta,d,Laws.Silhouette(enemy,Ticks),false)*
+                        Laws.LeafShare(p,at,enemy,Ticks));
             }
             var mark=s.ForcedTarget.Value;
             if (!reaches)
@@ -840,7 +903,8 @@ namespace Siltline
                 Look.ReportReach(eye.Radius,false,null,-1),out _,false,preview:true);
         }
 
-        Vector2? FiringPosition(Group g,Person shooter,Person enemy,float reach,out bool covered,bool watch=false,Routes.RingSearch scan=null)
+        Vector2? FiringPosition(Group g,Person shooter,Person enemy,float reach,out bool covered,bool watch=false,Routes.RingSearch scan=null,
+            bool ordered=false)
         {
             var from=Departure(g);
             var point=enemy.Aperture;
@@ -852,14 +916,15 @@ namespace Siltline
             var delta=point-from;
             float sight=new Look(shooter,Ticks,from).Recognise(enemy,delta,delta.sqrMagnitude,Laws.Silhouette(enemy,Ticks),false);
             SurveyForSuppression(g.Side);
-            return FiringPosition(g,shooter,from,enemy.Team.Vehicle,point,end,targetHeight,room,enemy.ReportedPost,reach,sight,out covered,watch,scan:scan);
+            return FiringPosition(g,shooter,from,enemy.Team.Vehicle,point,end,targetHeight,room,enemy.ReportedPost,reach,sight,out covered,watch,scan:scan,ordered:ordered);
         }
 
         [LanLocal("Independent sight lines in a vehicle search")] readonly List<Battlefield.SurveyMask> firingEyes=new();
         [LanLocal("Blocked firing places in the current batch")] bool[] masked=System.Array.Empty<bool>();
         [LanLocal("Places already refused in one search")] readonly HashSet<int> refusedPlaces=new();
         Vector2? FiringPosition(Group g,Person shooter,Vector2 from,VehicleSpec vehicle,Vector2 point,Vector3 end,float targetHeight,
-            Structure room,int post,float reach,float sight,out bool covered,bool watch,bool preview=false,Routes.RingSearch scan=null)
+            Structure room,int post,float reach,float sight,out bool covered,bool watch,bool preview=false,Routes.RingSearch scan=null,
+            bool ordered=false)
         {
             covered=false;
             var sent=shooter.Team.OrderedPlace;
@@ -952,22 +1017,26 @@ namespace Siltline
                 return Map.Routes.NearestReachable(from,edge,g.Stats.Travel,out var near,rings,
                     at=>scan.Within(at) && Clear(at),prepare:surveyBatch,scan:scan) ? near : null;
             }
-            if (!watch)
-                return !Open(edge,out var spot) ? null : g.Stats.Human ? Cover(spot,Battlefield.RefugeReach) ?? spot : spot;
-            // Who can't answer its gun looks for cover first, as far as anybody who gets out of its sight, and goes nearer
-            // only if nobody sees it from there.
-            for (float far=(point-edge).magnitude;far>0;far-=Town.SearchRadius)
+            // Leaves can hide him from everywhere out there, so an ordered attack goes nearer until somewhere has the view, in
+            // steps that leave no ground out. Who can't answer its gun looks for cover first, as far as anybody who gets out of
+            // its sight, and goes nearer only if nobody sees it from there.
+            const int around=48;
+            for (float far=(point-edge).magnitude;far>0;far-=watch ? Town.SearchRadius : around)
             {
                 edge=Vector2.MoveTowards(point,from,far);
-                var screen=Cover(edge,Town.SearchRadius);
-                covered=screen.HasValue;
-                if (covered) return screen;
-                if (Open(edge,out var bare)) return bare;
+                if (watch)
+                {
+                    var screen=Cover(edge,Town.SearchRadius);
+                    covered=screen.HasValue;
+                    if (covered) return screen;
+                }
+                if (Open(edge,out var spot)) return !watch && g.Stats.Human ? Cover(spot,Battlefield.RefugeReach) ?? spot : spot;
+                if (!watch && !ordered) break;
             }
             return null;
 
             bool Open(Vector2 round,out Vector2 place) =>
-                Map.Routes.NearestReachable(from,round,g.Stats.Travel,out place,accept:Clear);
+                Map.Routes.NearestReachable(from,round,g.Stats.Travel,out place,around,accept:Clear);
 
             Vector2? Cover(Vector2 round,int radius)
             {
@@ -1055,12 +1124,13 @@ namespace Siltline
         public static string RadioName(int tier) => tier == 0 ? "Voice" : tier == 1 ? "Buffered" : "Data link";
 
         internal void HoldPosition(Section s,Structure building,string reason=null,StaffRequest staffing=null,
-            Vector2 stepOff=default,Vector2 entry=default,bool covered=false,Sighting? quarry=null,MovePurpose purpose=MovePurpose.Other)
+            Vector2 stepOff=default,Vector2 entry=default,bool covered=false,Sighting? quarry=null,MovePurpose purpose=MovePurpose.Other,
+            Vector2 toward=default)
         {
             var site=building.Service;
             bool post=site is { Plan: { Ring:true }, Lost: false } && site.Side==s.Side;
             reason??=post ? "Post at "+site.Name : "Hold "+building.Name;
-            Transmit(s,Intent.Garrison,building.Door,reason,building:building,staffing:staffing,
+            Transmit(s,Intent.Garrison,building.Door,reason,building:building,arrival:toward,staffing:staffing,
                 purpose:purpose,approach:(stepOff,entry,covered),quarry:quarry);
             if (post && PlayerSide(s.Side) && staffing==null)
                 RefundTraining(RequestFor(CrewOf(building),s.Role));
@@ -1069,7 +1139,8 @@ namespace Siltline
         int IssueOrder(Section s,Intent intent,Vector2 at,string text,Tasking task,
             Structure building=null,Vector2[] posts=null,StaffRequest staffing=null,
             MovePurpose purpose=MovePurpose.Other,Assignment work=null,int escort=0,
-            (Vector2 stepOff,Vector2 entry,bool covered) approach=default,DeskUpdate kind=DeskUpdate.Order,Sighting? quarry=null,bool deploys=false)
+            (Vector2 stepOff,Vector2 entry,bool covered) approach=default,DeskUpdate kind=DeskUpdate.Order,Sighting? quarry=null,bool deploys=false,
+            bool waited=false)
         {
             var desk=Desk(s.Side);
             var record=desk.Units[s.Id];
@@ -1102,7 +1173,7 @@ namespace Siltline
                 TrenchPosts=posts, Building=keepsPost ? s.Accepted.Building : building?.Id
             },mission ? record.Position : at);
             desk.LogAt(Ticks,kind,$"{record.Call} / {text} / {record.Place}",mission,at,unit:record.Id);
-            desk.Net?.Order(record,Ticks,task);
+            desk.Net?.Order(record,Ticks,task,waited);
             return serial;
         }
 
@@ -1131,7 +1202,7 @@ namespace Siltline
             }
             StopWork(s);
             CancelWatch(s,keepFire:!s.FireEnds);
-            if (s.FireEnds && (record.Order==Intent.Mission && s.HoldFire || s.ForcedTarget.HasValue &&
+            if (s.FireEnds && (s.Lying || record.Order==Intent.Mission && s.HoldFire || s.ForcedTarget.HasValue &&
                 (record.Order is Intent.Mission or Intent.Work or Intent.Supply or Intent.SupplyWait || record.Purpose==MovePurpose.Withdraw)))
                 s.DirectFire(Ticks);
             s.FireEnds=false;
@@ -1144,7 +1215,7 @@ namespace Siltline
             return true;
         }
 
-        void Overhear(Section s,Vector2 at,int words)
+        void Overhear(Section s,Vector2 at,int words,string reason)
         {
             if (Planner(s.Company)==null || RadioOverride(s.Side,s.Position).HasValue) return;
             foreach (var f in sides)
@@ -1156,36 +1227,43 @@ namespace Siltline
                 if (place!=null)
                     for (int i=0;i<towns.Length;i++)
                         if (towns[i].Name==place || towns[i].Contains(at)) { town=towns[i]; break; }
+                // What he means by it, where the order says so.
+                string way=reason switch
+                {
+                    "Attack"=>" to attack ", "Secure town"=>" to take ", "Retake town"=>" to retake ", "Reinforce town"=>" to reinforce ",
+                    "Fall back"=>" back to ", "Flank"=>" round the flank towards ", _=>" towards "
+                };
                 string name=NamedCommander(s.Company).surname;
                 string lead=name==null ? "Overheard · " : place==null ? $"Overheard · {name} · " : $"{name} is sending ";
-                Desk(f.Side).Overheard(Ticks,lead+unit+(place==null ? " …" : " towards "+place),town,s.Side);
+                Desk(f.Side).Overheard(Ticks,lead+unit+(place==null ? " …" : way+place),town,s.Side);
             }
         }
 
         internal void Transmit(Section s, Intent intent, Vector2 at, string text, Structure building = null,
             bool run=false, Vector2 arrival=default,Vector2[] posts=null,StaffRequest staffing=null,
             MovePurpose purpose=MovePurpose.Other,bool finishCare=false,Assignment work=null,int escort=0,
-            (Vector2 stepOff,Vector2 entry,bool covered) approach=default,bool pickup=false,Sighting? quarry=null,bool told=false)
+            (Vector2 stepOff,Vector2 entry,bool covered) approach=default,bool pickup=false,Sighting? quarry=null,bool told=false,bool waited=false)
         {
             var network=RadioFor(s.Side);
             var record=Desk(s.Side).Units[s.Id];
             // Leave the pickup brake and any recovery move in force until the last reservation clears.
             if (!pickup && s.Stats.Seats>0)
             {
-                if (intent==Intent.Move && s.Departure==null && staffing==null && work==null && AwaitingPassengers(record))
+                if (intent==Intent.Move && s.Departure is null or { Standing:true } && staffing==null && work==null && AwaitingPassengers(record))
                 {
+                    ForgetDeparture(s);
                     s.Departure=new PassengerDeparture { Point=at, Arrival=arrival, Reverse=run, Text=text,
                         Purpose=purpose, Escort=escort, Entry=approach.entry };
                     return;
                 }
-                s.Departure=null;
+                ForgetDeparture(s);
             }
             if (intent==Intent.Move && posts==null && s.Stats.Human && building==null && staffing==null &&
                 purpose is MovePurpose.Direct or MovePurpose.Other or MovePurpose.DefendBase && escort==0 &&
                 approach==default && !finishCare && work==null && s.Drop==null)
             {
                 posts=NearbyPosts(record,at,out var host,issue:true);
-                if (host!=null) { HoldPosition(s,host,purpose:purpose==MovePurpose.DefendBase ? purpose : MovePurpose.Other); return; }
+                if (host!=null) { HoldPosition(s,host,purpose:purpose==MovePurpose.DefendBase ? purpose : MovePurpose.Other,toward:arrival.normalized); return; }
                 if (posts!=null) at=posts[0];
             }
             // A squad that waits to be picked up is on its way, not holding.
@@ -1196,7 +1274,7 @@ namespace Siltline
             };
             int serial=IssueOrder(s,intent,at,text,task,building,posts,staffing,purpose,work,escort,approach,quarry:quarry,
                 deploys:intent==Intent.Move && s.Stats.Human && posts==null && arrival==default &&
-                    purpose is MovePurpose.Direct or MovePurpose.Other or MovePurpose.Attack);
+                    purpose is MovePurpose.Direct or MovePurpose.Other or MovePurpose.Attack,waited:waited);
             var payload=new LanHash(RadioEvent.Order);
             payload.Add(serial); payload.Order(record.Details);
             payload.Add(at); payload.Add(arrival); payload.Add(run); payload.Add(finishCare);
@@ -1215,6 +1293,7 @@ namespace Siltline
                 // Heard aboard a vehicle, it waits there with the squad unless another order takes its place.
                 if ((s.Carrier!=null || s.Stats.Helicopter && LettingDown(s)) && ForDelivery(s,record,serial)) { network.Wait(s,payload,deliver); return; }
                 var before=s.Accepted;
+                var held=s.Garrison;
                 int was=s.LastOrder;
                 bool same=!finishCare && s.Carries(record.Details,at,arrival,run);
                 if (!ReceiveOrder(s,record,serial,network,building:building)) return;
@@ -1226,7 +1305,7 @@ namespace Siltline
                     network.Report(s,Supported(s));
                     return;
                 }
-                if (words>0) Overhear(s,at,words);
+                if (words>0) Overhear(s,at,words,text);
                 s.Work=work;
                 bool digs=work?.Type==Works.Trench && s.Stats.Human, fromPost=DigsFromPost(s,work);
                 if (digs) ShareOut(work);
@@ -1252,7 +1331,10 @@ namespace Siltline
                     s.Garrison=post;
                     s.Destination=post.Door;
                     s.Heading=Vector2.zero;
-                    if (!StaysBack(s.Leader) && !s.Leader.Hold(Map,post,serial))
+                    s.Accepted.Toward=arrival;
+                    // Whoever has a window there already picks anew when the order names another side.
+                    bool turned=arrival!=before.Toward;
+                    if (!StaysBack(s.Leader) && !s.Leader.Hold(Map,post,serial,turned))
                     {
                         s.Respond("There is no way to "+post.Name,OrderReply.Unreachable);
                         EndApproach(s);
@@ -1260,7 +1342,7 @@ namespace Siltline
                     else for (int i=0;i<s.People.Length;i++)
                     {
                         var person=s.People[i];
-                        if (person!=s.Leader) network.Local(person,i,serial,()=> { if (!StaysBack(person)) person.Hold(Map,post,serial); },post:post);
+                        if (person!=s.Leader) network.Local(person,i,serial,()=> { if (!StaysBack(person)) person.Hold(Map,post,serial,turned); },post:post);
                     }
                 }
                 else
@@ -1282,6 +1364,8 @@ namespace Siltline
                             if (member.Mobile && member.Inside && !member.Raiding && (member.Fighting || member.Building.SafePost(member.Post)))
                             { s.Garrison=member.Building; break; }
                     }
+                    // Halted or digging where they are, they go on watching the side they were told.
+                    if (s.Garrison!=null && s.Garrison==held) s.Accepted.Toward=before.Toward;
                     Vector2 heading = arrival!=Vector2.zero ? arrival : at-s.Position;
                     s.ArrivalOrder=arrival!=Vector2.zero ? serial : -1;
                     if (!arriving) s.Heading = arrival!=Vector2.zero ? arrival : posts is { Length:>0 } ? PostFront(record,posts[0]) :
@@ -1349,7 +1433,7 @@ namespace Siltline
                             if (person.Short && !unassigned)
                             {
                                 float gap = (person.Destination-(posts==null ? at : point)).magnitude;
-                                s.Respond($"Stopping {gap:F0} m short: no way through",OrderReply.Short);
+                                s.RespondShort(gap,$"Stopping {gap:F0} m short: no way through");
                             }
                         }
                         else network.Local(person,i,serial,()=>Accept(),point:reserve ? at : target);
@@ -1589,7 +1673,7 @@ namespace Siltline
             if (!shown.Contains(sought.unit)) sought=default;
             marching.Clear();
             foreach (var unit in shown) if (!FollowsNoRoad(unit,out bool covered)) marching.Add((unit,covered));
-            for (int work=LookForDoor() && LookForAid() ? WayWork : 0;work>0;)
+            for (int work=LookForPointed() && LookForAid() ? WayWork : 0;work>0;)
             {
                 int turn=-1;
                 for (int i=0;i<marching.Count;i++)
@@ -1609,12 +1693,14 @@ namespace Siltline
                 a.CourseRevision<0 != b.CourseRevision<0 ? a.CourseRevision<0 : a.CourseReview<b.CourseReview;
         }
 
-        // The way into the house under the pointer, for the squad that would go there: how long until its last man is inside, and
-        // which pieces of it the reported weapons see.
+        // The way the first of a selection would take to a house or to the ground ordered: how long until it is there, into a
+        // house until its last man is, and which pieces of it the reported weapons see.
         internal sealed class WayIn
         {
             internal Group Unit;
+            // Null on open ground.
             internal Structure House;
+            internal Vector2 To;
             internal readonly List<Vector2> Road=new();
             internal readonly List<(Vector2 from,Vector2 to)> UnderFire=new();
             // Negative until the way is known.
@@ -1625,69 +1711,93 @@ namespace Siltline
             internal Vector2 From;
             internal bool Begun;
         }
-        [LanLocal("The way to the house one player points at")] readonly WayIn entering=new();
-        [LanLocal("Search for the way to the house one player points at")] readonly List<Vector2> doorWay=new();
+        [LanLocal("The way one player points at")] readonly WayIn entering=new();
+        [LanLocal("Search for the way one player points at")] readonly List<Vector2> doorWay=new();
 
-        // Asked anew for every picture. Null when the pointer is on no house.
-        internal WayIn Entering(Group unit,Structure house)
+        // Asked anew for every picture. No unit where there is nothing to show.
+        internal WayIn Entering(Group unit,Structure house,Vector2 ground=default)
         {
-            if (entering.Unit!=unit || entering.House!=house)
+            var way=entering;
+            var to=house?.Door ?? ground;
+            if (way.Unit!=unit || way.House!=house)
             {
-                (entering.Unit,entering.House,entering.Seconds,entering.Begun)=(unit,house,-1,false);
-                entering.Road.Clear();
-                entering.UnderFire.Clear();
+                (way.Unit,way.House,way.To,way.Seconds,way.Review,way.Begun)=(unit,house,to,-1,0,false);
+                way.Road.Clear();
+                way.UnderFire.Clear();
             }
-            return entering;
+            // One search for each cell of the map of danger. The old way stays until the new one is found.
+            else if (!way.Begun && KnownFire.Cell(way.To)!=KnownFire.Cell(to))
+                (way.To,way.Review)=(to,0);
+            return way;
         }
 
         // The player waits for this one, so it comes before the other ways and gets four times their work. False while it goes on.
-        bool LookForDoor()
+        bool LookForPointed()
         {
             var way=entering;
-            if (way.Unit==null || !way.Begun && way.Seconds>=0 && way.Revision==Map.Routes.Revision && Ticks<way.Review) return true;
+            if (way.Unit==null || !way.Begun && way.Revision==Map.Routes.Revision && Ticks<way.Review) return true;
             var unit=way.Unit;
+            var stats=unit.Stats;
+            var hull=stats.VehicleFor(unit.Equipment);
             bool resume=way.Begun;
             sought=default;
             aiding.Begun=false;
             if (!resume)
             {
                 way.From=Departure(unit);
-                way.Fire=DrawnFire(unit.Side).For(unit.Stats,unit.Equipment,0,0,default,way.From,way.House.Door,unit:unit.Id,sneaks:Stealthy(unit));
+                var seen=unit.HasReports ? unit.Reports[0] : default;
+                way.Fire=DrawnFire(unit.Side).For(stats,unit.Equipment,seen.Injuries,seen.Crew.CabHits,default,way.From,way.To,
+                    unit:unit.Id,sneaks:Stealthy(unit));
             }
             int work=4*WayWork;
-            bool? found=Map.Routes.PlanShown(way.From,way.House.Door,Travel.Foot,doorWay,false,way.Fire,null,resume,ref work);
+            bool? found=Map.Routes.PlanShown(way.From,way.To,stats.Travel,doorWay,false,way.Fire,hull,resume,ref work);
             way.Begun=!found.HasValue;
             if (way.Begun) return false;
             (way.Revision,way.Review)=(Map.Routes.Revision,Ticks+Production.TicksPerSecond);
             way.Road.Clear();
             way.UnderFire.Clear();
             way.Seconds=-1;
-            if (found==false) return true;
+            if (found==false || doorWay.Count==0) return true;
+            // Over a low wall where the men would climb it.
+            var men=Team(unit);
+            if (stats.Human && men.Leader.CanClimb && way.Fire?.Quiet(way.From,doorWay[^1])!=false)
+                Map.Routes.Climbs(men.Leader,way.From,doorWay[^1],doorWay);
             way.Road.Add(way.From);
             way.Road.AddRange(doorWay);
+            var (length,first,last)=FireOn(way.From,doorWay,hull,way.Fire,way.UnderFire);
+            float wait=Siltline.Radio.OrderDelay(Of(unit.Side),unit.Position,unit)*Step;
+            if (hull!=null) { way.Seconds=wait+hull.DriveTime(length); return true; }
             // They run from the first piece under fire to the last, as Section.PlanDash has it.
-            // In level metres: up a bank or over rubble they are as slow as they will really be.
+            float dash=men.Tempo==Tempo.Fast ? length : first<0 ? 0 : last-first;
+            way.Seconds=wait+Laws.WalkTime(stats.Speed,length-dash,unit.Tired)+
+                Laws.WalkTime(men.Leader.ReliefPace(Condition.Fit,unit.Tired),dash,unit.Tired)+
+                (way.House==null ? 0 : Laws.DoorTime(unit.Present,2*way.House.DoorHalfWidth));
+            return true;
+        }
+
+        // Marks the pieces of a road that the reported weapons see, and says how long it is and where along it the first of them
+        // begins and the last ends. Level metres: up a bank or over rubble they are as slow as they will really be.
+        (float length,float first,float last) FireOn(Vector2 at,List<Vector2> road,VehicleSpec hull,KnownFire fire,
+            List<(Vector2 from,Vector2 to)> seen)
+        {
             float length=0, first=-1, last=0;
-            way.Fire?.Allow(-1);
-            for (int i=1;i<way.Road.Count;i++)
-                for (var at=way.Road[i-1];at!=way.Road[i];)
+            seen.Clear();
+            fire?.Allow(-1);
+            foreach (var corner in road)
+                while (at!=corner)
                 {
-                    var next=Vector2.MoveTowards(at,way.Road[i],LocalReach);
+                    var next=Vector2.MoveTowards(at,corner,LocalReach);
                     float start=length;
-                    length+=Map.Routes.Ride(at,next,null);
-                    if (way.Fire?.Quiet(at,next)==false)
+                    length+=Map.Routes.Ride(at,next,hull);
+                    if (fire?.Quiet(at,next)==false)
                     {
-                        way.UnderFire.Add((at,next));
+                        seen.Add((at,next));
                         if (first<0) first=start;
                         last=length;
                     }
                     at=next;
                 }
-            float dash=Team(unit).Tempo==Tempo.Fast ? length : first<0 ? 0 : last-first;
-            way.Seconds=Siltline.Radio.OrderDelay(Of(unit.Side),unit.Position,unit)*Step+Laws.WalkTime(unit.Stats.Speed,length-dash,unit.Tired)+
-                Laws.WalkTime(Team(unit).Leader.ReliefPace(Condition.Fit,unit.Tired),dash,unit.Tired)+
-                Laws.DoorTime(unit.Present,2*way.House.DoorHalfWidth);
-            return true;
+            return (length,first,last);
         }
 
         bool WayDue(Group record) => record.CourseRevision!=Map.Routes.Revision || Ticks>=record.CourseReview;
@@ -1773,7 +1883,7 @@ namespace Siltline
                 var from=record.Position;
                 for (int i=0;open && i<record.Course.Count;i++)
                 {
-                    open=Map.Routes.OpenSegment(from,record.Course[i],record.Stats.Travel);
+                    open=Map.Routes.OpenSegment(from,record.Course[i],record.Stats.Travel,tracked:hull?.Tracked==true);
                     from=record.Course[i];
                 }
                 sought.bare=!open;
@@ -1791,13 +1901,13 @@ namespace Siltline
                     open=!KnownFire.Worse(ref record.CourseCost,cost) && !straight;
                 }
                 work-=WayWork/16;
-                if (open) return Settle();
+                if (open) return Settle(covered);
                 if (record.Stats.Human && record.Purpose==MovePurpose.Direct && Map.CutWeight(record.Position)>0 &&
                     trenchPaths.RunnerPath(Map,record.Position,record.Destination,record.Course,out _,record.Side))
                 {
                     covered=true;
                     record.CourseCost=0;
-                    return Settle();
+                    return Settle(covered);
                 }
                 sought.wanted=true;
                 resume=false;
@@ -1811,10 +1921,13 @@ namespace Siltline
             }
             if (!found.HasValue) return false;
             record.CourseCost=0;
-            return Settle();
+            return Settle(covered);
 
-            bool Settle()
+            bool Settle(bool hidden)
             {
+                // A runner's trench hides him.
+                if (hidden) record.CourseFire.Clear();
+                else FireOn(record.Position,record.Course,hull,sought.fire,record.CourseFire);
                 sought=default;
                 record.CourseRevision=Map.Routes.Revision;
                 record.CourseReview=Ticks+Production.TicksPerSecond;
@@ -2697,14 +2810,14 @@ namespace Siltline
             if (job.RetryAt>Ticks) return RoadRefusal(job);
             if (AssignedExcavator(job) is Group g) return g.Role switch
             {
-                Role.Mole => g.WorkBlocked ? "Excavator blocked" : "Excavator en route",
+                Role.Mole => g.WorkBlocked ? "Digger blocked" : "Digger en route",
                 Role.Engineer => g.WorkBlocked ? "Engineers blocked" : "Engineers en route",
                 _ => g.WorkBlocked ? "Squad blocked" : "Squad en route"
             };
             if (job.Builders!=null) return "Next for "+job.Builders.Call;
             if (!job.Plan.Placeable && Manned(job)) return "Squad in combat";
-            return HasExcavator(Of(job.Side)) ? "Waiting for the excavator" : job.Plan.CanLead(Role.Line) ? "Needs a squad" :
-                job.Plan.CanLead(Role.Engineer) ? "Needs engineers" : "Recruit excavator";
+            return HasExcavator(Of(job.Side)) ? "Waiting for the digger" : job.Plan.CanLead(Role.Line) ? "Needs a squad" :
+                job.Plan.CanLead(Role.Engineer) ? "Needs engineers" : "Recruit digger";
         }
 
         // How far off the work a machine stands, and how far ahead of the face of a line. Helpers walk round the work, so the
@@ -2948,7 +3061,7 @@ namespace Siltline
             }
             // A new helper returns early in preview. Repeating a received order is still a successful no-op.
             if (sent) return preview ? AlreadyAssigned : null;
-            return refused ?? "Select available infantry or an excavator";
+            return refused ?? "Select available infantry or a digger";
         }
 
         // The excavator for a job: the one that has it, else the nearest, and a free one before one that is busy.
@@ -2998,7 +3111,7 @@ namespace Siltline
                 job.Type!=Works.Trench && AssignedExcavator(job) is { Stats:{ Human:true } })) return AlreadyAssigned;
             var (best,free,has)=Excavator(job);
             if (has) return AlreadyAssigned;
-            if (selected==null && !free) return "No excavator free";
+            if (selected==null && !free) return "No digger free";
             best=selected ?? best;
             // Check the road from the actual driver to the working face. Another crew can have a clear road.
             bool watched=job.RoadWatched;
@@ -3108,7 +3221,7 @@ namespace Siltline
                 if (Reposition(team,face,job)) return;
                 job.Tried.Clear();
                 EndApproach(team);
-                team.Respond(job.RoadWatched ? "Enemy watches the road" : "No clear excavator approach",OrderReply.Unreachable);
+                team.Respond(job.RoadWatched ? "Enemy watches the road" : "No clear digger approach",OrderReply.Unreachable);
                 job.RetryAt=Ticks+5*Production.TicksPerSecond;
                 team.NextReport=Ticks;
             }
@@ -3453,6 +3566,9 @@ namespace Siltline
                 team.NextReport=Ticks;
             }
             if (!completed && job.Laid>0) LayWall(job,job.Laid,true);
+            // Less than one whole piece has nothing to leave standing.
+            else if (!completed && job.Type is Works.Wire or Works.TankTraps && job.Metres>=Battlefield.SegmentLength(job.Type))
+                FenceLine(job,job.Metres);
             Map.Banks?.Settle(job);
             if (job.AccessFor!=null) job.AccessFor.Access=null;
             if (job.Access!=null) job.Access.AccessFor=null;
@@ -3501,7 +3617,7 @@ namespace Siltline
             return null;
         }
 
-        public void Cancel(Assignment job,bool notice=true)
+        public void Cancel(Assignment job,bool notice=true,string why=null)
         {
             if (job==null || !Rules.HasSide(job.Side)) return;
             var access=job.Access;
@@ -3511,7 +3627,12 @@ namespace Siltline
             var f = Of(job.Side);
             f.Supplies += refund;
             f.Personnel += staff;
-            if (notice) Desk(job.Side).Notice?.Invoke(job.Plan.Name+" cancelled"+(job.Funded ? $" / {refund} supplies, {staff} people returned" : ""));
+            if (!notice) return;
+            var desk=Desk(job.Side);
+            string words=job.Plan.Name+" cancelled"+(why==null ? "" : " / "+why)+(job.Funded ? $" / {refund} supplies, {staff} people returned" : "");
+            desk.Notice?.Invoke(words);
+            // The battle called it off, not the player: the line stays in the log with its place.
+            if (why!=null) desk.LogAt(Ticks,DeskUpdate.Interrupted,words,true,job.Start);
         }
 
         // Work pauses for what our people know: an armed enemy seen a moment ago who is probably still close enough to
@@ -3554,7 +3675,7 @@ namespace Siltline
                 if (lost)
                 {
                     Planner(f)?.AvoidPlot(w,Ticks);
-                    Cancel(w);
+                    Cancel(w,why:"building lost");
                     continue;
                 }
                 i++;
@@ -3743,7 +3864,9 @@ namespace Siltline
             if (!w.Line && ExistingFootprint(w)==null &&
                 Placement(f,w.Type,w.Start,w.Yaw,finishing:true,nest:w.Building)!=null)
             {
-                Cancel(w);
+                // Somebody else was first. All of it goes back.
+                w.Completed=0;
+                Cancel(w,why:"ground already built on");
                 Timings.Lap(Timings.Part.WorkFinish,finishingAt);
                 return;
             }

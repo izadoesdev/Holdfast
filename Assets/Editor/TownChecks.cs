@@ -19,7 +19,7 @@ namespace Siltline.Editor
             Require(layout.Id==Siltline.District.RedSalt && game.Map.Width==FieldSize.Standard.Width &&
                 game.Map.Height==FieldSize.Standard.Height,"wrong Red Salt survey");
             Opening(game);
-            EvenStart(game);
+            EvenStart(layout);
             EvenPlayers(layout.Id);
             // The two halves of the market are the same ground seen from either side.
             var middle=game.Map.Size.Center;
@@ -257,9 +257,10 @@ namespace Siltline.Editor
             Require(game.Towns.Count==5 && game.Towns[2].Name=="Union Square","wrong city objectives");
             Opening(game);
             OpeningGuard(layout);
-            EvenStart(game);
+            EvenStart(layout);
             BlockedColumn(game);
-            EvenLand(game);
+            // The mirrored map is compared for two players' armies, as the even start is.
+            EvenLand(new Skirmish(layout,new MatchRules(BattleMode.TownControl,versus:true),17));
             EvenPlayers(layout.Id);
             HomeGround(game);
             int tall=0,courts=0;
@@ -371,7 +372,8 @@ namespace Siltline.Editor
                     if (team.Stats.Excavates) Require(Vector2.Dot(team.Position-f.Yard,front)<=0,"excavator ahead of depot");
                     continue;
                 }
-                if (tight) continue;
+                // A computer's commander brings more squads than stand at a tailgate. His rifle squads board at once, as a player's do.
+                if (tight || team.Id>1 && game.Planner(f)!=null) continue;
                 var ride=team.Id==0 || team.Role==Role.AntiArmor ? carrier ?? truck : truck;
                 Require(game.TransportDoor(ride,team.Position,out var door) &&
                     Vector2.Distance(team.Position,door)<=2*Production.VehicleRadius &&
@@ -390,7 +392,7 @@ namespace Siltline.Editor
                 if (game.Rules.Mode==BattleMode.TownControl)
                 {
                     Column(game,f);
-                    if (game.Rules.OpeningLauncher(map.Layout))
+                    if (game.Planner(f)==null && game.Rules.OpeningLauncher(map.Layout,f.Side))
                         Require(teams.Single(s=>s.Role==Role.AntiArmor).People.Any(p=>p.Launcher && p.BlastAmmo>0),"the AT team opened without a loaded launcher");
                 }
                 if (escort)
@@ -460,8 +462,10 @@ namespace Siltline.Editor
         }
 
         // The armies open as mirror images, facing each other, with people and trucks that are alike.
-        static void EvenStart(Skirmish game)
+        // Two players' armies: a computer's commander brings support of his own.
+        static void EvenStart(Vale layout)
         {
+            var game=new Skirmish(layout,new MatchRules(BattleMode.TownControl,versus:true),17);
             var size=game.Map.Size;
             var front=(size.Center-game.Company.Yard).normalized;
             for (int i=0;i<game.Sections(1).Count;i++)
@@ -1493,12 +1497,88 @@ namespace Siltline.Editor
                     if (Leads(t)!=leads) change=t;
                     if (!leads && Won(t)) break;
                 }
-                var (ahead,seconds)=FieldHud.Swing(scores,rates,mine,goal);
+                var (ahead,seconds)=Town.Swing(scores,rates,mine,goal);
                 string state=$"{string.Join("/",scores)} at {string.Join("/",rates)} for side {mine}: {ahead} {seconds}, by counting {change}";
                 if (leads) Require(change==0 ? ahead && seconds==0 : !ahead && seconds==change,"the lead does not last as told, "+state);
                 else if (change>0) Require(ahead && seconds==change,"the lead comes at another time, "+state);
                 else Require(!ahead,"a lead is promised that never comes, "+state);
             }
+        }
+
+        // His shot into a hull is told with the plate and the metres, and the battle's end counts the sides and rears.
+        static void KillReports()
+        {
+            int flanked=0;
+            foreach (var (face,toward) in new[]{ ("front",Vector2.left),("right flank",Vector2.down),("rear",Vector2.right) })
+            {
+                var flat=Vale.Load(Siltline.District.RedSalt);
+                flat.props=Array.Empty<Vale.Prop>();
+                Array.Clear(flat.levels,0,flat.levels.Length);
+                var game=flat.Duel();
+                game.StageEncounter(0);
+                var at=game.Map.Size.Center;
+                var ours=game.StageCheck(1,Role.Tank,at+Vector2.left*120);
+                var theirs=game.StageCheck(-1,Role.Tank,at);
+                game.AdvanceTicks(3);
+                var hull=theirs.Leader;
+                hull.Facing=toward;
+                hull.Wound(true,game.Ticks+1,theirs.Durability,source:new HitSource(ours.Leader,Weapon.Cannon,
+                    ours.Position.World(game.Map.Elevation(ours.Position)+2),at.World(game.Map.Elevation(at)+1.5f)));
+                game.Tick();
+                var line=game.Headquarters.Log.Find(d => d.Kind==DeskUpdate.EnemyDestroyed);
+                Require(line.Text!=null && line.Cause?.Face==face && line.Text.EndsWith($"Cannon, {face}, 120 m"),$"a hit on the {face} was told as '{line.Text}'");
+                game.StageScores(game.Rules.TownTarget);
+                var e=game.BattleEvents.Single(b => b.Kind==BattleOutcome.VehicleDestroyed);
+                if (BattleReport.Deed(game,e) && e.Face!="front") ++flanked;
+                Require(e.Face==face,$"the history kept {e.Face} for {face}");
+            }
+            Require(flanked==2,$"{flanked} of the side and rear kills count");
+        }
+
+        // Enemy soldiers our own people saw brought down are told in one line. One nobody has in sight writes nothing.
+        static void DownTally()
+        {
+            foreach (bool seen in new[]{ true,false })
+            {
+                var flat=Vale.Load(Siltline.District.RedSalt);
+                flat.props=Array.Empty<Vale.Prop>();
+                Array.Clear(flat.levels,0,flat.levels.Length);
+                var game=flat.Duel();
+                game.StageEncounter(0);
+                var at=game.Map.Size.Center;
+                var ours=game.StageCheck(1,Role.Line,at+Vector2.left*(seen ? 60 : 30));
+                var theirs=game.StageCheck(-1,Role.Line,seen ? at : at+Vector2.right*900);
+                game.AdvanceTicks(3);
+                foreach (var man in theirs.People.Take(2)) man.Wound(true,game.Ticks+1,source:new HitSource(ours.Leader,BattleCause.Gunfire));
+                game.AdvanceTicks(40*Production.TicksPerSecond);
+                var lines=game.Headquarters.Log.FindAll(d => d.Kind==DeskUpdate.EnemyDown);
+                if (!seen) Require(lines.Count==0,"an unseen man was counted: "+string.Join(", ",lines.Select(d => d.Text)));
+                else Require(lines.Count>0 && lines[^1].Text.StartsWith(game.Groups[ours.Id].Call+" / ") && lines[^1].Text.EndsWith(" down"),
+                    "the fall of two men in sight went untold");
+            }
+        }
+
+        // Headquarters calls a change of who is on course to win once it has held, not who led first, and not twice.
+        static void CourseCalls(Vale vale)
+        {
+            var game=new Skirmish(vale,new MatchRules(BattleMode.TownControl,versus:true),17);
+            void Take(int side,int town)
+            {
+                for (int block=0;block<Town.FrontBlocks;block++)
+                    game.StageCheck(side,Role.Line,game.Towns[town].BlockCenter(block));
+                CheckStage.AdvanceWhileOpen(game,Town.Seconds+2);
+                Require(game.Towns[town].Owner==side,$"side {side} didn't take {game.Towns[town].Name}");
+            }
+            string Calls(int side) => string.Join(" | ",game.Desk(side).Log.FindAll(d => d.Kind==DeskUpdate.Course).Select(d => d.Text));
+            Take(-1,4);
+            CheckStage.AdvanceWhileOpen(game,40);
+            Require(Calls(1)=="" && Calls(-1)=="",$"the first lead was called as a turn: {Calls(1)} / {Calls(-1)}");
+            Take(1,0);
+            Take(1,1);
+            CheckStage.AdvanceWhileOpen(game,60);
+            var lost=game.Desk(-1).Log.FindAll(d => d.Kind==DeskUpdate.Course);
+            Require(lost.Count==1 && lost[0].Urgent && lost[0].Text.Contains(" wins in "),"the turn against him was told as "+Calls(-1));
+            Require(Calls(1).StartsWith("You win in "),"the turn for him was told as "+Calls(1));
         }
 
         static void LastTown(Vale vale)
@@ -1884,7 +1964,8 @@ namespace Siltline.Editor
         {
             var rules=new MatchRules(BattleMode.TownControl);
             var targets=new HashSet<int>();
-            for (int seed=1;seed<=12 && targets.Count<2;seed++)
+            // Only a commander with a gun to watch a flank has a second way to open, and not every one brings a gun.
+            for (int seed=1;seed<=24 && targets.Count<2;seed++)
             {
                 var game=new Skirmish(vale,rules,seed);
                 game.Tick();
@@ -2621,7 +2702,10 @@ namespace Siltline.Editor
         // A launcher team never stands in the open against a parked tank: it loses there from any side.
         static void HuntingGround(Vale vale,int seed)
         {
-            var game=new Skirmish(vale,new MatchRules(BattleMode.TownControl),seed);
+            // The computer takes over a standard opening. An army of a commander's own has other squads and errands,
+            // and the launcher team is then not always the one he sends.
+            var game=new Skirmish(vale,new MatchRules(BattleMode.TownControl,versus:true),seed);
+            game.Handover(-1);
             // The parked tank must be the only forward armour for the launcher team to hunt.
             game.StagePatrolsAtHome();
             while (game.Ticks<330*Production.TicksPerSecond) game.Tick();
@@ -2819,8 +2903,8 @@ namespace Siltline.Editor
             var f=game.Company;
             Require(game.Rules.FreeTowns && f.FreeTowns && game.Rival.Faction==Faction.Union &&
                 !game.Rival.FreeTowns,"Free Towns roster crossed to Thorn");
-            int openingAT=game.Rules.OpeningLauncher(vale) ? 1 : 0;
-            Require(game.OpeningCount==alder.OpeningCount && game.Rival.Count==alder.Rival.Count &&
+            int openingAT=game.Rules.OpeningLauncher(vale,1) ? 1 : 0;
+            Require(game.OpeningCount==alder.OpeningCount && game.Rival.Count==alder.Company.Count &&
                 f.Serials[(int)Role.Line]==2 && f.Serials[(int)Role.AntiArmor]==openingAT && f.Serials[(int)Role.Warden]==0,"Free Towns opening");
             foreach (var unit in game.Sections(1))
                 Require(f.Offers(unit.Stats) && unit.Role==alder.Sections(1)[unit.Id].Role,
@@ -3202,6 +3286,9 @@ namespace Siltline.Editor
             StreetMemory(vale);
             FriendlyTown(vale);
             LastTown(vale);
+            KillReports();
+            CourseCalls(vale);
+            DownTally();
             Swing();
             RopePresence();
             Flags(replay);

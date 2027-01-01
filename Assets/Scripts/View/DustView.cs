@@ -98,7 +98,7 @@ namespace Siltline
             }
             arrival=film.arrival-(film.held ? 0 : Time.time-film.at);
             float start=map.Layout.Land.Desert ? -Weather.Crossing(map.Layout) : 0;
-            return new Weather(map.Layout,Weather.DustAtStart,Mathf.FloorToInt((start-arrival)/Skirmish.Step));
+            return new Weather(map.Layout,Weather.Staged,Mathf.FloorToInt((start-arrival)/Skirmish.Step),storm:true);
         }
 
         static float Gust(float arrival,float past) =>
@@ -128,7 +128,7 @@ namespace Siltline
                 front=-arrival*Weather.Speed;
                 // From its first metre the wall is as thick as it gets. It clears everywhere alike.
                 behind=past<1.5f ? Laws.Extinction(worst??=staged==null ? map.WorstSight(game.Ticks) :
-                    new Weather(map.Layout,Weather.DustAtStart,Mathf.RoundToInt(.5f*crossing/Skirmish.Step)).Sight) : ahead;
+                    new Weather(map.Layout,Weather.Staged,Mathf.RoundToInt(.5f*crossing/Skirmish.Step),storm:true).Sight) : ahead;
                 // It comes out of the haze of the horizon a little before anybody reports it.
                 behind*=Mathf.Exp(-12*Mathf.InverseLerp(Weather.Warning+5,Sighted,arrival));
                 // The cold air that drives the dust runs out ahead of it. Smoke leans over long before the wall is there.

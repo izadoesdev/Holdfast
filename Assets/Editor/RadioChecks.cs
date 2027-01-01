@@ -135,6 +135,8 @@ namespace Siltline.Editor
                 Send(tank,town.Center);
                 Send(game.StageCheck(-1,Role.Tank,at),town.Center);
                 Hear("restored and repeats folded","armour towards "+town.Name);
+                game.Transmit(game.StageCheck(-1,Role.Tank,at),Intent.Move,town.Center,"Retake town",purpose:MovePurpose.Attack);
+                Hear("what he means by it","armour to retake "+town.Name);
                 foreach (int side in new[]{1,-1})
                 {
                     var carrier=game.StageCheck(side,game.Of(side).LightTransport,at);
@@ -196,9 +198,25 @@ namespace Siltline.Editor
                 Check(desk.Log.Count==start+2 && desk.Log[0].Text.EndsWith("Engine to the north"),
                     "a wavering sound repeated or a turn was missed");
                 Hear(4+CommandPost.FightQuiet,Vector2.up);
-                Check(desk.Log.Count==start+3 && desk.Contacts.Count==0 && calls==0 && tones==0 &&
+                Check(desk.Log.Count==start+3 && desk.Contacts.Count==0 && calls==0 && tones==2 &&
                     game.StateHash()==hash && game.LanFingerprint()==state,"a returning engine was lost or changed the battle or voice net");
             }
+        }
+
+        static void DroneFinds(Vale vale)
+        {
+            var game=new Skirmish(vale);
+            var desk=game.Headquarters;
+            var calls=new List<RadioCall>();
+            desk.Net.Sent+=calls.Add;
+            var scout=game.StageCheck(1,Role.Line,game.Map.Yard);
+            var tank=new Sighting(9000,1,scout.Call,scout.Position+Vector2.up*300,default,Role.Tank);
+            void Watch(int tick,bool news) => desk.Net.Found(desk.Units[scout.Id],tick,tank,news);
+            Watch(1,true);
+            Watch(2,true);
+            Watch(1+CommandPost.FightQuiet,false);
+            Check(calls.Count==1 && calls[0].Say==Say.Contact && calls[0].Armour && calls[0].Unit==scout.Id,
+                "a tank the drone found was not called exactly once");
         }
 
         static void LoadReports(Vale vale)
@@ -254,6 +272,7 @@ namespace Siltline.Editor
             Links(vale);
             Overheard(vale);
             EngineBearings(vale);
+            DroneFinds(vale);
             LoadReports(vale);
             Arcs();
             MissingCrew();
@@ -268,6 +287,7 @@ namespace Siltline.Editor
             Dispatches(flat.Map,Start(flat));
             DelayedContacts(flat.Map,Start(flat));
             Receiver();
+            EnemyVoices();
             SpeechMix();
             AfterLoss();
             Conversations();
@@ -292,6 +312,7 @@ namespace Siltline.Editor
                 WoundedSpeaker();
                 ShellWarning();
                 Contacts();
+                FireSide();
                 Signals();
                 FireReminder();
                 ArmourBreaksIn();
@@ -512,6 +533,16 @@ namespace Siltline.Editor
             net.Arrived(first,game.Ticks);
             headset.Listen(20);
             Check(headset.Heard().Select(t => t.Call.Say).SequenceEqual(new[]{Say.Ack,Say.InPosition}),"the player's own order went unanswered");
+            // A drive that waited for passengers is still the player's when it leaves, long after the click.
+            game.Tick();
+            headset.Listen(1);
+            net.Order(first,game.Ticks,Tasking.Move,waited:true);
+            net.Answer(first,game.Ticks,default);
+            headset.Listen(20);
+            net.Arrived(first,game.Ticks);
+            headset.Listen(20);
+            var heard=headset.Heard();
+            Check(heard.Select(t => t.Call.Say).SequenceEqual(new[]{Say.Ack,Say.InPosition}),"the drive that waited was answered with: "+Transcript(heard));
             game.Tick();
             headset.Voices.Ordered();
             net.Order(first,game.Ticks,Tasking.Move);
@@ -695,6 +726,53 @@ namespace Siltline.Editor
             var heard=headset.Heard();
             var driver=game.Teams(1).Select(t => t.Leader).Single(p => p.LeftHull==hull && p.CrewSeat==0);
             Check(heard.Count(t => t.Unit==driver.Team.Id && t.Wordings.Exists(line => line.StartsWith("ManDown")))==1,"the word about his mate: "+Transcript(heard));
+        }
+
+        // An enemy squad is heard shouting what just happened to it, only where one of ours could hear it, and seldom.
+        // Every army with voices of its own has a shout for each.
+        public static void EnemyVoices()
+        {
+            var game=Flat();
+            var at=Start(game);
+            var ours=game.StageCheck(1,Role.Line,at);
+            var near=game.StageCheck(-1,Role.Line,OpenGround(game,at+Vector2.right*30));
+            var far=game.StageCheck(-1,Role.Line,OpenGround(game,at+Vector2.right*90));
+            var shouts=new EnemyShouts(game,null);
+            float time=0;
+            (EnemyShouts.News news,Section team,Person man)? Listen(Vector2 focus,float after=0)
+            {
+                time+=after;
+                game.AdvanceTicks(5);
+                return shouts.Next(focus,time);
+            }
+            void Fall(Section team) => team.People.First(p => p.Mobile && p.Health==Condition.Fit).Wound(false,game.Ticks,1);
+            Check(Listen(near.Leader.Position)==null,"a squad shouted before anything happened to it");
+            Fall(far);
+            Check(Listen(far.Leader.Position)==null,"a shout was heard with none of ours in earshot of it");
+            Fall(near);
+            var heard=Listen(near.Leader.Position);
+            Check(heard is { news:EnemyShouts.News.ManDown } call && call.team==near && call.man.Mobile,"a casualty near our squad went unheard: "+heard);
+            Fall(near);
+            Check(Listen(near.Leader.Position,6)==null,"one squad shouted twice within twenty seconds");
+            Fall(near);
+            Check(Listen(at+Vector2.right*200,30)==null,"a camera out of earshot heard the shout");
+            Check(Listen(near.Leader.Position,30)==null,"an old casualty was shouted when the camera came back");
+            Person Well() => near.People.First(p => p.Mobile && p.Health==Condition.Fit);
+            Well().Health=Condition.Exhausted;
+            Check(Listen(near.Leader.Position,30)==null,"a tired man was shouted as a casualty");
+            Well().Health=Condition.Dead;
+            Check(Listen(near.Leader.Position,30) is { news:EnemyShouts.News.Killed },"a man killed outright was shouted as wounded, or not at all");
+            var alive=near.People.Where(p => p.Health!=Condition.Dead).ToList();
+            foreach (var p in alive.Skip(1)) p.Health=Condition.Dead;
+            alive[0].Health=Condition.Injured;
+            Check(Listen(alive[0].Position,30) is { news:EnemyShouts.News.LastMan },"the last man of a squad did not say so");
+            foreach (var faction in new[]{ Faction.Union,Faction.Frontier,Faction.FreeTowns })
+            {
+                var bank=VoiceBank.Load(faction);
+                foreach (var news in new[]{ EnemyShouts.News.Pinned,EnemyShouts.News.Flanked,EnemyShouts.News.FallBack,
+                    EnemyShouts.News.ManDown,EnemyShouts.News.Killed,EnemyShouts.News.LastMan })
+                    Check(shouts.Words(bank,near,news)!=null,faction+" has no shout for "+news);
+            }
         }
 
         // The crew says at once how a rocket ended: past them, stopped, or through. The roll call that follows adds nothing.
@@ -947,6 +1025,21 @@ namespace Siltline.Editor
                 Check(aired.Count==1 && aired[0].turn.Speaker=="Command" && aired[0].turn.Wordings[0].StartsWith(beaten<0 ? "BattleWon" : "BattleLost") &&
                     aired[0].at-over is >1 and <1.5f,"the last word came wrong, late or twice: "+Transcript(headset.Heard()));
             }
+            // Two against two, the town and the win of his side are told to the second seat as well.
+            foreach (int seat in new[]{ 2,-2 })
+            {
+                var game=new Skirmish(CheckTerrain.Flat(),new MatchRules(BattleMode.TownControl,teamCount:4,pairs:true,aiMask:0),17) { Viewer=seat };
+                int side=game.Rules.Alliance(seat);
+                using var headset=new Headset(game);
+                for (int block=0;block<Town.FrontBlocks;block++) game.StageCheck(seat,Role.Line,game.Towns[0].BlockCenter(block));
+                headset.Play(Town.Seconds+2);
+                Check(game.Towns[0].Owner==side,"nobody of his pair took the town");
+                game.StageScores(side==1 ? game.Rules.TownTarget+1 : 0,side==1 ? 0 : game.Rules.TownTarget+1);
+                headset.Play(12);
+                var said=headset.Aired.SelectMany(line => line.turn.Wordings).ToArray();
+                Check(game.Winner==side && said.Any(w => w.StartsWith("TownTaken")) && said.Any(w => w.StartsWith("BattleWon")) &&
+                    !said.Any(w => w.StartsWith("BattleLost")),"seat "+seat+" heard of its win: "+Transcript(headset.Heard()));
+            }
         }
 
         // The man of Squad 11 answers for Squad 16 too. Its small talk stays off the
@@ -1182,6 +1275,29 @@ namespace Siltline.Editor
             Check((heard=Told(2,near,far)).Count==0,"reported an enemy who had surrendered: "+Transcript(heard));
             foreach (var (metres,said) in new[]{ (25f," 50 m"),(70f," 50 m"),(240f," 250 m") })
                 Check((heard=Told(0,Vector2.up*metres)).Count==1 && heard[0].Caption.Contains(said),$"{metres} m was not told as{said}: "+Transcript(heard));
+        }
+
+        // The side a call names is the side the rounds come from, not that of the nearest enemy anybody knows of.
+        static void FireSide()
+        {
+            var north=Vector2.up*150;
+            foreach (var (other,said) in new[]{ (Vector2.zero,Vector2.up), (new Vector2(-90,90),new Vector2(-90,90)) })
+            {
+                var game=Flat();
+                var team=Squad(game,"Squad 13",0);
+                var desk=game.Headquarters;
+                var calls=new List<RadioCall>();
+                desk.Net.Sent+=calls.Add;
+                desk.Receive(new RollCall(team,90),90);
+                team.Leader.Seen=new Sighting(41,100,team.Call,team.Position+Vector2.right*60,Vector2.up,Role.Line);
+                if (other!=Vector2.zero) team.Leader.Heard=new Sighting(42,100,team.Call,team.Position+other,Vector2.up,Role.Line);
+                for (int i=0;i<12;i++) team.Leader.Suppress(team.Leader.Position+north,.5f,100);
+                desk.Receive(new RollCall(team,100),100);
+                var call=calls.Find(c=>c.Say is Say.TakingFire or Say.Pinned);
+                var toward=other==Vector2.zero ? said : said.normalized;
+                Check((call.Toward.normalized-toward.normalized).magnitude<.05f && (call.Say==Say.Pinned || (other==Vector2.zero)==(call.Range==0)),
+                    $"fire from the north was told as {call.Say} {call.Toward} at {call.Range}");
+            }
         }
 
         // The field's signals share the headset. One waits for the man who is
@@ -1992,6 +2108,7 @@ namespace Siltline.Editor
                 last=item.Serial;
             }
             Check(!reports.Log.Exists(item=>item.Serial==serial),"the first dispatch survived log eviction");
+            Check(reports.History.Count==reports.Log[0].Serial && reports.History[serial-1].Serial==serial,"a line that left the net was lost to the log");
         }
 
         static void DelayedContacts(Battlefield map,Vector2 start)

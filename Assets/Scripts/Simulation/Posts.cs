@@ -11,6 +11,8 @@ namespace Siltline
         // Per spot in view: ground nobody else looks out on is what counts, then a second pair of eyes on it. Towards the
         // enemy both count more.
         const int Unwatched=8, WatchedOnce=1, Ahead=2;
+        // Told which way to watch, every man who sees a spot on that side counts it, and not just the first two.
+        const int Asked=16;
         // One shell or one grenade should not reach them all: a comrade on the same floor counts against a place, the more
         // the nearer he stands, and not at all beyond eight metres.
         const int Comrade=16, Apart=2;
@@ -69,6 +71,19 @@ namespace Siltline
             return seen;
         }
 
+        // The spots on the side an order says to watch: everything within 45 degrees of it.
+        ulong SpotsOn(Vector2 toward)
+        {
+            ulong spots=0;
+            if (toward==default) return spots;
+            for (int k=0;k<Spots;k++)
+            {
+                float turn=k%Directions*(360f/Directions)*Mathf.Deg2Rad;
+                if (Vector2.Dot((ToWorld(new Vector2(BattleMath.Sin(turn),BattleMath.Cos(turn)))-Center).normalized,toward)>.7f) spots|=1ul<<k;
+            }
+            return spots;
+        }
+
         internal static int Count(ulong bits)
         {
             bits-=bits>>1&0x5555555555555555ul;
@@ -85,7 +100,7 @@ namespace Siltline
 
         // What a place is worth to him, given who has the others, and what he can do from it about a man who has been
         // reported.
-        int Worth(Person p,int post,Person[] seats,ReadOnlySpan<ulong> views,Battlefield map,int report=0)
+        int Worth(Person p,int post,Person[] seats,ReadOnlySpan<ulong> views,Battlefield map,int report=0,ulong asked=0)
         {
             ulong once=0, twice=0, seen=views[post];
             // Of a team of lookouts one goes up. Of all the others together it is one in three.
@@ -110,10 +125,11 @@ namespace Siltline
                 if (up==1 && (p.Seeker || p.Team.Role==Role.Drone)) against-=OpenSky;
             }
             against+=Deadly*Watched(post,map.Routes.Game?.Ticks ?? 0)/Person.ThreatMemory;
-            bool ahead=Vector2.Dot(facings[post],map.Outward(p.Team.Side,Center).normalized)>.5f;
+            // An order that names a side takes the place of the guess that it is the enemy's.
+            bool ahead=asked==0 && Vector2.Dot(facings[post],map.Outward(p.Team.Side,Center).normalized)>.5f;
             // All of this is what he adds to the watch as a whole, so whoever improves his own place improves the watch.
             int adds=Count(seen)+Unwatched*Count(seen & ~once)+WatchedOnce*Count(seen & once & ~twice)+
-                (ahead ? Ahead*Count(seen & ~twice) : 0)-against;
+                (ahead ? Ahead*Count(seen & ~twice) : 0)+Asked*Count(seen & asked)-against;
             return Eyes(p)*(adds+report)+(HasSill(post) || IsRoof(post) ? 0 : -NoSill);
         }
 
@@ -179,7 +195,7 @@ namespace Siltline
 
         // The best free place for him, given who has the others and what each of them sees. It only answers: a real
         // reservation and a preview both ask here, the preview with a list of its own.
-        (int post,int score) Choose(Person p,Person[] seats,ReadOnlySpan<ulong> views,Battlefield map)
+        (int post,int score) Choose(Person p,Person[] seats,ReadOnlySpan<ulong> views,Battlefield map,ulong asked)
         {
             ulong free=Free(p,seats);
             int best=-1, most=int.MinValue;
@@ -194,7 +210,7 @@ namespace Siltline
                     if (best<0) best=i;
                     continue;
                 }
-                int worth=Worth(p,i,seats,views,map);
+                int worth=Worth(p,i,seats,views,map,asked:asked);
                 if (worth<=most) continue;
                 most=worth;
                 best=i;
@@ -210,7 +226,7 @@ namespace Siltline
                 if (Holders[i]==p) return i;
                 if (Holders[i] is { } other && other.Team.Hostile(p.Team)) return -1;
             }
-            int free=Choose(p,Holders,HasFixedGun ? default : Views(map,ref watch),map).post;
+            int free=Choose(p,Holders,HasFixedGun ? default : Views(map,ref watch),map,SpotsOn(p.Team.Watches(this))).post;
             if (free>=0) Holders[free]=p;
             return free;
         }
@@ -399,15 +415,19 @@ namespace Siltline
 
         // The posts these men would take one after the other, without promising them. Opponents inside
         // are left out: which windows are free must not tell the player who is in there.
-        internal void PlanPosts(ReadOnlySpan<Person> men,Battlefield map,Span<int> chosen)
+        internal void PlanPosts(ReadOnlySpan<Person> men,Battlefield map,Span<int> chosen,Vector2 toward=default)
         {
             var seats=(Person[])Holders.Clone();
-            for (int i=0;i<seats.Length;i++) if (seats[i]!=null && seats[i].Team.Hostile(men[0].Team)) seats[i]=null;
+            // Told another way to watch than before, they all pick anew.
+            bool anew=toward!=men[0].Team.Watches(this);
+            for (int i=0;i<seats.Length;i++)
+                if (seats[i]!=null && (seats[i].Team.Hostile(men[0].Team) || anew && seats[i].Team==men[0].Team)) seats[i]=null;
+            ulong asked=SpotsOn(toward);
             var seen=HasFixedGun ? default : Views(map,ref preview);
             for (int n=0;n<men.Length;n++)
             {
                 int post=Array.IndexOf(seats,men[n]);
-                if (post<0) post=Choose(men[n],seats,seen,map).post;
+                if (post<0) post=Choose(men[n],seats,seen,map,asked).post;
                 if (post>=0) seats[post]=men[n];
                 chosen[n]=post;
             }
@@ -476,8 +496,9 @@ namespace Siltline
         internal (int post,int gain) Improves(Person p,Battlefield map)
         {
             var seen=Views(map,ref watch);
-            var (best,score)=Choose(p,Holders,seen,map);
-            return (best,best>=0 ? score-Worth(p,p.Post,Holders,seen,map) : 0);
+            ulong asked=SpotsOn(p.Team.Watches(this));
+            var (best,score)=Choose(p,Holders,seen,map,asked);
+            return (best,best>=0 ? score-Worth(p,p.Post,Holders,seen,map,asked:asked) : 0);
         }
 
         // The window he goes to on his watch, or -1 if he stays.

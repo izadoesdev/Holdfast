@@ -378,6 +378,8 @@ namespace Siltline
             Require(hud.ExpandedMap && !hud.ZoomedDistrict && !hud.HasPanelControl(Action.MapInset,0) &&
                 Vector2.Distance(hud.ToMap(cursor),anchor)<.1f ?
                 null : "Fit district did not recover the full map");
+            yield return PressKey(Key.Backquote);
+            Require(hud.ExpandedMap && rig.Focus==focus && rig.Span==span ? null : "Backtick on the whole map left it");
         }
 
         static IEnumerator FoundryStreets()

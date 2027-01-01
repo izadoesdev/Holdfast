@@ -152,6 +152,7 @@ namespace Siltline
                 field.Act(Action.Chart);
                 while (game.Winner==0 && game.Ticks<game.Rules.Deadline) game.Tick();
                 yield return Frames(2);
+                while (field.Holding) yield return null;
                 Require(field.Menu==Panel.Report && game.Winner==-1 ? null : "Idle player won "+mode+" or missed report");
                 Save(mode+"Defeat");
                 if (mode==BattleMode.Breakthrough)
@@ -682,6 +683,10 @@ namespace Siltline
             Require(field.Menu==Panel.Confirm?null:"Restart should require confirmation");
             steady("Restart confirmation");
             yield return ReturnToPause(Action.Restart);
+            yield return Click(Action.Restart);
+            yield return PressKey(Key.Tab);
+            yield return PressKey(Key.Enter);
+            Require(field.Menu==Panel.Pause ? null : "The restart question ignored Tab and Enter");
             Require(field.Menu==Panel.Pause && tick>0 && game.Ticks==tick?null:"Pause navigation advanced the match");
             yield return PressKey(Key.DownArrow);
             Require(hud.FocusedMenuAction==Action.Options ? null : "Stationary hover took keyboard focus");

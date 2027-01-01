@@ -72,6 +72,8 @@ namespace Siltline
                 if (retry+1800>tick) { h.Add(key); h.Add(retry); }
             h.Add(picture.Scars.Count);
             foreach (var scar in picture.Scars) h.Contact(scar);
+            h.Add(bled.Count);
+            foreach (var (town,side,at) in bled) { h.Add(town); h.Add(side); h.Add(at); }
             // Fold by stable building id, independent of insertion order.
             uint avoided=0,visited=0;
             foreach (var pair in avoidBuildings)
@@ -105,7 +107,7 @@ namespace Siltline
                 {
                     h.Add((int)run.For.Kind); h.Add(run.For.Team); h.Add(run.For.At);
                     h.Add(run.Origin); h.Add(run.Serial);
-                    h.Add(run.Progress); h.Add(run.Issued); h.Add(run.Distance); h.Add(run.TransferAt);
+                    h.Add(run.Progress); h.Add(run.Issued); h.Add(run.Distance); h.Add(run.TransferAt); h.Add(run.ShutAt);
                     if (run.For.Kind is Service.Freight or Service.Reload && run.TransferAt>=0) { h.Add(run.Gap); h.Add(run.Rounds); }
                 }
             }
@@ -115,11 +117,12 @@ namespace Siltline
                 var n=Notes(g);
                 h.Add(Committed(id)); h.Add(attack.Committed.Contains(id)); h.Add(n.LightDuty);
                 h.Add(guards.IndexOf(g));
-                h.Add(n.Halted ?? -1); h.Until(n.AfootUntil); h.Add(n.Losses);
+                h.Add(n.Halted ?? -1); h.Until(n.AfootUntil); h.Add(n.Losses); h.Add(n.Lain);
                 h.Add(n.Unrelieved ?? -1); h.Add(n.Overrunning ?? -1);
                 // Presence still keeps a section out of service until the next review.
                 var rest=n.Recovering ?? default;
                 h.Add(n.Recovering.HasValue ? Mathf.Max(tick,rest.until) : -1); h.Add(rest.at);
+                h.Add(n.Elsewhere ?? -1); h.Until(n.TurnedUntil);
                 h.Add(n.Supplier?.Id ?? -1);
                 if (n.ClearAt!=0) h.Add(n.ClearAt);
                 if (n.Headway.heard!=0) { h.Add(n.Headway.at); h.Add(n.Headway.tried); h.Add(n.Headway.heard); }
@@ -253,7 +256,7 @@ namespace Siltline
             if (pendingFoot)
             {
                 h.Add(pendingOrder); h.Add(footRequest); h.Add(startingOrder);
-                h.Add(footStart); h.Add(footEnd); h.Add((int)footDuty); h.Add(yardTail);
+                h.Add(footStart); h.Add(footEnd); h.Add((int)footDuty); h.Add(yardTail); h.Add(pendingSince);
             }
             if (Walking)
             {
@@ -266,7 +269,7 @@ namespace Siltline
             if (!Team.Stats.Human)
             {
                 Driver?.TrafficState(ref h);
-                h.Add(Previous); wheels.State(ref h); h.Point(reversePoint); h.Point(rearward); h.Until(weighGear); h.Add(leadIn); h.Exact(Asked);
+                h.Add(Previous); wheels.State(ref h); h.Point(reversePoint); h.Point(rearward); h.Until(weighGear); h.Add(leadIn); h.Exact(Asked); h.Add(wayShut);
                 turn.State(ref h); h.Until(turnRetry); h.Add(rolled); h.Add(boxed); h.Add(slipped); h.Add(pressed);
                 h.Add(retracing); h.Add(retraced); h.Add(retreat); h.Add(trackStroke); h.Add(trackEnd.at); h.Add(trackEnd.facing); h.Add(trackCount);
                 for (int i=0;i<trackCount;i++) { h.Add(tracks[i].at); h.Add(tracks[i].facing); }
@@ -392,6 +395,27 @@ namespace Siltline
         }
     }
 
+    internal sealed partial class PassengerStop
+    {
+        internal void State(ref Skirmish.LanHash h)
+        {
+            h.Add(Order); h.Add(Point); h.Add(Onward ?? default); h.Add(Quiet); h.Add(Passing); h.Add(Stays); h.Add(Riders.Count);
+            foreach (var (group,order) in Riders) { h.Add(group.Id); h.Add(order); }
+        }
+    }
+
+    internal sealed partial class PassengerDeparture
+    {
+        internal void State(ref Skirmish.LanHash h)
+        {
+            h.Add(Point); h.Add(Onward ?? default); h.Add(Carries); h.Add(Passing); h.Add(Arrival); h.Add(Entry); h.Add(Reverse);
+            h.Add((int)Purpose); h.Add(Escort); h.Add(RiskField);
+            h.Add(House?.Id ?? -1); h.Add(Run); h.Add(Riders.Count);
+            foreach (var (group,order,walk) in Riders) { h.Add(group.Id); h.Add(order); h.Add(walk); }
+            h.Add(Lent); h.Add(Standing); h.Add(Stop!=null); Stop?.State(ref h);
+        }
+    }
+
     [LanState]
     internal sealed partial class Section
     {
@@ -400,12 +424,13 @@ namespace Siltline
             h.Add(RearWatch?.Key ?? -1); h.Add(watchOrder); h.Until(nextWatch);
             h.Add(Guard.HasValue); if (Guard is Vector2 from) h.Add(from);
             h.Add(Fetch?.Key ?? -1); if (Fetch!=null) { h.Add(fetchOrder); h.Add((int)fetchState); }
+            h.Add(FetchWalk); h.Add(FetchBack!=null); FetchBack?.State(ref h);
             h.Add(Smoker?.Key ?? -1); h.Add(SmokeStart); h.Add(quietTicks);
             h.Add(breakOrder); h.Add(nextSmoker); h.Until(nextBreak);
             h.Add(Relief?.Key ?? -1); h.Add((int)PreferredGround); h.Until(NextGroundCheck);
             // A past alarm still tells the column it came under fire on this approach.
             h.Until(CautiousUntil); h.Add(CautiousUntil>Accepted.OrderedAt); h.Add((int)Reply);
-            h.Add(movedFrom); h.Add(movedAt); Answer.State(ref h); h.Add(Overheard.flight); h.Add(Overheard.since); h.Add(GunNear);
+            h.Add(movedFrom); h.Add(movedAt); h.Add(roadOrder); h.Add(roadWhole); Answer.State(ref h); h.Add(Overheard.flight); h.Add(Overheard.since); h.Add(GunNear); h.Add(ShortBy);
             if (h.Tick<nextCall.Due) h.Warning(previousCall);
             h.Warning(nextCall);
         }
@@ -441,11 +466,11 @@ namespace Siltline
                 h.Add(Map.Size.Width);
                 h.Add(Map.Size.Height);
             }
-            h.Add((int)Rules.Mode); h.Add((int)Rules.Rival); h.Add(Rules.Minutes);
-            h.Add(Rules.Supplies); h.Add(Rules.TownTarget); h.Add(Rules.Versus); h.Add(Rules.Pairs); h.Add((int)Rules.AlderFaction);
+            h.Add((int)Rules.Mode); h.Add((int)Rules.Rival); h.Add(Rules.Minutes); h.Add((int)Rules.Sky);
+            h.Add(Rules.Supplies); h.Add(Rules.TownTarget); h.Add(Rules.Versus); h.Add(Rules.Pairs); h.Add(Rules.Guided); h.Add((int)Rules.AlderFaction);
             h.Add(residentActive); h.Add(companyAI!=null);
             h.Add(MatchSeed);
-            h.Add(Rules.PreviousOpening);
+            h.Add(Rules.PreviousOpening); h.Add((int)Started);
             h.Add(LastCommandTick); h.Add(replacementKey);
             h.Add(Rules.TeamCount); h.Add(Rules.AiMask); h.Add(Winner);
             for (int i=0;i<sides.Length;i++)
@@ -570,11 +595,7 @@ namespace Siltline
             HashSuppress(ref h);
             HashAssaults(ref h);
             foreach (var driver in vehicles)
-                if (driver.Team.Drop is { } drop)
-                {
-                    h.Add(driver.Key); h.Add(drop.Order); h.Add(drop.Point); h.Add(drop.Onward ?? default); h.Add(drop.Quiet); h.Add(drop.Passing); h.Add(drop.Stays); h.Add(drop.Riders.Count);
-                    foreach (var (group,order) in drop.Riders) { h.Add(group.Id); h.Add(order); }
-                }
+                if (driver.Team.Drop is { } drop) { h.Add(driver.Key); drop.State(ref h); }
             HashFire(ref h);
             h.Add((int)Rules.Mode);
             Rules.Contest.Compare(this,ref h);
@@ -761,7 +782,7 @@ namespace Siltline
                 foreach (var site in f.Sites)
                 {
                     Add((int)site.Type); Add(site.Side); Add(site.Position); Add(site.Yaw); Add(site.Host?.Id ?? -1);
-                    Add(site.MainYard); Add(site.Truck?.Id ?? -1); Until(site.TruckDue); Add(site.Opened); Add(site.RunnerCarry);
+                    Add(site.MainYard); Add(site.Truck?.Id ?? -1); Until(site.TruckDue); Add(site.Opened); Add(site.RunnerCarry); Until(site.HuntedUntil);
                     Add(site.Lost); Add(site.TakenDown); Add(site.Claimant); Add(site.Capture); Add(site.ReportedTo); Add(site.PendingReports); Add(site.Ammo);
                     Add(System.BitConverter.SingleToInt32Bits(site.DeckDamage));
                     Add(site.Struck);
@@ -822,6 +843,7 @@ namespace Siltline
                 Add(report.Recovered);
                 if (report.Condition==Condition.Unable) { Add(report.AidSeconds); Add(report.Unconscious); }
                 if (report.Aboard) Add(true);
+                if (report.Aside!=OwnStep.None) Add((int)report.Aside);
                 Add((int)report.Duty); Add(report.CarePartner!=null); Add(report.Position);
                 Add(report.Aperture); Add(report.WeaponRange); Add(report.RakeRange);
                 Add(report.Building); Add(report.Post); Add(report.EnRoute); Contact(report.Direct); Contact(report.Shared); Nobody(report.Empty);
@@ -861,10 +883,12 @@ namespace Siltline
                 }
                 Add(order.Kind.HasValue ? (int)order.Kind.Value : -1); Add((int)order.Purpose);
                 if (order.Escort!=0) { Add(-12); Add(order.Escort); }
-                // The one task the rules ask about. The others are wording.
+                // Tasks the rules ask about. The others are wording.
                 if (order.Task==Commander.TakeVehicle) Add(-16);
+                if (order.Task==Commander.OutOfSight) Add(-18);
                 if (order.Entry!=default) { Add(-14); Exact(order.StepOff); Exact(order.Entry); Add(order.Covered); }
                 if (order.Quarry.HasValue) { Add(-17); Contact(order.Quarry); }
+                if (order.Toward!=default) { Add(-18); Exact(order.Toward); }
                 Add(order.OrderedAt); Exact(order.From); Add(order.Work); Add(order.Building ?? -1); Posts(order.TrenchPosts);
             }
 
@@ -893,13 +917,7 @@ namespace Siltline
                 Add(s); Add(s.Stats.OrderId); Add(s.Party); Add(s.Wiped); Add(s.Safe); Add(s.Isolated);
                 Add(s.Surrendered); Add(s.BreakingSince); Until(s.EntryLostUntil); Add(s.Reserve); Add(s.Loot); Add(s.LootHome); Until(s.TransferUntil);
                 foreach (var leg in s.Legs) leg.State(ref this);
-                if (s.Departure is { } departure)
-                {
-                    Add(departure.Point); Add(departure.Onward ?? default); Add(departure.Carries); Add(departure.Passing); Add(departure.Arrival); Add(departure.Entry); Add(departure.Reverse);
-                    Add((int)departure.Purpose); Add(departure.Escort); Add(departure.RiskField);
-                    Add(departure.House?.Id ?? -1); Add(departure.Run); Add(departure.Riders.Count);
-                    foreach (var (group,order,walk) in departure.Riders) { Add(group.Id); Add(order); Add(walk); }
-                }
+                s.Departure?.State(ref this);
                 Add(g.Issued); Add(g.Acknowledged); Add(g.ReportedAt); Add(g.Position); Add(g.Destination);
                 Add(g.Garrison); Add(g.Present); Add(g.Dead); Add(g.Busy); Add(g.EnRoute); Add((int)g.Reply);
                 Add(g.OnMission); Add(g.MissionTarget); Add(g.MissionAim);
@@ -916,7 +934,8 @@ namespace Siltline
                 Add(g.Contact); Add(g.UnderFire); Add(g.PinnedDown); Add(g.LastFireReport);
                 Order(g.Details); Order(s.Accepted);
                 JobRef(f,g.PendingWork); JobRef(f,s.Work);
-                if (s.AwaitingOrder(g) && g.PendingMove is { } move)
+                // A drive or march that is broken off is taken up again from this, also long after it was heard.
+                if (g.PendingMove is { } move)
                 {
                     Add(true); Add(move.run); Add(move.heading);
                 }
@@ -945,6 +964,7 @@ namespace Siltline
                 }
                 Add(s.OrderedStance.HasValue ? (int)s.OrderedStance.Value : -1); Add(s.SuppressionOrdered); Add((int)s.Tempo);
                 Add((int)s.Stalks); Add(s.StalkOver);
+                Add(s.Lying); Add(s.LyingClosest); Add(s.SightsUntil);
                 Add(s.HoldFire); Add(s.StayLow); Until(s.OpenBy); if (s.OpenBy>Tick) Add(s.Opener?.Key ?? -1); Add(s.FireEnds); Contact(s.ForcedTarget);
                 if (s.ForcedTarget.HasValue) Add(s.Pursuing);
                 if (s.OnReturn is { } saved)
@@ -979,7 +999,7 @@ namespace Siltline
                     Add(g.SupplyTicket); Add(line!=null);
                     if (line==null) return;
                     SiteRef(f,line.Source); SiteRef(f,line.Destination); Add(line.Target?.Id ?? -1);
-                    Add(line.Convoy); Add((int)line.Stage); Add(line.Delivered); Add(line.Loading); Add(line.RetryAt); Point(line.Bay);
+                    Add(line.Convoy); Add(line.Once); Add(line.Done); Add(line.TookOver); Add((int)line.Stage); Add(line.Delivered); Add(line.Loading); Add(line.RetryAt); Point(line.Bay);
                     // A different wait at the same stop can release the reserved bay.
                     Add((int)line.Wait);
                     Point(line.Apron); Add(line.BayAt); Add(line.Balked.Count); foreach (var bay in line.Balked) Add(bay); Add((int)line.BayLeg);
@@ -1017,7 +1037,7 @@ namespace Siltline
                 Add(p.StepsLeft); Add(p.FollowingTrench); Add(p.Stalled); Add(p.MarchGoal);
                 Add(p.Building?.Id ?? -1); Add(p.Inside); Add(p.Post);
                 Add((int)p.Health); Add((int)p.Duty); Add((int)p.Stance); Add(p.Injuries); Add(p.Bleeding);
-                Add(p.Strain); Add(p.Fatigue); Add(p.FastFatigue); Add(p.Aid); Add(p.Experience); Add(p.NextFieldExperience); Until(p.RestUntil); Add(p.Recovered);
+                Add(p.Strain); Add(p.Fatigue); Add(p.FastFatigue); Add(p.Aid); Add(p.Tied); Add(p.Experience); Add(p.NextFieldExperience); Until(p.RestUntil); Add(p.Recovered);
                 if (p.DamageTick==tick) Exact(p.ImpactDirection);
                 Add(p.Helper?.Key ?? -1); Add(p.ReturningPatient); Add(p.Dragging); Add(p.Scrapped); Exact(p.Salvaged); Add(p.Repairer); Add(p.Prepared); Add(p.LastRepair); Add(p.RepairSize);
                 Exact(p.HookAnchor); Exact(p.HookOrigin); Add(p.HookTicks); Add(p.DamageTick); Add(p.InjuryTick); Add(p.InjuryIndoors);

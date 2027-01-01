@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using Object=UnityEngine.Object;
 
 namespace Siltline
@@ -469,10 +470,20 @@ namespace Siltline
         float way;
         // Smoke can age by two minutes on the report, even when the replay ended mid-battle.
         float aftermath;
-        float PictureFraction => (Root==Panel.Report && !OnCourse ? aftermath : remainder)/Skirmish.Step;
+        internal float PictureFraction => (Root==Panel.Report && !OnCourse ? aftermath : remainder)/Skirmish.Step;
         // How near the lens is to the field: not at all while the camp is in sight, all of it once it is there.
         internal float Aloft => Mathf.InverseLerp(Parting,0,way);
         bool hurry;
+        // The deciding moment stays in the lens this long, with its headline, before the way down to the camp begins. A key
+        // or a click ends it.
+        internal const float HoldSeconds=3;
+        float holdLeft;
+        // Without a camp nothing would count the time down, and the page has to open whatever else fails.
+        internal bool Holding => holdLeft>0 && !hurry && Menu==Panel.Report && Review==null && !OnCourse && Report!=null && evening!=null;
+        // Where the battle was decided: what changed hands to decide it, else what changed last.
+        internal Vector2 DecidedAt => Report.Turn>=0 ? Report.Handovers[Report.Turn].At :
+            Report.Handovers.Count>0 ? Report.Handovers[^1].At : Game.Map.Layout.towns[Report.Town].point;
+
         // Seconds until the page listens. A key or a click before that was meant for the battle, and the button for the
         // next one lies where the small map was.
         internal float HandsOff;
@@ -489,6 +500,7 @@ namespace Siltline
             if (solo!=null) EndRecording();
             MenuTime=aftermath=remainder=way=0;
             hurry=!MenuMotion;
+            holdLeft=HoldSeconds;
             HandsOff=.5f;
             SetRoot(Panel.Report);
             Frame.Part(this,static play => play.Report=new BattleReport(play.Game));
@@ -563,6 +575,16 @@ namespace Siltline
         {
             if (Site is not { } camp) return 0;
             float idle=MenuMotion ? Mathf.Min(.05f,Time.deltaTime) : 0;
+            if (Holding)
+            {
+                if (holdLeft==HoldSeconds) Rig.Frame(DecidedAt);
+                holdLeft-=Mathf.Min(.1f,Time.deltaTime);
+                if (HandsOff<=0 && Mouse.current is { } mouse && (mouse.leftButton.wasPressedThisFrame || mouse.rightButton.wasPressedThisFrame)) hurry=true;
+                View.Pitch(camp,Game.Rules.FactionFor(Game.Relative(Report.Winner)==1 ? Game.Viewer : Report.Winner),false);
+                // The last smoke drifts on.
+                aftermath+=idle;
+                return idle;
+            }
             MenuTime+=idle;
             if (AtTitle || Menu==Panel.Army)
             {

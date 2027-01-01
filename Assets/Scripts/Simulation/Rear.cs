@@ -18,7 +18,15 @@ namespace Siltline
                 // On foot they go together.
                 if (team.Stats.Human)
                 {
-                    if (team.LastOrder==serial && team.AwaitsRounds) GoBehind(team,point,null,at=>Watched(team,at),false);
+                    if (team.LastOrder!=serial) { }
+                    else if (team.AwaitsRounds) GoBehind(team,point,null,at=>Watched(team,at),false);
+                    // Off its spot for rounds and back again, both on the order it already has.
+                    else if (reason==OrderPause.Supplies && evade && team.PauseOrder(reason,Ticks))
+                    {
+                        GoBehind(team,point,null,at=>Watched(team,at),false);
+                        team.Accepted.Purpose=MovePurpose.Service;
+                    }
+                    else if (reason==OrderPause.Supplies && !evade && team.BrokenApproach is Vector2 spot) TakeUpMarch(team,spot,reason);
                     radio.Report(team,Supported(team));
                     return;
                 }
@@ -39,7 +47,7 @@ namespace Siltline
     // they keep out of sight of every gun reported and away from where our people were just hit.
     public sealed partial class Commander
     {
-        static bool Unarmoured(Role role) => role is Role.Hauler or Role.Ambulance or Role.Mole;
+        internal static bool Unarmoured(Role role) => role is Role.Hauler or Role.Ambulance or Role.Mole;
 
         internal static bool Armed(in Sighting seen) => seen.Stats!=Profile.Crewman && !Unarmoured(seen.Shape) && !seen.Stats.Lift;
 
@@ -134,7 +142,7 @@ namespace Siltline
             if (now<g.OrderDue) return true;
             var refuge=Refuge(g,g.UnderFire ? Vector2.MoveTowards(g.Position,home,60) : g.Position);
             if (refuge==g.Position && !g.EnRoute && !g.Busy) return false;
-            if (g.Role==Role.Hauler) Notes(g).ClearAt=-1;
+            if (Unarmoured(g.Role)) Notes(g).ClearAt=-1;
             Orders.Add(new Direction(g.Id,refuge,"Pull back out of fire") { Evade=true });
             return true;
         }
@@ -163,19 +171,62 @@ namespace Siltline
                         Orders.Add(new Direction(g.Id,g.Destination,"Return from resupply") { Evade=false,Purpose=MovePurpose.Service });
                     continue;
                 }
-                if (g.Details.Pause!=OrderPause.RoadClosed || !Unarmoured(g.Role)) continue;
-                if (RunOf(g) is { } run) run.Progress=now;
-                if (g.Role==Role.Hauler)
+                // A squad that went for rounds stays while there is something left to take, then goes back.
+                if (SupportOnly && g.Stats.Human && g.Details.Pause==OrderPause.Supplies && g.Purpose==MovePurpose.Service)
                 {
-                    // A passing gap as the truck turns into cover isn't a clear road. Check the entire leg from shelter.
-                    var notes=Notes(g);
-                    bool danger=g.EnRoute || g.UnderFire || Watched(g.Position,g.Destination,room:Tailgate);
-                    notes.ClearAt=Skirmish.SupplyClearAt(notes.ClearAt,danger,now);
+                    if (!g.EnRoute && !((g.LowAmmo || Skirmish.NeedsStores(g)) && (Stocked(g.Position,g.Stats.RoundCost) || TruckBeside(g))))
+                        Orders.Add(new Direction(g.Id,g.Destination,"Return from resupply") { Evade=false,Purpose=MovePurpose.Service });
+                    continue;
                 }
+                var run=RunOf(g);
+                if (run!=null && g.Details.Pause==OrderPause.None) run.ShutAt=-1;
+                // A dispatcher's driver also waits where he has stopped for what he sees himself.
+                bool covered=g.Details.Pause==OrderPause.Watched && run!=null && run.Serial==g.Issued;
+                if (g.Details.Pause!=OrderPause.RoadClosed && !covered || !Unarmoured(g.Role)) continue;
+                if (run!=null) run.Progress=now;
+                // A dispatcher's driver goes round where there is a way round. His trip keeps where he is bound, so this leg
+                // doesn't replace it. Whoever drives on an order of yours keeps to its road.
+                var leg=g.Destination;
+                bool shut=false;
+                if (run!=null && run.Serial==g.Issued &&
+                    (covered || Watched(g.Position,leg) || Watched(g.Position,leg,room:Tailgate)))
+                {
+                    // Going on needs a leg that would be resumed, and after his own eyes another one than this.
+                    if (Road(g.Position,run.For.At,room:Tailgate) is Vector2 way && !Watched(g.Position,way) &&
+                        !(covered && SameGoal(way,leg))) leg=way;
+                    else shut=true;
+                }
+                // A passing gap as the truck turns into cover isn't a clear road. Check the entire leg from shelter.
+                var notes=Notes(g);
+                bool danger=g.EnRoute || g.UnderFire || Watched(g.Position,leg,room:Tailgate);
+                notes.ClearAt=Skirmish.SupplyClearAt(notes.ClearAt,danger,now);
+                if (shut) GiveUpRoad(g,run);
+                else if (LiftOf(g) is { Leg:Leg.Drive } || g.UnderFire) continue;
                 // The whole road: the stretch he turned back from lies further ahead than anybody could shoot at him in his cover.
-                if (LiftOf(g) is not { Leg:Leg.Drive } && !g.UnderFire && !Watched(g.Position,g.Destination))
-                    ResumeDriver(g);
+                else if (leg==g.Destination)
+                {
+                    if (!Watched(g.Position,leg)) ResumeDriver(g);
+                }
+                else if (notes.ClearAt==0 && now>=g.OrderDue && g.ReportedAt>=g.OrderDue)
+                    Task(g,new Direction(g.Id,leg,g.Task) { Purpose=MovePurpose.Service },100,true);
             }
+        }
+
+        // No way for as long as walking there would take: at worst twice the time of whoever knew how long the gun would stay
+        // (the ski-rental rule, as for riders). Then he says so and is free for the next job.
+        void GiveUpRoad(Group g,Run run)
+        {
+            if (run.ShutAt<0) run.ShutAt=now;
+            var request=run.For;
+            float walk=Laws.MarchTime(Profile.Roster[(int)Role.Line].Speed,Vector2.Distance(g.Position,request.At));
+            if (g.EnRoute || g.UnderFire || now-run.ShutAt<walk*Production.TicksPerSecond || !CanTask(g,100,true)) return;
+            // The new order lifts the pause. It stays where it is.
+            QueueTask(g,new Direction(g.Id,g.Position,"Wait for a safe road") { Purpose=MovePurpose.Service });
+            trips.Remove(run);
+            GiveUp(g,request);
+            if (request.Kind!=Service.Standby)
+                desk.LogAt(now,DeskUpdate.HoldingBack,$"{g.Call} / No safe way to {(request.Team>=0 ? desk.Units[request.Team].Call : "the depot")}",
+                    position:g.Position,observedAt:g.ReportedAt,unit:g.Id);
         }
 
         // The nearest hidden ground, looking from there towards home.
@@ -217,17 +268,17 @@ namespace Siltline
         // side. While they watch every road there is none, and he waits out of sight.
         Vector2? Road(Group g,Vector2 to,bool standby=false) => Road(g.Position,to,standby,Unarmoured(g.Role));
 
-        internal Vector2? Road(Vector2 from,Vector2 to,bool standby=false,bool unarmoured=true)
+        internal Vector2? Road(Vector2 from,Vector2 to,bool standby=false,bool unarmoured=true,float room=0)
         {
             // A detour is itself a stop until the next report. Keep even that leg behind a held quarter.
             bool CanWait(Vector2 at) => !standby || views[Least<float>(towns.Count,i=>(towns[i].Center-at).sqrMagnitude)].Report.Held(own.Alliance)>0;
             if (!CanWait(to)) return null;
-            if (!unarmoured || !Watched(from,to,float.PositiveInfinity,true,out var middle)) return to;
+            if (!unarmoured || !Watched(from,to,float.PositiveInfinity,true,out var middle,room)) return to;
             var across=Vector2.Perpendicular((to-from).normalized);
             for (int reach=60;reach<=180;reach+=60)
                 for (int side=-1;side<=1;side+=2)
                     if (map.Routes.NearestReachable(from,middle+across*(side*reach),Travel.Wheel,out var via,16) &&
-                        (via-from).sqrMagnitude>30*30 && CanWait(via) && !Watched(from,via) && !Watched(via,to)) return via;
+                        (via-from).sqrMagnitude>30*30 && CanWait(via) && !Watched(from,via,room:room) && !Watched(via,to,room:room)) return via;
             return null;
         }
 

@@ -785,7 +785,8 @@ namespace Siltline.Editor
                 int start=fog.Ticks;
                 var choice=Click(fog,craft,Ground(fog,220),act:FlightAct.Land);
                 Require(choice.Forecast.Waits!=null,"says nothing of the weather");
-                Require(fog.Wait(()=>(aircraft.Position-choice.At).magnitude<1 && !aircraft.Leader.Airborne,200),"not down after the fog, "+State(aircraft));
+                // Fog stands for four minutes before it lifts.
+                Require(fog.Wait(()=>(aircraft.Position-choice.At).magnitude<1 && !aircraft.Leader.Airborne,420),"not down after the fog, "+State(aircraft));
                 float took=(fog.Ticks-start)*Skirmish.Step;
                 Require(Kept(took-choice.Forecast.Seconds,took),$"in fog: said {choice.Forecast.Seconds:F1} s, took {took:F1} s");
             }

@@ -170,6 +170,16 @@ namespace Siltline
             return chart.Contains(p) && PanelAt(p)<mapEnd;
         }
 
+        // The closed plates along the top scroll nothing, so the wheel over them still zooms.
+        internal bool OverTopPlate(Vector2 point)
+        {
+            var p=ToHud(point);
+            return TimePlate.Contains(p) || !play.Watching && StoresPlate.Contains(p) ||
+                !ScoreOpen && new Rect(objectiveBounds.x,Edge,ScoreWidth,ScoreTall).Contains(p);
+        }
+
+        internal bool OnMapFrame(Vector2 point) => InsetFrame.Contains(ToHud(point));
+
         internal bool HasPanelControl(Action action,int id)
         {
             if (!LayoutCurrent) return false;
@@ -311,15 +321,14 @@ namespace Siltline
             return vertexCount;
         }
 
-        internal (string fault,int portrait,int badge) CheckVehicleMarks()
+        internal Rect CheckStrip => new(100,200,PanelWide,PanelTall);
+        internal (string fault,int portrait,string badge) CheckVehicleMarks()
         {
             BeginControlCheck();
             var g=drawnUnit;
             ReadUnit(g.Id,0,false);
-            Vehicle(new Rect(100,200,PanelWide,PanelTall),g);
-            int portrait=vertexCount;
-            UnitFace(g,CounterBody(new Vector2(220,100)),1,true,false);
-            return (FaultText(g),portrait,vertexCount-portrait);
+            Vehicle(CheckStrip,g);
+            return (FaultText(g),vertexCount,CornerNote(g));
         }
 
         internal (int separate,int controls) CheckHouseSigns(Structure house,Vector2 pointer=default)
@@ -725,7 +734,7 @@ namespace Siltline
         }
         readonly Dictionary<(string a,string b,string c,string d),string> joined = new();
         readonly Dictionary<(int a,int b),string> pairs = new();
-        readonly Dictionary<string,string> capitals = new(), smalls = new();
+        readonly Dictionary<string,string> capitals = new(), smalls = new(), unstopped = new();
         readonly Dictionary<(string format,int value),string> phrases = new();
 
         string Join(string a,string b,string c=null,string d=null) =>
@@ -733,6 +742,8 @@ namespace Siltline
         string Pair(int a,int b) => Cached(pairs,(a,b),static k=>Number(k.a)+"/"+Number(k.b));
         string Upper(string text) => Cached(capitals,text,static s=>s.ToUpperInvariant());
         string Lower(string text) => Cached(smalls,text,static s=>s.ToLowerInvariant());
+        // A sentence that goes on after a dot.
+        string Unstopped(string text) => Cached(unstopped,text,static s=>s.TrimEnd('.'));
         string Phrase(string format,int value) =>
             Cached(phrases,(format,value),static k=>k.format.Contains("{0}") ? k.format.Replace("{0}",Number(k.value)) :
                 string.Format(System.Globalization.CultureInfo.InvariantCulture,k.format,k.value));
@@ -995,6 +1006,17 @@ namespace Siltline
                 return;
             }
             if (Game!=null) Draw(static h => h.ReadNews());
+            if (play.Holding)
+            {
+                fieldPanels.Clear();
+                chart=default;
+                Draw(static h => h.ReadMoments());
+                Draw(static h => h.HoldDeciding());
+                Draw(static h => h.MomentOnGround());
+                Draw(static h => h.BattleMoments());
+                Draw(static h => h.Performance());
+                return;
+            }
             if (play.Modal) { Draw(static h => h.Modal()); Draw(static h => h.Performance()); return; }
             if (play.InAir) { Draw(static h => h.AirHud()); Draw(static h => h.Performance()); return; }
             // Follow ends before the lens has finished climbing back to the field.
@@ -1006,6 +1028,7 @@ namespace Siltline
                 {
                     if (play.Following && FilmTime.Now<exitHintUntil)
                         Tag(Join(Shortcut(Action.Inspect)," / Esc to leave"),new Vector2(w/2,h-Edge-ControlHeight/2),white,Letters.Body);
+                    Draw(static h => h.RidersRadio());
                     return;
                 }
                 chart=CornerMap ? FieldInset : default;
@@ -1038,17 +1061,17 @@ namespace Siltline
             var job=house==null ? null : play.HouseWork(house);
             bool convert=house!=null && house.CanAdapt && house.Service==null && job==null;
             aimHint=null;
-            if (!ExpandedMap && (play.PickingPoint || plannedAttack!=null || play.Mode is Tool.Select or Tool.Build or Tool.ForceTarget or Tool.OuterStreets))
+            if (!ExpandedMap && (play.PickingPoint || plannedAttack!=null || play.Mode is Tool.Select or Tool.Build or Tool.ForceTarget or Tool.OuterStreets or Tool.Point))
             {
                 Frame.Part((h:this,convert),static x => x.h.ReserveFieldPanels(x.convert));
                 if (!play.Watching)
                 {
                     Draw(static h => h.HudSalvage());
                     Draw(static h => h.HudWorks());
-                    if (play.Mode is not (Tool.Select or Tool.OuterStreets)) Draw(static h => h.HudCapture());
+                    if (play.Mode is not (Tool.Select or Tool.OuterStreets or Tool.Point)) Draw(static h => h.HudCapture());
                 }
                 Draw(static h => h.RadioRings(false));
-                if (play.Mode is Tool.Select or Tool.OuterStreets)
+                if (play.Mode is Tool.Select or Tool.OuterStreets or Tool.Point)
                 {
                     Draw(static h => h.FieldLabels());
                     // Units come first. An empty hull marks what they leave free.
@@ -1067,6 +1090,8 @@ namespace Siltline
                     }
                 }
             }
+            // Over whatever the field shows in this mode.
+            if (!ExpandedMap) Draw(static h => h.FriendSigns(false));
             Timings.Lap(Timings.Part.Counters,counted);
             if (!ExpandedMap && play.ShowTrench) Draw(static h => h.TrenchPreview());
             if (!ExpandedMap && !play.Watching)
@@ -1131,16 +1156,23 @@ namespace Siltline
             if (LayersOpen && (CornerMap || Survey)) Draw(static h => h.LayerOptions());
             Draw(static h => h.HudTemporary());
             if (landing==null && play.Prefs.Hints.Enabled && play.BoardTarget(hover,hint:true) is Group vehicle) hint=BoardHint(vehicle);
-            // What a right click does with whoever is down there.
             var aid=landing==null ? play.AidTarget(hover) : null;
             // Where they wouldn't go by themselves he can still send them, but he sees it first.
             bool dear=Game.AidDanger(play.Selection,aid?.squad,aid?.member ?? -1);
-            if (aid.HasValue)
+            // What a right click would do where the pointer is, when that isn't just going there.
+            if (landing==null && play.TryPointedOrder(out var order,out bool refused))
             {
-                var sign=new Rect(mouse.x+14,mouse.y+10,dear ? 48 : 26,26);
-                Plate(sign,smoke,dear ? enemyMark : rim);
-                Sign("care",new Vector2(sign.x+13,sign.center.y),Signs.Small,dear ? enemyMark : paper);
-                if (dear) Sign("alarm",new Vector2(sign.xMax-13,sign.center.y),Signs.Small,enemyMark);
+                dear&=order==FieldGame.PointedOrder.Aid;
+                var sign=new Rect(mouse.x+14,mouse.y+10,dear || refused ? 48 : 26,26);
+                var tint=dear || refused ? enemyMark : paper;
+                Plate(sign,smoke,dear || refused ? enemyMark : rim);
+                Sign(order switch
+                {
+                    FieldGame.PointedOrder.Attack=>"target", FieldGame.PointedOrder.Supply=>"supply", FieldGame.PointedOrder.Help=>"hammer",
+                    FieldGame.PointedOrder.Board=>"board", FieldGame.PointedOrder.Aid=>"care", FieldGame.PointedOrder.Enter=>"house", _=>"move"
+                },new Vector2(sign.x+13,sign.center.y),Signs.Small,tint);
+                if (dear || refused) Sign(dear ? "alarm" : "refuse",new Vector2(sign.xMax-13,sign.center.y),Signs.Small,enemyMark);
+                reserved.Add(sign);
             }
             // Coach the actual final hit rectangles, including labels displaced on the map.
             Draw(static h => h.TrainingCard());
@@ -1152,7 +1184,9 @@ namespace Siltline
                 else if (play.Message!=null)
                 {
                     float bottom=SupplyOpen ? MapSpace.yMax : Survey && card.width>0 ? card.y : h;
-                    Tag(play.Message,new Vector2((w-Side)*.5f,bottom-22),paper,Letters.Body);
+                    var at=new Vector2((w-Side)*.5f,bottom-22);
+                    Tag(play.Message,at,paper,Letters.Head);
+                    reserved.Add(TagBox(play.Message,at,Letters.Head,FieldArea));
                 }
                 if (hint!=null && play.Prefs.Hints.Enabled && HelpReady)
                 {
@@ -1201,6 +1235,8 @@ namespace Siltline
                 Draw(static h => h.PreviewPlaces());
                 if (outlook!=null && ProposingMove) Draw(static h => h.FlightCursor(h.outlook));
             }
+            // The sight check of a held click takes the preview's place, not the time on the way.
+            Draw(static h => h.WayTime());
             if (landing==null) Draw(static h => h.OpeningCue());
             if (!forecast && landing!=null)
             {
@@ -1217,6 +1253,7 @@ namespace Siltline
             else if (play.Mode==Tool.AirStation) Toast(play.Invalid ?? AirPlacement);
             else if (play.Mode==Tool.ForceTarget) Toast(play.PriorityMessage && play.Message!=null ? play.Message : aimHint);
             else if (play.Mode==Tool.OuterStreets) Toast("Click a town to hold its outer streets");
+            else if (play.Mode==Tool.Point) Toast("Click a place to show your friends");
             else if (play.Aiming) { Draw(static h => h.MoveArrow()); Draw(static h => h.WayBack()); }
             else if (house!=null)
             {
@@ -1233,16 +1270,21 @@ namespace Siltline
                 Draw(static h => h.Placement());
                 if (hint!=null && play.Prefs.Hints.Enabled) Tooltip(hint);
             }
-            else if (play.Message!=null && play.PriorityMessage) Toast(play.Message);
-            else if (play.Message!=null && play.DeliveryNotice is { } trip && Game.SupplyFor(trip.Truck)==trip &&
-                !OrdersOpen && Station==null) DeliveryReceipt(trip);
-            else if (play.Message != null) Toast(play.Message);
-            else if (hint != null && play.Prefs.Hints.Enabled && (pointerOnPanel || forecast || FieldHelp)) Tooltip(hint);
-            else if (FieldHelp && play.Prefs.Hints.Enabled && !pointerOnPanel && play.ShowDropHint && ProposingMove)
-                Tooltip("Press: get off. Drag: where they go.");
-            else if (play.Paused && !OrdersOpen && !PauseInBar) Toast(Join(play.Lan.Active?"Paused for everyone":"Paused"," · ",PauseAction.label),key:PauseAction.key);
-            else if (play.Lan.ReturningFriend is { } friend) Toast(FriendStatus(friend));
-            else if (play.Lan.GuestBehind) Toast("A player is catching up");
+            else
+            {
+                // A message keeps its place. Help at the pointer or the control shows beside it.
+                if (play.Message!=null && !play.PriorityMessage && play.DeliveryNotice is { } trip && Game.SupplyFor(trip.Truck)==trip &&
+                    !OrdersOpen && Station==null) DeliveryReceipt(trip);
+                else if (play.Message!=null) Toast(play.Message);
+                if (hint != null && play.Prefs.Hints.Enabled && (pointerOnPanel || forecast || FieldHelp)) Tooltip(hint);
+                else if (FieldHelp && play.Prefs.Hints.Enabled && !pointerOnPanel && play.ShowDropHint && ProposingMove)
+                    Tooltip("Press: get off. Drag: where they go.");
+                else if (play.Message!=null) { }
+                else if (play.Paused && !OrdersOpen && !PauseInBar) Toast(Join(play.Lan.Active?"Paused for everyone":"Paused"," · ",PauseAction.label),key:PauseAction.key);
+                else if (play.Lan.ReturningFriend is { } friend) Toast(FriendStatus(friend));
+                else if (play.Lan.GuestBehind) Toast("A player is catching up");
+                else if (play.Lan.HostQuiet) Toast("Waiting for the host");
+            }
             Draw(static h => h.VoteStrip(h.ObjectiveCenter,h.objectiveBounds.yMax));
             Draw(static h => h.Performance());
         }

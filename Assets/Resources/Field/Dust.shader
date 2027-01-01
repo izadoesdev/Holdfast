@@ -218,7 +218,7 @@ Shader "Siltline/Dust"
                 }
                 UNITY_BRANCH if (gap>0) shown=lerp(light,FaceAt(saturate(height/_DustAir.w),heap.xyz*billowy,lerp(.6h,saturate(1-heap.w/Deepest),billowy)),outside*dim/.42h);
                 // The way there lies through clear air.
-                shown=lerp(unity_FogColor.rgb,shown,saturate(exp(.35*clear*unity_FogParams.z)));
+                shown=lerp(unity_FogColor.rgb,shown,saturate(exp(.35*clear*unity_FogParams.z*(1-_AirCleared))));
                 return path;
             }
 

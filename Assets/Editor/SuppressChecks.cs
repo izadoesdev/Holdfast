@@ -137,6 +137,7 @@ namespace Siltline.Editor
                 "the accepted order never fired over the bags or moved the mark");
             Postures(flat);
             Halting(flat);
+            GettingRound(flat);
             Overhead(flat);
             SteppingOut(flat);
             CoverOutOfReach(flat);
@@ -199,6 +200,43 @@ namespace Siltline.Editor
             Bearings(flat);
             WeaponSwitches();
             Raking(flat);
+            Emptied(flat);
+        }
+
+        // An enemy reported out in the open, far off, is in nobody's house. A crew keeps no house under fire for him
+        // and does not leave the wall it is laid on for an empty one.
+        static void Emptied(Vale flat)
+        {
+            foreach (bool inside in new[]{ false,true })
+            foreach (bool laidOnSpot in new[]{ false,true })
+            {
+                var game=flat.Duel();
+                var center=new Vector2(325.5f,420.5f);
+                var house=game.Map.Raise(center,center-Vector2.up*12);
+                var start=center-Vector2.up*45;
+                var (crew,_)=game.Stage(1,Role.Tank,start);
+                var hull=crew.Leader;
+                game.AdvanceTicks(2);
+                // Out in the open 280 metres away, or inside the house itself, where he has no window.
+                var enemy=game.StageQuiet(-1,Role.Line,center+new Vector2(200,200)).Leader;
+                if (inside) enemy.Put(center);
+                game.Desk(1).Receive(new Sighting(enemy,game.Ticks,"Check"),game.Ticks);
+                var spot=start+new Vector2(14,25);
+                var mark=laidOnSpot ? new AreaFire { at=spot,since=game.Ticks,hard=game.Ticks,open=game.Ticks,steady=true } :
+                    new AreaFire { at=house.Center,target=house,since=game.Ticks,hard=game.Ticks,open=game.Ticks,steady=true };
+                // Still being shot at from that side, it chooses again. Left alone, it only keeps what it has.
+                hull.Reaction=new CrewReaction { Doing=Reaction.ReturningFire, Order=crew.LastOrder, Since=game.Ticks,
+                    From=laidOnSpot ? Vector2.up : default, Until=laidOnSpot ? game.Ticks+100 : 0, Fire=mark };
+                game.AdvanceTicks(12);
+                var fire=hull.Reaction.Fire;
+                string now=fire is not { } kept ? "nothing" : kept.house!=null ? "the house" : $"the ground at {kept.at}";
+                if (laidOnSpot)
+                    Require(inside ? fire?.house==house : fire is { house: null },
+                        $"laid on a wall, with a man reported {(inside ? "in the house" : "far off in the open")}, the crew went on to {now}");
+                else
+                    Require(inside ? fire?.house==house : fire==null,
+                        $"with nobody shooting and a man reported {(inside ? "in the house" : "far off in the open")}, the crew stayed on {now}");
+            }
         }
 
         static void WeaponSwitches()
@@ -790,6 +828,27 @@ namespace Siltline.Editor
                 Require(shot ? upright==0 && low>0 && covered>low/2 : upright>low,
                     $"shot at {shot}: {upright} ticks upright, {low} low, {covered} in cover while he was seen to");
             }
+        }
+
+        // The move preview marks a reported soldier as open from where his own cover would not screen him from a burst.
+        static void GettingRound(Vale flat)
+        {
+            var game=new Skirmish(flat);
+            game.StageEncounter(0);
+            var at=game.Map.Size.Center;
+            game.Map.Fence(Works.Sandbags,at+new Vector2(-.7f,-4),at+new Vector2(-.7f,4));
+            var report=new Sighting(7,game.Ticks,"x",at,Vector2.left,Role.Line);
+            Vector2 front=at-Vector2.right*60, behind=at+Vector2.right*60;
+            Require(!game.GetsRound(report,front,Person.RifleRange,1) && game.GetsRound(report,behind,Person.RifleRange,1),
+                "the bags screen him from the front and not from behind him");
+            float Strain(Vector2 from)
+            {
+                var man=game.StageCheck(-1,Role.Line,at).Leader;
+                man.Position=man.Previous=at;
+                man.Suppress(from,.1f,game.Ticks);
+                return man.Strain;
+            }
+            Require(Strain(front)<Strain(behind),"the mark says open where a burst weighs no more than from the front");
         }
 
         static void Halting(Vale flat)

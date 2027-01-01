@@ -14,8 +14,11 @@ namespace Siltline
 
         // Since when it has stood there, and what it says and leaves undone.
         internal int Since { get; private set; } = -1;
+        string said;
         internal Vector2 Post { get; private set; }
         internal string Why { get; private set; }
+        internal string Undone { get; private set; }
+        internal bool Stands(int now) => Since>=0 && now-Since>=Patience;
 
         internal static bool Counts(Section s,Group unit) => !s.Stats.Attached && s.Party<0 && !s.Wiped && !s.Safe && !s.Isolated && s.Riding==null &&
             s.Leader.Mobile && !s.Leader.Crew.Disabled && !unit.Holding && s.Stats.DirectRange>0;
@@ -25,9 +28,10 @@ namespace Siltline
         {
             int now=game.Ticks;
             if (!Counts(s,unit) || !Silent(s,unit,now,out string says) || Job(game,s,sky) is not string job) { Since=-1; return false; }
-            Why=says+", "+job;
+            // The line is put together once for each reason, not twice a second.
+            if (Undone!=job || said!=says) (Undone,said,Why)=(job,says,says+", "+job);
             if (Since<0 || (s.Position-Post).sqrMagnitude>4) (Since,Post)=(now,s.Position);
-            return now-Since>=Patience;
+            return Stands(now);
         }
 
         static bool Silent(Section s,Group unit,int now,out string says)

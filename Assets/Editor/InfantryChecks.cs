@@ -315,7 +315,38 @@ namespace Siltline.Editor
                         else face.Encapsulate(point);
                     }
                 Check(corners>=4 && Vector3.Distance(face.center,tip)<.001f,$"{overview} prop tip {face.center:F4} ({corners} corners)");
+                Check(silhouette.isReadable && parts.All(p=>p.sharedMesh.isReadable),$"{overview} can't be bent into its poses");
+                FarPoses(overview,points.ToArray());
             }
+        }
+
+        // Zoomed out, a man steps with his legs, kneels and lies as the takes have it.
+        static void FarPoses(string name,Vector3[] standing)
+        {
+            var takes=Takes.Shared;
+            var pose=new Takes.Pose();
+            FieldView.FarBend.Soles(standing,out var left,out var right);
+            float Top(Vector3[] shape) => shape.Max(p=>p.y);
+            Vector3[] Bent(int kind,float share)
+            {
+                var (take,_,moments)=Array.Find(FieldView.FarBend.Takings,t=>t.first==kind);
+                int clip=Array.FindIndex(takes.Clips,c=>c.Name==take);
+                var (from,to)=moments>1 ? FieldView.FarBend.Stride(takes,clip,pose) : (takes.Clips[clip].Count/2,takes.Clips[clip].Count/2);
+                takes.Sample(clip,(from+(to-from)*share)/Takes.Fps,pose);
+                var bend=new FieldView.FarBend(pose,left,right);
+                return Array.ConvertAll(standing,p=>bend.Point(p,out _));
+            }
+            foreach (int gait in new[]{ FieldView.FarBend.Walking,FieldView.FarBend.Creeping,FieldView.FarBend.Crawling })
+            {
+                // A quarter and three quarters into a stride, with the other foot ahead.
+                Vector3[] one=Bent(gait,.25f),other=Bent(gait,.75f);
+                float apart=0;
+                for (int i=0;i<standing.Length;i++)
+                    if (standing[i].y<.14f) apart=Mathf.Max(apart,Vector3.Distance(one[i],other[i]));
+                Check(apart>.2f,$"{name} slid along without stepping, {apart:F2} m between his boots' places");
+            }
+            float high=Top(standing),knee=Top(Bent(FieldView.FarBend.Kneeling,0)),down=Top(Bent(FieldView.FarBend.Lying,0));
+            Check(knee<.85f*high && down<.3f*high,$"{name} stood {knee/high:P0} high on a knee and {down/high:P0} lying");
         }
 
         static void Kit(Vale flat,Vector2 at)
@@ -1632,13 +1663,17 @@ namespace Siltline.Editor
                 var roofGuard=view.WatchBody(upstairs);
                 Check(roofGuard && Drawn(roofGuard),"missing terrace rig before ejection");
                 var roofHips=Named(roofGuard,"Hips");
+                var fell=upstairs.Position;
                 upstairs.ResolveInjury(game.Map,true,0,game.Ticks,Vector2.right);
                 Frame(upstairs.Position);
-                var outside=upstairs.Position.World(game.Map.Elevation(upstairs.Position));
-                Check(upstairs.Health==Condition.Dead && !upstairs.Inside && roofHips && Drawn(roofGuard) &&
-                    (roofHips.position-outside).sqrMagnitude<1,"first fatal pose inherited the upstairs skeleton");
+                // He stays on the floor where he fell, in the close view and in the wide one.
+                var there=fell.World(floor);
+                Check(upstairs.Health==Condition.Dead && upstairs.Inside && (upstairs.Position-fell).sqrMagnitude<.01f && !farm.Holders.Contains(upstairs),
+                    $"killed on the terrace he lies at {upstairs.Position} instead of {fell}, inside {upstairs.Inside}");
+                Check(roofHips && Drawn(roofGuard) && (roofHips.position-there).sqrMagnitude<1,
+                    $"first fatal pose at {(roofHips ? roofHips.position : default)} instead of {there}");
                 Frame(Far,upstairs.Position,0);
-                Check((view.Member(group,upstairs.Slot)-outside).sqrMagnitude<.01f,"overview returned the casualty upstairs");
+                Check((view.Member(group,upstairs.Slot)-there).sqrMagnitude<.0225f,$"overview moved the casualty to {view.Member(group,upstairs.Slot)} from {there}");
 
                 var survivor=residents.People[1];
                 survivor.Position=survivor.Previous=farm.Door;
@@ -1681,7 +1716,7 @@ namespace Siltline.Editor
                     $"casualty {survivor.Key} hips {beforeFall} to {hipsAfterFall.position} below roof {floor}, "+
                     $"lift {survivor.Lift}, rig {survivorRig.position}, anchor {view.Member(group,survivor.Slot)}");
                 survivor.Eject(game.Map,entryTick);
-                outside=survivor.Position.World(game.Map.Elevation(survivor.Position));
+                var outside=survivor.Position.World(game.Map.Elevation(survivor.Position));
                 Frame(survivor.Position,0);
                 Check(Drawn(survivorRig) && (hipsAfterFall.position-outside).sqrMagnitude<1,
                     "paused casualty inherited the roof after ejection");

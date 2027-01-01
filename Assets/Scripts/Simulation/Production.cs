@@ -350,11 +350,7 @@ namespace Siltline
             {
                 if (post.Side!=f.Side || post==f.Sites[0] || post.Lost || !f.Sites.Contains(post))
                     return new OrderCheck("Choose a friendly forward base");
-                if (role==Role.Hauler)
-                {
-                    if (post.Priority==Urgency.Paused) return new OrderCheck("Resume this road to add a truck");
-                }
-                else if (!post.Linked && post!=f.SupplyRoot)
+                if (role!=Role.Hauler && !post.Linked && post!=f.SupplyRoot)
                     return new OrderCheck("Forward base not linked");
             }
             else if (!unit.Helicopter && post!=null && PostError(f,role,post) is string reason) return new OrderCheck(reason);
@@ -362,7 +358,8 @@ namespace Siltline
             if (order.source==null) return new OrderCheck("This base is lost");
             var bill=f.Payable(order.cost,order.staff,recruits:true);
             if (!bill.Success) return bill;
-            return new OrderCheck(null,bill.Missing);
+            return new OrderCheck(null,bill.Missing,role==Role.Hauler && post?.Priority==Urgency.Paused ?
+                "Its truck waits until the road is resumed" : null);
         }
 
         // Where a helicopter ordered now would come in: a pad that works, or else the first one on order. Neither means
@@ -765,8 +762,24 @@ namespace Siltline
             return null;
         }
 
+        // A site of another army's is only asked about where Stores lists it.
         static bool LocalStock(Force f,Site site,Vector2 at,int reach) =>
-            site.Side==f.Side && site.Ammo>0 && site.Node && DistanceSquared(site.Position,at)<=reach*reach && ServiceOpen(site);
+            site.Ammo>0 && site.Node && DistanceSquared(site.Position,at)<=reach*reach && (site.Side!=f.Side || ServiceOpen(site));
+
+        // Whose shelves an army's men and parked trucks can help themselves to: its own, and those of the enemy's sites
+        // that it has overrun and nobody is taking back.
+        [LanLocal("Listed anew at every use")] readonly List<Site> stores=new();
+        List<Site> Stores(Force f)
+        {
+            stores.Clear();
+            stores.AddRange(f.Sites);
+            foreach (var other in sides)
+                if (other.Alliance!=f.Alliance)
+                    foreach (var site in other.Sites)
+                        if (site.Lost && site.Capture>=1 && (site.Claimant==0 || site.Claimant==f.Alliance) && site.Host?.Collapsed!=true)
+                            stores.Add(site);
+            return stores;
+        }
 
         internal static bool ServiceOpen(Site site) => !site.Lost && site.Capture<=0 && site.Host?.Collapsed!=true;
 
@@ -853,7 +866,7 @@ namespace Siltline
             return true;
         }
 
-        static bool IssueLocalAmmo(Section s,int turn,ref (int issued,int nextDry) draw,bool dry)
+        static bool IssueLocalAmmo(Section s,List<Site> sites,int turn,ref (int issued,int nextDry) draw,bool dry)
         {
             if (!s.Stats.Human || s.Wiped || s.Safe || s.Isolated) return false;
             // Stocks only decrease during the dry rounds. A skipped weapon cannot qualify later.
@@ -867,7 +880,7 @@ namespace Siltline
                 int paid=(draw.issued & slot)!=0 ? member.RoundCost : 0;
                 int budget=dry ? member.RoundCost : Person.Refill-paid;
                 if (budget<member.RoundCost) continue;
-                foreach (var site in s.Company.Sites)
+                foreach (var site in sites)
                 {
                     if (!LocalStock(s.Company,site,p.Position,InfantryReach) ||
                         !ReloadInfantry(p,ref site.Ammo,budget) && (dry || !p.TakePiece(ref site.Ammo))) continue;
@@ -957,6 +970,7 @@ namespace Siltline
             // Share even the last delivery one dry weapon per squad at a time.
             // Track paid slots through top-ups and reserve draws this tick only.
             int turn=Ticks/10;
+            var shelves=Stores(f);
             bool again;
             do
             {
@@ -964,13 +978,13 @@ namespace Siltline
                 for (int i=0;i<teams.Count;i++)
                 {
                     var s=teams[(i+turn)%teams.Count];
-                    again|=IssueLocalAmmo(s,turn,ref draws[s.Id],dry:true);
+                    again|=IssueLocalAmmo(s,shelves,turn,ref draws[s.Id],dry:true);
                 }
             } while (again);
             for (int i=0;i<teams.Count;i++)
             {
                 var s=teams[(i+turn)%teams.Count];
-                IssueLocalAmmo(s,turn,ref draws[s.Id],dry:false);
+                IssueLocalAmmo(s,shelves,turn,ref draws[s.Id],dry:false);
             }
 
             foreach (var s in teams)
@@ -991,10 +1005,14 @@ namespace Siltline
                 bool piece=s.Stats.Human && s.NextPiece(draws[s.Id].issued)!=null;
                 if (s.Reserve<s.Capacity || vehicle && leader.NeedsVehicleAmmo || piece)
                 {
-                    foreach (var depot in f.Sites)
+                    foreach (var depot in shelves)
                     {
                         if (!LocalStock(f,depot,at,f.ResupplyReach)) continue;
-                        if (ReceiveStores(s,ref depot.Ammo,freight?FreightRate:18,true,Floor(f,depot))==0) continue;
+                        // Nothing of theirs is left behind for their troops. What a truck lifts there it brings home as loot.
+                        bool theirs=depot.Side!=f.Side;
+                        int held=s.Reserve;
+                        if (ReceiveStores(s,ref depot.Ammo,freight?FreightRate:18,true,theirs ? 0 : Floor(f,depot))==0) continue;
+                        if (theirs && freight) s.Loot+=Mathf.Max(0,s.Reserve-held);
                         served=true;
                         if (vehicle) s.BeginTransfer(Ticks);
                         break;

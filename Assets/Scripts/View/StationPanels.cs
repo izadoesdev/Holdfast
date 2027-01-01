@@ -25,7 +25,7 @@ namespace Siltline
         {
             Text(title,r.x+4,r.y+17,Letters.Head,white,Type.Heavy,max:134);
             Text(state,r.xMax-77,r.y+17,Letters.Body,tint,Type.Heavy,Align.Right,max:93);
-            if (!PlanningWatch) StationButton(new Rect(r.xMax-70,r.y+1,70,31),"×",Action.Back,0,paper,"Back to orders","Esc");
+            if (!PlanningWatch) ToolIcon(new Rect(r.xMax-38,r.y+1,38,31),"close",Action.Back,"Close");
         }
 
         // Only plans use the drawer. A completed station keeps the selected groups for orders.
@@ -91,7 +91,7 @@ namespace Siltline
                 Link(plan.Icon,label,error==null?Action.Extend:Action.Block,(int)type,Join(error??tip,"  ·  ",price),
                     plan.Cost==0?"Free":plan.Line?Phrase("{0}/m",plan.Cost):Number(plan.Cost));
             }
-            Plan(Works.Trench,"Trench","Drag a trench from this base. Your excavator digs it");
+            Plan(Works.Trench,"Trench","Drag a trench from this base. Your digger digs it");
             Plan(Works.MGNest,"MG nest","Build a machine gun nest joined to it");
             Plan(Works.Bunker,"Bunker","Build a bunker joined to it");
             if (Outpost==null)
@@ -121,8 +121,7 @@ namespace Siltline
             Sign(Station.Plan.Icon,new Vector2(x+11,r.y+20),Signs.Middle,friendlyMark);
             Text(Upper(Station.Name),x+34,r.y+20,Letters.Body,white,Type.Heavy,spacing:.8f,max:nameWidth);
             var close=new Rect(r.xMax-38,r.y,38,34);
-            bool hot=Hitbox(close,Action.Back,"Close   Esc");
-            Sign("close",close.center,Signs.Middle,hot?white:muted);
+            ToolIcon(close,"close",Action.Back,"Close");
 
             ReadNetwork(Station);
             var stop=FindStop(Station,null);
@@ -231,7 +230,7 @@ namespace Siltline
             }
             if (stop.Covered) return (stop.Inbound>0?"Ammo inbound":"Truck at pickup",friendlyMark);
             if (Station.Runners.fetching>0 && Station.Courier?.ErrandTo!=null) return ("Runner dispatched",friendlyMark);
-            return stop.Missing==0 ? ("Stocked",friendlyMark) : ("Waiting",white);
+            return stop.Missing==0 ? ("Stocked",friendlyMark) : Outpost!=null && Station.Courier==null ? ("No ammo on the way",white) : ("Waiting",white);
         }
 
         void FortifyButton(Rect rect,Structure b)
@@ -354,7 +353,7 @@ namespace Siltline
             {
                 void Amount(int glyph,int value,float edge,MissingResource resource)
                 {
-                    var tint=missing==resource?white:refund!=null?friendlyMark:paper;
+                    var tint=missing==resource?shortfall:refund!=null?friendlyMark:paper;
                     Sign(glyph==11?"box":"people",new Vector2(edge-8,y),Signs.Small,tint);
                     Text(refund==null?Number(value):Phrase("+{0}",value),edge-20,y,Letters.Body,tint,Type.Heavy,Align.Right);
                 }
@@ -396,7 +395,7 @@ namespace Siltline
                     entry.count>1?" · Right-click to cancel the last one · ":" · Right-click to cancel for ",RefundAmount(entry.last));
             }
             // A teammate can move muster while this base still has orders.
-            if (!here || automatic && stop.Paused) action=first==null ? Action.Block : Action.RefundOnly;
+            if (!here) action=first==null ? Action.Block : Action.RefundOnly;
             int id=action==Action.RefundOnly ? entry.last.Ticket : automatic?stop.Id:unit.OrderId;
             var refund=action==Action.RefundOnly ? entry.last : null;
             bool buy=refund==null && error==null && !StationPending;
@@ -531,7 +530,7 @@ namespace Siltline
             }
             StationButton(new Rect(r.x,r.y+40,104,31),"Clear teams",Action.WatchPreset,0,paper);
             if (PlanningWatch)
-                StationButton(new Rect(r.x+108,r.y+40,r.width-108,31),"Find open ground",Action.FindGround,0,paper);
+                StationButton(new Rect(r.x+108,r.y+40,r.width-108,31),"Find site",Action.FindGround,0,paper);
             else
             {
                 Text(StationPending?WaitingForHost:WorkLabel(WatchJob,r.width-116),r.xMax-4,r.y+54,Letters.Body,paper,Type.Heavy,Align.Right,max:r.width-116);
@@ -582,6 +581,27 @@ namespace Siltline
             if (trip.fetching>0) return Join(trench?"Trench to ":post.Courier?.ErrandTo==null?"Report to ":"Runner going to ",trip.source.Name);
             if (trip.returning>0) return trench?"Returning in trench":"Runner returning";
             return null;
+        }
+
+        // A radio station or bunkhouse in the open has no house panel. It opens in the drawer, to be taken down there.
+        internal static bool PlainService(Site site) => site.Host==null && site.Type is Works.Relay or Works.Bunkhouse;
+
+        void ServiceOrders(Rect r)
+        {
+            StationHeader(r,Clinic.Name,Clinic.Type==Works.Relay ? Phrase("{0} m radius",Game.Own.RadioReach(Clinic)) :
+                Phrase("{0} beds",Clinic.Plan.Beds),paper);
+            float y=r.y+48;
+            y+=WrappedCopy(Clinic.Plan.Description,r.width-8,r.x+4,y+Tall(Letters.Body),paper);
+            TakeDownButton(new Rect(r.x,y+16,r.width,37));
+        }
+
+        // Where the drawer's place can be taken down.
+        bool TakeDownButton(Rect r)
+        {
+            if (!Game.CanTakeDown(Game.Own,null,Clinic)) return false;
+            StationButton(r,"Take down",Action.TakeDown,Game.Sites.IndexOf(Clinic),paper,
+                Clinic.Host==null ? "Its staff come back. No refund." : "Its staff come back. The building stays. No refund.");
+            return true;
         }
 
         internal int CarePage;
@@ -638,7 +658,9 @@ namespace Siltline
                 help=RecruitHint(quote.result,"They come here from the base. You pay when they are trained.");
             }
             Text(status,x+54,y+165,Letters.Body,order?.Left<=0?white:ward.Requested?paper:muted,max:r.width-58);
-            StationButton(new Rect(x,y+185,r.width,37),command,Action.CareTeam,0,ward.Requested?white:friendlyMark,help);
+            // Beside the order button: a low window has no line to spare above the wounded.
+            float commandWidth=TakeDownButton(new Rect(r.xMax-88,y+185,88,37)) ? r.width-96 : r.width;
+            StationButton(new Rect(x,y+185,commandWidth,37),command,Action.CareTeam,0,ward.Requested?white:friendlyMark,help);
             string price=order!=null ? Join("Refund · ",RefundAmount(order)) :
                 Join(ward.Team==null?null:"Replacement · ",OrderCost(quote.price,quote.staff)," · 1 slot");
             Text(price,x+4,y+239,Letters.Body,!ward.Requested && quote.result.Shortage?white:paper,Type.Heavy,max:r.width-8);

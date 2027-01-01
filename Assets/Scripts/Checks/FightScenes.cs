@@ -979,7 +979,7 @@ namespace Siltline
                 null : $"Fall back missed the squad or claimed an early reply / {field.Message}");
             if (group.Pending)
             {
-                Require(hud.TaskLine(group,500,out bool waiting)!="Breaking contact" && waiting ?
+                Require(hud.TaskLine(group,500,out bool waiting)!="Retreating" && waiting ?
                     null : "A pending withdrawal was presented as a sprint");
                 Save("WithdrawalSent");
             }
@@ -1004,7 +1004,7 @@ namespace Siltline
             }
             if (film==null) yield return posed;
             Require(!group.Pending && field.Message!=FieldGame.WithdrawalSent &&
-                hud.TaskLine(group,500,out _)=="Breaking contact" ? null : "Withdrawal did not replace the sent notice with the reported task");
+                hud.TaskLine(group,500,out _)=="Retreating" ? null : "Withdrawal did not replace the sent notice with the reported task");
             Save("BreakContact");
             if (film!=null)
                 for (int i=0;i<120;i++)

@@ -19,6 +19,8 @@ namespace Siltline
         internal Vector2 Focus;
         internal float Span, Bearing, Remainder;
         internal int[][] Groups;
+        // Taken over from a replay, to try another way. Such a battle is never written down.
+        internal bool Branched;
         // All of the above as it stands in the file, then the packets.
         internal byte[] Header;
         internal (int tick,byte[] data)[] History;
@@ -38,8 +40,9 @@ namespace Siltline
 
     internal sealed partial class LanSession
     {
-        internal const int MinuteTicks=60*Hz;
         const int GroupSets=10;
+        // The recording of a battle taken over from a replay.
+        internal bool Branched;
 
         // A local desk has no peers. Commit still records the intent before applying it.
         internal void Record(Skirmish match)
@@ -59,6 +62,25 @@ namespace Siltline
         {
             if (history.Count==0 || history[^1].tick!=game.Ticks || (Packet)history[^1].data[0]!=Packet.Frame)
                 SendFrame(true);
+            return Snapshot(focus,span,bearing,remainder,selected,groups,history.ToArray());
+        }
+
+        // The battle as far as this desk has replayed it, to fight on from. Later orders are left out, and a
+        // checked frame of this moment closes it. The replay itself is not touched.
+        internal BattleResume Branch(Vector2 focus,float span,float bearing)
+        {
+            var packets=history.GetRange(0,history.Count-pending.Count);
+            Begin(Packet.Frame,game.Ticks).Bit(true);
+            output.Hash(game.LanFingerprint());
+            packets.Add((game.Ticks,Payload.ToArray()));
+            var branch=Snapshot(focus,span,bearing,0,null,new List<Group>[GroupSets-1],packets.ToArray());
+            branch.Branched=true;
+            return branch;
+        }
+
+        BattleResume Snapshot(Vector2 focus,float span,float bearing,float remainder,
+            List<Group> selected,List<Group>[] groups,(int tick,byte[] data)[] packets)
+        {
             var owners=new int[game.Towns.Count];
             for (int i=0;i<owners.Length;i++) owners[i]=MatchRules.IndexOf(game.Towns[i].Owner)+1;
             var ids=new int[groups.Length+1][];
@@ -72,7 +94,7 @@ namespace Siltline
                 Map=Map, Rules=Rules, Seed=Seed, Tick=game.Ticks,
                 Score=game.OwnScore, OpponentScore=game.FoeScore, TownOwners=owners,
                 Focus=focus, Span=span, Bearing=bearing, Remainder=remainder, Groups=ids,
-                History=history.ToArray()
+                History=packets
             };
             Header(output.Write(),save);
             save.Header=Payload.ToArray();
@@ -85,7 +107,7 @@ namespace Siltline
             var groups=new int[GroupSets][];
             Array.Fill(groups,Array.Empty<int>());
             return new BattleResume {
-                Map=Map, Rules=Rules, Seed=Seed, Focus=focus, Span=span, Bearing=bearing, Groups=groups,
+                Map=Map, Rules=Rules, Seed=Seed, Focus=focus, Span=span, Bearing=bearing, Groups=groups, Branched=Branched,
                 History=history.FindAll(static entry=>entry.tick==0).ToArray()
             };
         }
@@ -164,7 +186,12 @@ namespace Siltline
         readonly string path;
         Task writes=Task.CompletedTask;
         internal BattleResume Open { get; private set; }
-        internal string Problem { get; private set; }
+        internal const string Unwritten="Couldn't save the battle. Check free disk space.";
+        // Set by the writing thread when a battle didn't reach the disk, cleared by the next write that does.
+        volatile bool failed;
+        internal bool Failed => failed;
+        string problem;
+        internal string Problem => failed ? Unwritten : problem;
 
         internal BattleFile(string path,LanSession reader)
         {
@@ -189,19 +216,26 @@ namespace Siltline
                 }
                 Open=reader.ReadBattle(new Wire().Read(bytes.AsSpan(start,end-start)));
                 if (Open!=null) Open.War=opening;
-                if (Open==null) Problem="This battle was saved by another version of the game.";
+                if (Open==null) problem="This battle was saved by another version of the game.";
             }
-            catch (Exception e) when (e is Newtonsoft.Json.JsonException or InvalidDataException or EndOfStreamException or FormatException or ArgumentException) { Forget(); }
+            catch (Exception e) when (e is Newtonsoft.Json.JsonException or InvalidDataException or EndOfStreamException or FormatException or ArgumentException) { Discard(); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
 
         internal void Forget() => Write(null);
 
+        // Gone because it can't be used, and the title says so.
+        internal void Discard()
+        {
+            Forget();
+            problem="Your saved battle couldn't be restored and was removed.";
+        }
+
         internal void Write(BattleResume snapshot)
         {
             Open=snapshot;
-            Problem=null;
-            Queue(() =>
+            problem=null;
+            Queue(battle:snapshot!=null,operation:() =>
             {
                 string temp=path+".tmp";
                 if (snapshot==null) { File.Delete(path); return; }
@@ -220,13 +254,13 @@ namespace Siltline
             });
         }
 
-        void Queue(System.Action operation)
+        void Queue(System.Action operation,bool battle=false)
         {
             writes=writes.ContinueWith(_ =>
             {
-                try { operation(); }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
+                try { operation(); failed=false; }
+                catch (IOException) { failed|=battle; }
+                catch (UnauthorizedAccessException) { failed|=battle; }
             },TaskScheduler.Default);
         }
 

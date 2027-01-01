@@ -196,7 +196,7 @@ namespace Siltline
             var clips=play.CanWatch ? play.Film?.Clips : null;
             bool film=clips is { Count:>0 };
             var action=film ? Action.WatchFilm : play.CanWatch ? Action.WatchBattle : Action.Review;
-            bool hot=MenuHit(button,action,action==Action.Review ? report.Turn : 0);
+            bool hot=MenuHit(button,action,action==Action.Review ? report.TurnId : 0);
             Plate(button,hot ? smokeHot : smoke,rimLit);
             Sign("play",new Vector2(button.x+button.height*.5f,button.center.y),Signs.Small,white);
             Text(film ? FilmTitle : play.CanWatch ? "Watch battle" : "Review battle",button.center.x+bodyTall*.6f,

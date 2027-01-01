@@ -1450,7 +1450,7 @@ namespace Siltline
             // What burns behind covers in the roof tears the tank open when it throws them off, and not before.
             if (loss.Vent!=Vector3.zero && age<FieldEffects.PanelVent(seed)) return;
             var finish=library[v.Spec.Build].transform.Find(v.Spec.Build).GetComponent<MeshRenderer>().sharedMaterial;
-            AttachWreck(v,loss,finish,key);
+            AttachWreck(v,loss,Own(finish,v.Model,true),key);
             PlanLids(v,key,seed,thrown);
             if (activeTracks.Remove(f)) ReleaseTracks(f);
             foreach (var part in f.Renderers)
@@ -1775,6 +1775,7 @@ namespace Siltline
             if (pose.Dead)
             {
                 if (f.Wear.Dirty) Opacity(f,f.Opacity,true);
+                rig.Rotor?.Still();
                 effects.Motor(role,f.DisplayPoint,rotation,pose,f.Phase,age,0,rig);
                 // Its blades fly once the wreck is there. After a load that can take a few frames.
                 if (rig.Bellied) down&=rig.Wreck && rig.Rotor.Fling(game.Map,age);

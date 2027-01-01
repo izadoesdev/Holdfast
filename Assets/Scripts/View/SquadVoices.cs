@@ -41,6 +41,8 @@ namespace Siltline
             public Say Said;
             public string Voice;
             public float UnheardSince=Never;
+            // When a squad was last reported riding in this unit.
+            public float CarriedAt=Never;
             public int Direction=-1, OrderedAt=-1;
             // The enemy vehicle this crew called last, and when.
             public (int? key,float at) Called=(null,Never);
@@ -189,6 +191,8 @@ namespace Siltline
             heardTo=game.Ticks;
             if (skipped) { Skip(); return; }
             if (paused) return;
+            foreach (var g in game.OwnDesk.Units)
+                if (g.Riding is { } hull) Of(hull.Id).CarriedAt=clock;
             if (game.Winner!=0) { if (!closed) Close(); }
             else
             {
@@ -239,7 +243,7 @@ namespace Siltline
             closed=true;
             Skip();
             lineEnd=clock;
-            plan.Enqueue((1.2f,() => Command(game.Winner==game.Viewer ? "BattleWon" : "BattleLost",-1,default,mood:"over")));
+            plan.Enqueue((1.2f,() => Command(game.Relative(game.Winner)==1 ? "BattleWon" : "BattleLost",-1,default,mood:"over")));
         }
 
         // Every key up now, and nobody answers what was cut short.
@@ -365,10 +369,12 @@ namespace Siltline
             {
                 // The player knows what he ordered. Only the answer is news.
                 team.OrderedAt=call.At;
-                team.ByItself=clock>orderedUntil;
-                if (!team.ByItself && waiting?.News is { Prompt:true, Say:Say.Ack }) waiting=null;
+                bool waited=call.Count>0, fresh=!waited && clock<=orderedUntil;
+                team.ByItself=!waited && !fresh;
+                // A drive that waited for passengers is answered when it leaves, and takes nothing from what was ordered since.
+                if (fresh && waiting?.News is { Prompt:true, Say:Say.Ack }) waiting=null;
                 // Nobody still owes an answer to an earlier order of the player's.
-                if (!team.ByItself)
+                if (fresh)
                     foreach (var other in teams.Values)
                         if (other.OrderedAt!=call.At) Dropped+=other.News.RemoveAll(static n => n.Prompt);
                 Dropped+=team.News.RemoveAll(n => n.Say is Say.Ack or Say.Unable or Say.Paused or Say.InPosition);
@@ -436,8 +442,8 @@ namespace Siltline
             {
                 var town=game.Towns[i];
                 if (town.Owner==owners[i] && town.Contested==contested[i]) continue;
-                string key=town.Owner!=owners[i] ? town.Owner==game.Viewer ? "TownTaken" : owners[i]==game.Viewer ? "TownLost" : null :
-                    town.Contested && !contested[i] && town.Owner==game.Viewer ? "TownContested" : null;
+                string key=town.Owner!=owners[i] ? game.Relative(town.Owner)==1 ? "TownTaken" : game.Relative(owners[i])==1 ? "TownLost" : null :
+                    town.Contested && !contested[i] && game.Relative(town.Owner)==1 ? "TownContested" : null;
                 (owners[i],contested[i])=(town.Owner,town.Contested);
                 // A fight may end without a change of owner, even while the recording loads.
                 if (waiting?.TownNews!=null && waiting.Place==town.Center && (key!=null || waiting.TownNews=="TownContested")) waiting=null;
@@ -1190,7 +1196,8 @@ namespace Siltline
             var gone=Unit(call.Unit);
             // A crew that is getting out is not dead. It says itself that it was hit, and if nobody heard that, Command misses it.
             bool alive=!gone.Stats.Human && game.Teams(gone.Side)[gone.Id].Leader.CrewSurvives;
-            int witness=alive ? -1 : Nearest(gone,null,120);
+            // Riders are still climbing out, or their reports have only just said so. Nobody calls them all dead.
+            int witness=alive || clock-Of(call.Unit).CarriedAt<Window ? -1 : Nearest(gone,null,120);
             var reply=witness>=0 ? Reply(witness,"Gone",call) : null;
             if (reply!=null) reply.Priority=5;
             bool more=++FightOf(gone.Position).Lost==2;

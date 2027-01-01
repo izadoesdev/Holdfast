@@ -106,18 +106,76 @@ namespace Siltline
             internal float Length;
             internal float Trim=1, Attack, Crack;
 
-            internal Sound(AudioClip clip)
+            internal Sound(AudioClip clip) : this(clip,out var sums) => sums?.Invoke();
+
+            // Unity gives the samples to the main thread only. What is worked out from the copy is handed back, for any thread.
+            internal Sound(AudioClip clip,out System.Action sums)
             {
                 Clip=clip;
                 if (clip.loadState!=AudioDataLoadState.Loaded) clip.LoadAudioData();
-                Read();
+                sums=Copy();
             }
 
-            internal void Read()
+            internal void Read() => Copy()?.Invoke();
+
+            // A laptop's speakers give little below this, and a loop may lose this much of itself to that.
+            internal const float SpeakerHz=250, SpeakerLoss=6;
+
+            // What a loop loses on such speakers, in dB.
+            internal static float Lost(System.ReadOnlySpan<float> loop,int rate)
+            {
+                var first=RadioSet.Biquad.Pass(SpeakerHz,rate,true);
+                var second=first;
+                double all=0, through=0;
+                // Round the loop once before counting, so the seam is filtered like any other sample.
+                for (int i=-loop.Length;i<loop.Length;i++)
+                {
+                    float x=loop[i<0 ? i+loop.Length : i], high=second.Run(first.Run(x));
+                    if (i<0) continue;
+                    all+=x*x;
+                    through+=high*high;
+                }
+                return through>0 ? 10*Mathf.Log10((float)(all/through)) : float.PositiveInfinity;
+            }
+
+            // The loop's own sound above the corner is raised until it loses no more than that, at the same level as before.
+            internal static void ForSmallSpeakers(System.Span<float> loop,int rate)
+            {
+                if (Lost(loop,rate)<=SpeakerLoss) return;
+                var lifted=new float[loop.Length];
+                float low=0, high=24;
+                for (int step=0;step<10;step++)
+                {
+                    float shelf=(low+high)*.5f;
+                    Shelve(loop,lifted,shelf,rate);
+                    if (Lost(lifted,rate)>SpeakerLoss) low=shelf; else high=shelf;
+                }
+                Shelve(loop,lifted,high,rate);
+                double before=0, after=0;
+                for (int i=0;i<loop.Length;i++)
+                {
+                    before+=loop[i]*loop[i];
+                    after+=lifted[i]*lifted[i];
+                }
+                float level=Mathf.Sqrt((float)(before/after));
+                for (int i=0;i<loop.Length;i++) loop[i]=lifted[i]*level;
+
+                static void Shelve(System.ReadOnlySpan<float> from,float[] to,float decibels,int rate)
+                {
+                    var shelf=RadioSet.Biquad.Shelf(SpeakerHz,rate,decibels);
+                    for (int i=-from.Length;i<from.Length;i++)
+                    {
+                        float y=shelf.Run(from[i<0 ? i+from.Length : i]);
+                        if (i>=0) to[i]=y;
+                    }
+                }
+            }
+
+            System.Action Copy()
             {
                 var clip=Clip;
 #if UNITY_WEBGL && !UNITY_EDITOR
-                if (clip.loadState!=AudioDataLoadState.Loaded) return;
+                if (clip.loadState!=AudioDataLoadState.Loaded) return null;
 #endif
                 Rate=clip.frequency;
                 Channels=clip.channels;
@@ -125,11 +183,17 @@ namespace Siltline
                 int count=clip.samples*Channels;
                 bool pack=Channels==1 && !clip.preloadAudioData && clip.name.Length>0 && char.IsDigit(clip.name[^1]);
                 var buffer=pack ? System.Buffers.ArrayPool<float>.Shared.Rent(count) : new float[count];
-                try
+                if (count==0 || !clip.GetData(new System.Span<float>(buffer,0,count),0))
+                {
+                    if (pack) System.Buffers.ArrayPool<float>.Shared.Return(buffer);
+                    throw new System.InvalidOperationException("Cannot decode "+clip.name);
+                }
+                // An engine that idles is nearly all bass, and its loop holds nothing but what it sounds like.
+                bool engine=Channels==1 && clip.name.StartsWith("Engine",System.StringComparison.Ordinal) && !char.IsDigit(clip.name[^1]);
+                return () =>
                 {
                     var pcm=new System.Span<float>(buffer,0,count);
-                    if (pcm.Length==0 || !clip.GetData(pcm,0))
-                        throw new System.InvalidOperationException("Cannot decode "+clip.name);
+                    if (engine) ForSmallSpeakers(pcm,Rate);
                     // Match the loudest half-second to the reference report
                     // (-16.5 dBFS RMS). Late-building whistles keep their attack.
                     int window=System.Math.Min(pcm.Length,Rate*Channels/2);
@@ -161,14 +225,12 @@ namespace Siltline
                     Crack=Trim*Mathf.Sqrt((float)(crack/onset));
                     Attack=Trim*Mathf.Sqrt((float)(first/onset));
                     Samples=pack ? new Pcm(pcm) : new Pcm(buffer);
+                    if (pack) System.Buffers.ArrayPool<float>.Shared.Return(buffer);
 #if UNITY_WEBGL && !UNITY_EDITOR
+                    // The web has only the one thread, so this is still the main one.
                     if (pack) clip.UnloadAudioData();
 #endif
-                }
-                finally
-                {
-                    if (pack) System.Buffers.ArrayPool<float>.Shared.Return(buffer);
-                }
+                };
             }
         }
 
@@ -786,6 +848,14 @@ namespace Siltline
             return sound;
         }
 
+        // Decode with the sums left to the caller, for another thread. Null if the clip was decoded before.
+        internal static System.Action Begin(AudioClip clip)
+        {
+            if (library.ContainsKey(clip)) return null;
+            library.Add(clip,new Sound(clip,out var sums));
+            return sums;
+        }
+
         internal static void ReleaseGenerated(AudioClip clip)
         {
             if (!clip) return;
@@ -823,18 +893,36 @@ namespace Siltline
         // it, and gives loud things near him a second voice on that route.
         internal Vector2? Microphone;
 
+        AudioSource speaker;
         internal void Open()
+        {
+            Fit();
+#if !UNITY_WEBGL || UNITY_EDITOR
+            speaker=gameObject.AddComponent<AudioSource>();
+            speaker.playOnAwake=false;
+            speaker.priority=0;
+            speaker.spatialBlend=0;
+            speaker.loop=true;
+            speaker.Play();
+            AudioSettings.OnAudioConfigurationChanged+=Reopen;
+#endif
+        }
+
+        void OnDestroy() => AudioSettings.OnAudioConfigurationChanged-=Reopen;
+
+        // A new output device stops every source and may run at another rate.
+        // The mixer stands still while its buffers are made again; its voices stay.
+        void Reopen(bool deviceChanged)
+        {
+            speaker.Stop();
+            Fit();
+            speaker.Play();
+        }
+
+        void Fit()
         {
             AudioSettings.GetDSPBufferSize(out int frames,out _);
             Configure(AudioSettings.outputSampleRate,frames);
-#if !UNITY_WEBGL || UNITY_EDITOR
-            var output=gameObject.AddComponent<AudioSource>();
-            output.playOnAwake=false;
-            output.priority=0;
-            output.spatialBlend=0;
-            output.loop=true;
-            output.Play();
-#endif
         }
 
         // One game-thread producer, one DSP reader. A growing ring keeps

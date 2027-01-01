@@ -361,7 +361,6 @@ class Model(Part):
     def __init__(self, name, atlas=None):
         super().__init__(name, atlas=atlas)
         self.parts = [self]
-        self.editor_only = name.removeprefix("Free") in ("Barracks", "MotorPool", "Watchtower")
 
     def joint(self, name, pivot):
         part = Part(f"{self.name}_{name}", pivot, self.atlas)
@@ -390,7 +389,7 @@ class Model(Part):
                 group.objects.link(obj)
 
     def export(self, material):
-        folder = EDITOR_MODELS if self.editor_only else MODELS
+        folder = MODELS
         folder.mkdir(parents=True, exist_ok=True)
         group = bpy.data.collections.new(self.name)
         bpy.context.scene.collection.children.link(group)

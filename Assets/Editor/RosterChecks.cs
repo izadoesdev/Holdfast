@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using UnityEngine;
 using static Siltline.CheckStage;
 
@@ -242,7 +243,7 @@ namespace Siltline.Editor
             var airCalls=new System.Collections.Generic.HashSet<string>();
             foreach (Faction faction in Enum.GetValues(typeof(Faction)))
             {
-                var game=new Skirmish(map,new MatchRules(BattleMode.Conquest,rival:Difficulty.Easy,alderFaction:faction));
+                var game=new Skirmish(map,new MatchRules(BattleMode.Conquest,rival:Difficulty.Easy,alderFaction:faction,guided:true));
                 var f=game.Company;
                 var truck=game.Groups[2];
                 var watch=PostRoster.Empty;
@@ -966,6 +967,19 @@ namespace Siltline.Editor
                 hud.BindSupplyCheck(field);
                 CheckOwnership(hud,field,vale);
                 field.BindCheckMatch(game);
+                object stepping=new PersonReport(person,20);
+                void Set(string name,object value) => typeof(PersonReport).GetField(name,BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public).SetValue(stepping,value);
+                Set("Duty",Duty.Moving);
+                foreach (var (why,word) in new[]{ (OwnStep.Fire,"To fire"),(OwnStep.Look,"To look") })
+                {
+                    Set("Aside",why);
+                    var stepper=new Group(0,"Crew",Role.Line,-1,1) { People=new[]{(PersonReport)stepping}, Present=1, ReportedAt=20, EnRoute=true };
+                    foreach (int house in new[]{ -1,0 })
+                    {
+                        (stepper.Garrison,stepper.Held)=(house,house+1);
+                        Require(hud.StripActivity(stepper)==word,$"A step of their own reads '{hud.StripActivity(stepper)}' on the tile, not '{word}'");
+                    }
+                }
                 Require(field.Prefs.ReadingSeconds("The crew is moving · to the next building")==Mathf.Max(4,field.Prefs.Notices.Value) &&
                     field.Prefs.ReadingSeconds("Wait")==field.Prefs.Notices.Value,"Report duration ignored words or the player setting");
                 crew.Reply=OrderReply.Short;

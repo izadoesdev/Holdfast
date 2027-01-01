@@ -7,7 +7,7 @@ from works import (broken_hall, broken_mast, broken_relay, broken_stores, casual
 
 def yard(name):
     m,f = site("Free"+name)
-    wreck = None if m.editor_only else m.fallen()
+    wreck = m.fallen()
     m.gravel(.048,.3)
     if wreck:
         wreck.gravel(.048,.3)
@@ -133,22 +133,6 @@ def hall(m,x,z,w,d,wall):
     m.detail.block((x+.45,1.07,front-.12),(.16,.059,.076),"silver")
 
 
-def barracks():
-    m,f,_=yard("Barracks")
-    for s in SIDES:
-        x=s*2.942
-        skeleton(f,x,.511,4.46,6.84,3.191)
-        hall(m,x,.511,4.632,7.018,"rust")
-        flysheet(m,x,-3,2.04,1.07,2.23,True)
-        for j in range(3):
-            m.block((x,3.34,j*1.73-1.16),(1.31,.47,1.34),"glass",.04)
-            m.block((x,3.61,j*1.73-1.16),(1.55,.12,1.49),"steel",.04)
-        drum(m,s*5.61,3.28)
-    stores(m,0,3.45,.43)
-    worklight(m,-.47,4.74,-3.67)
-    return m
-
-
 def bunkhouse():
     m,f=site("FreeBunkhouse")
     wreck=m.fallen()
@@ -272,69 +256,6 @@ def relay():
     return m
 
 
-def watchtower():
-    m,f=site("FreeWatchtower")
-    # Repurposed mill lookout. Keep the original 4.60 m landing.
-    for p in (m,f):
-        for s in SIDES:
-            for t in SIDES:
-                p.bar((s*1.29,0,t*1.29),(s*.91,4.47,t*.91),.141,.141,"alloy")
-                p.block((s*1.29,.18,t*1.29),(.37,.36,.37),"crete")
-            for y,r in ((.21,1.27),(2.32,1.09)):
-                b=r-.18
-                p.bar((s*r,y,r),(s*b,y+2.11,-b),.095,.101,"rust")
-                p.bar((r,y,s*r),(-b,y+2.11,s*b),.095,.101,"rust")
-                p.block((s*b,y+2.11,0),(.14,.16,2*b+.14),"steel")
-                p.block((0,y+2.11,s*b),(2*b+.14,.16,.14),"steel")
-        p.block((0,4.5,0),(2.74,.2,2.74),"plank",.1)
-    for s in SIDES:
-        for t in SIDES:
-            m.block((s*1.13,5.69,t*1.13),(.11,2.22,.11),"wood")
-        m.block((s*1.17,5.06,0),(.126,.94,2.37),"rib")
-        m.block((s*.797,5.06,-1.17),(.79,.94,.12),"rib")
-        m.block((s*.31,2.71,-1.415),(.065,5.42,.079),"steel")
-    for j in range(16):
-        m.block((0,.28+j*.283,-1.428),(.65,.057,.074),"steel")
-    m.block((0,5.06,1.17),(2.38,.94,.12),"rib")
-    m.block((0,6.76,0),(2.98,.16,2.98),"rust",.14,rotation(-4))
-    m.detail.block((.91,6.33,-1.18),(.37,.26,.24),"alloy",.035,front="lamp")
-    worklight(m,-1.13,7.98,1.13)
-    return m
-
-
-def motor_pool():
-    m,f,_=yard("MotorPool")
-    # Open tram repair shed, travelling hoist and two inspection pits.
-    for s in SIDES:
-        x=s*2.71
-        m.block((x,.068,0),(4.99,.079,9.6),"crete",.11)
-        m.block((x,.112,-.41),(1.03,.025,5.14),"night")
-        for t in SIDES:
-            m.block((x+t*.59,.13,-.41),(.14,.06,5.16),"hazard")
-        for p in (m,f):
-            for z in (-1.64,1.37,4.38):
-                a=s*5.31
-                p.block((a,2.12,z),(.26,4.24,.26),"rust")
-                p.bar((a,3.03,z),(s*4.12,4.16,z),.16,.19,"steel")
-                p.bar((a,4.16,z),(0,5.17,z),.17,.24,"alloy")
-            p.block((s*5.31,4.13,1.37),(.28,.24,6.27),"steel")
-        m.block((x,4.78,1.37),(5.61,.139,6.51),"roof",rot=rotation(0,0,-s*10.77))
-        m.block((s*5.32,1.34,2.86),(.16,2.58,3.04),"rib")
-        stores(m,s*3.51,3.39,.91)
-        for j in range(4):
-            m.pipe((s*6.14,.05+j*.27,-2.56),(s*6.14,.31+j*.27,-2.56),.53,"tire",cap="coal",n=14)
-    m.block((0,2.07,4.39),(10.62,4.14,.14),"rib")
-    m.block((0,4.06,-1.66),(10.98,.44,.32),"steel")
-    m.block((-2.34,3.76,-1.66),(1.07,.47,.62),"hazard")
-    for s in SIDES:
-        m.pipe((-2.34+s*.27,3.54,-1.66),(-2.34+s*.08,2.36,-1.66),.032,"coal",n=6)
-    m.detail.tube([(-2.34,2.37,-1.66),(-2.34,2.13,-1.66),(-2.18,2.09,-1.66),
-                   (-2.11,2.22,-1.66)],.054,"steel",7)
-    generator(m,4.77,-3.96)
-    worklight(m,-5.31,5.72,-1.64)
-    return m
-
-
 def models():
-    for build in (command,barracks,bunkhouse,clinic,depot,relay,watchtower,motor_pool):
+    for build in (command,bunkhouse,clinic,depot,relay):
         yield build()

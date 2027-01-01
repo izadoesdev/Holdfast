@@ -68,6 +68,7 @@ namespace Siltline
                 return game.Evacuate();
             }
 
+            internal override bool TurnsOnFight => true;
             internal override string ScoreName => "Groups home";
             internal override int? Score(Skirmish game,int side) => side<0 ? null : game.Evacuated;
 
@@ -148,7 +149,10 @@ namespace Siltline
                     ++Evacuated;
                     EvacuationDelivered=EvacuationLoad==EvacuationRun;
                     foreach (var desk in desks)
-                        desk.LogAt(Ticks,DeskUpdate.Delivery,$"Group {EvacuationLoad} reached {Company.Sites[0].Name} · {Evacuated} of 2 home",position:Company.Yard);
+                        desk.LogAt(Ticks,DeskUpdate.Delivery,$"Group {EvacuationLoad} reached {Company.Sites[0].Name} · {Evacuated} of 2 home",position:Company.Yard,
+                            subject:"Group "+EvacuationLoad);
+                    foreach (var force in sides)
+                        Desk(force.Side).Reported?.Invoke(force.Alliance==1 ? DeskUpdate.TownTaken : DeskUpdate.TownLost,Company.Yard);
                     Changed(Stake.Group,EvacuationLoad,1,Company.Yard);
                     EvacuationTruck=-1;
                     EvacuationLoad=0;

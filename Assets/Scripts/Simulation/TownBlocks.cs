@@ -266,6 +266,12 @@ namespace Siltline
         // Enemy ground on the ring or the streets behind it.
         internal bool Disputed(ControlHistory field)
         {
+            if (!field.Disputes.TryGetValue(this,out bool disputed)) field.Disputes[this]=disputed=EnemyOn(field);
+            return disputed;
+        }
+
+        bool EnemyOn(ControlHistory field)
+        {
             foreach (int cell in perimeter)
                 if (field.At(cell).foe>=ControlHistory.BorderLevel) return true;
             foreach (int cell in approaches)

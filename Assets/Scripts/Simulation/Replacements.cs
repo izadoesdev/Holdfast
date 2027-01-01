@@ -165,9 +165,8 @@ namespace Siltline
                 var g=desk.Units[s.Id];
                 if (g.Dead==0 && s.ReplacementDue==0) continue;
                 int cost=s.Stats.ReplacementCostFor(f.Faction);
-                var vacancy=s.Riding==null && g.Boarding==null && !s.Wiped && !s.Safe && !s.Isolated && f.Personnel>0 && f.Supplies>=cost
-                    ? Vacancy(s,g) : null;
-                var origin=s.Leader.Inside && s.Garrison!=null ? s.Garrison.Door : s.Position;
+                var vacancy=Vacancy(f,s,g,cost,out _);
+                var origin=MusterFrom(s);
                 var site=vacancy==null ? null : ServiceSite(f,origin,repair:false);
                 var truck=vacancy!=null && site==null ? ServiceTruck(f,origin,repair:false) : null;
                 if (site==null && truck==null)
@@ -238,12 +237,42 @@ namespace Siltline
             }
         }
 
+        static Vector2 MusterFrom(Section s) => s.Leader.Inside && s.Garrison!=null ? s.Garrison.Door : s.Position;
+
+        const string ShortOfSupplies="Replacement waits for supplies";
+
+        // For the card: what keeps a reported loss from being replaced. Read only, worked out when asked.
+        internal string ReplacementWaits(Group g)
+        {
+            var s=Team(g);
+            if (!g.Stats.Human || g.Dead==0 || s.Party>=0 || g.Stats.Unarmed) return null;
+            var f=s.Company;
+            int cost=s.Stats.ReplacementCostFor(f.Faction);
+            // The price is put in here, so that the half-second review writes no text.
+            if (Vacancy(f,s,g,cost,out var held)==null)
+                return held==ShortOfSupplies ? $"Replacement waits for {cost} supplies" : held;
+            if (s.ReplacementDue>0)
+                return Ticks<s.ReplacementDue ? "Replacement on the way" :
+                    g.Pending ? "Replacement waits for the order to get through" : "Replacement waits for room inside";
+            var origin=MusterFrom(s);
+            return ServiceSite(f,origin,repair:false)==null && ServiceTruck(f,origin,repair:false)==null ?
+                "Replacement: stop by a base or supply truck" : "No clear way in for a replacement";
+        }
+
         // Recruits come to where the squad has stopped, out of the fight. What one of the others is still busy with holds
         // nobody up.
-        Person Vacancy(Section s,Group g)
+        Person Vacancy(Force f,Section s,Group g,int cost,out string held)
         {
-            if (!s.Leader.Mobile || s.Leader.TravelPending || s.Leader.Inside && s.Leader.Building!=s.Garrison ||
-                s.Garrison is { Holdable:false } or { Contested:true }) return null;
+            held=null;
+            if (s.Wiped || s.Safe) return null;
+            held=s.Riding!=null || g.Boarding!=null ? "Replacement waits until they dismount" :
+                s.Isolated ? "No replacement can reach them" :
+                f.Personnel<=0 ? "Replacement waits for a free person" :
+                f.Supplies<cost ? ShortOfSupplies :
+                !s.Leader.Mobile ? "Replacement waits until the squad gets aid" :
+                s.Leader.TravelPending || s.Leader.Inside && s.Leader.Building!=s.Garrison ? "Replacement waits until they stop" :
+                s.Garrison is { Holdable:false } or { Contested:true } ? "Replacement waits until the house is secure" : null;
+            if (held!=null) return null;
             Person vacancy=null;
             foreach (var p in s.People)
             {
@@ -254,7 +283,11 @@ namespace Siltline
                     if ((vacancy==null || p.Key==s.VacancyKey) && report.Key==p.Key &&
                         report.Condition==Condition.Dead) vacancy=p;
                 }
-                else if (p.UnderFire(Ticks) || p.Target!=null) return null;
+                else if (p.UnderFire(Ticks) || p.Target!=null)
+                {
+                    held="Replacement waits for the fighting to stop";
+                    return null;
+                }
             }
             return vacancy;
         }

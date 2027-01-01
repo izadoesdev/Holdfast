@@ -66,7 +66,7 @@ namespace Siltline
         internal static void ReplayShot(this Skirmish game,Person actor,Person subject) =>
             game.Shoot(actor,subject,Vector2.Distance(actor.Position,subject.Position));
 
-        internal static string ReplayCall(this Skirmish game,int side,Role role) => game.NextCall(game.Of(side),role);
+        internal static string ReplayCall(this Skirmish game,int side,Role role) => Skirmish.NextCall(game.Of(side),role);
 
         // The computer's squads take no orders through the player's calls.
         internal static void ReplayHold(this Skirmish game,Section squad,Structure house) => game.HoldPosition(squad,house);
@@ -76,7 +76,7 @@ namespace Siltline
 
         internal static Section ReplayTeam(this Skirmish game,int side,Role role,Vector2 at,Vector2 facing,int seed)
         {
-            var team=game.Add(side,role,game.NextCall(game.Of(side),role),at);
+            var team=game.Add(side,role,Skirmish.NextCall(game.Of(side),role),at);
             for (int i=0;i<team.People.Length;i++)
             {
                 var spot=Vector2.zero;
@@ -2712,8 +2712,20 @@ namespace Siltline
                     Require(field.AtControls ? null : "Button did not take control");
                     yield return Click(lens.pixelRect.center);
                     Require(field.AtControls && field.First==game.Groups[driver.Id] ? null : "Missed click lost control");
-                    yield return Click(Action.TakeWheel);
-                    Require(!field.AtControls && field.Following ? null : "Button did not return control");
+                    yield return Frames(20);
+                    var ahead=lens.transform.forward;
+                    var chassis=driver.Leader.Facing;
+                    // The hull comes round under the player. What he looks at stays in the middle of the picture.
+                    driver.Leader.Facing=driver.Leader.PreviousFacing=Person.Rotate(chassis,70);
+                    yield return Frames(20);
+                    Require(Vector3.Angle(ahead,lens.transform.forward)<.05f ? null : "The hull turned the player's view with it");
+                    driver.Leader.Facing=driver.Leader.PreviousFacing=chassis;
+                    yield return MoveMouse(new Vector2(lens.pixelWidth*.1f,0));
+                    float turned=Vector2.SignedAngle(lens.transform.forward.Ground(),ahead.Ground());
+                    Require(Mathf.Abs(turned-18*field.Prefs.Turn.Factor)<.5f && Mathf.Abs(lens.transform.right.y)<.001f ?
+                        null : $"The mouse turned the view {turned} degrees");
+                    yield return PressKey(field.Prefs.Keys.Physical(Action.TakeWheel));
+                    Require(!field.AtControls && field.Following ? null : "The key did not return control");
                     yield return PressKey(field.Prefs.Keys.Physical(Action.TakeWheel));
                     Require(field.AtControls ? null : "Single key did not take control");
                     yield return PressKey(UnityEngine.InputSystem.Key.Escape);
@@ -2745,9 +2757,12 @@ namespace Siltline
                 for (int i=0;i<90*Production.TicksPerSecond && squad.Riding==null;i++) game.Tick();
                 for (int i=0;i<3*Production.TicksPerSecond;i++) game.Tick();
                 yield return Frames(24);
-                Require(squad.Riding==truck && !field.Following && rig.OnField && !field.View.HeadHidden() && lens.nearClipPlane==nearPlane ?
-                    null : "Boarding left the camera in the truck");
-                Debug.Log("VIEW Follow returned when the squad boarded");
+                Require(squad.Riding==truck && field.Following && rig.LowView && !field.View.HeadHidden() && lens.nearClipPlane==nearPlane ?
+                    null : "Boarding ended Follow or left the lens in a soldier's eyes");
+                Debug.Log("VIEW Follow rode along when the squad boarded");
+                yield return PressKey(UnityEngine.InputSystem.Key.Escape);
+                yield return Frames(48);
+                Require(!field.Following && rig.OnField ? null : "Esc did not end the ride");
 
                 Require(added<=2 ? null : $"Follow cost {added:F3} ms more than the field");
                 if (eyes) yield break;

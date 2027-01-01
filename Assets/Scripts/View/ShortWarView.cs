@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace Siltline
 {
-    internal enum WarStep { Open, Push, Regroup, Abandon, Keep, Confirm, Fleet, Watch, Veterans, Fallen, Prisoners }
+    internal enum WarStep { Open, Push, Regroup, Abandon, Keep, Confirm, Fleet, Watch, Veterans, Fallen, Prisoners, Continue, StartOver }
 
     public sealed partial class FieldGame
     {
@@ -19,12 +19,12 @@ namespace Siltline
                     if (!War.Active) hud.warError="Could not save the war.";
                     return;
                 }
-                Reinforcements=null;
                 hud.OpenWar(Menu==Panel.Report);
                 Push(Panel.War);
                 return;
             }
-            if (Menu!=Panel.War) return;
+            // My army pages through the same names.
+            if (Menu!=Panel.War && !(Menu==Panel.Army && step is WarStep.Veterans or WarStep.Fallen or WarStep.Prisoners)) return;
             switch (step)
             {
                 case WarStep.Fleet: hud.NextFleet(); break;
@@ -32,13 +32,18 @@ namespace Siltline
                 case WarStep.Abandon: hud.Abandoning=true; break;
                 case WarStep.Keep: hud.Abandoning=false; hud.warError=null; break;
                 case WarStep.Confirm when hud.Abandoning:
-                    if (War.Abandon()) Act(Action.Main);
+                    if (War.Abandon()) { warBattle?.Forget(); Act(Action.Main); }
                     else hud.warError="Could not remove the save.";
                     break;
                 case WarStep.Watch when War.Finished && CanWatch:
                     Back();
                     WatchBattle();
                     break;
+                case WarStep.Continue when WarSaved is { } saved:
+                    Resume(saved);
+                    break;
+                // The page offers the choices again. The saved battle stays until another one begins.
+                case WarStep.StartOver: hud.StartingOver=true; break;
                 case WarStep.Push or WarStep.Regroup when War.Active:
                     ContinueWar(step==WarStep.Regroup,Reinforcements);
                     break;
@@ -49,9 +54,10 @@ namespace Siltline
     public sealed partial class FieldHud
     {
         bool warResult,fromReport,fromTitle;
-        internal bool Abandoning;
+        internal bool Abandoning,StartingOver;
         internal string warError;
         int fleetPage;
+        Faction rollArmy;
         const int FleetColumns=3;
         readonly List<(Role role,Faction kit,int count)>[] fleets={new(),new()};
         readonly List<(VeteranRoster.Veteran person,string name,string note)>[] honours={new(),new(),new()};
@@ -100,19 +106,26 @@ namespace Siltline
             warResult=report && war.Finished;
             veil=0;
             Show(SavedPicture(warResult ? war.LastMap : ShortWar.Stages[war.Stage],war.Player));
-            Abandoning=false;
+            Abandoning=StartingOver=false;
             warError=null;
             fleetPage=0;
             foreach (var row in fleets) row.Clear();
-            foreach (var row in honours) row.Clear();
-            System.Array.Clear(firstName,0,firstName.Length);
+            ShowRoll(null,war.Player);
             if (war.Stage==0) return;
 
             for (int side=0;side<2;side++)
                 foreach (var set in war.Fleet(side==1).GroupBy(v=>v).OrderBy(set=>set.Key.role).ThenBy(set=>set.Key.equipment))
                     fleets[side].Add((set.Key.role,set.Key.equipment,set.Count()));
 
-            var roll=war.Roster;
+            ShowRoll(war.Roster,war.Player,warResult,Vale.Title(war.LastMap),warResult ? 3 : int.MaxValue);
+        }
+
+        // The names a roll plate shows, three at a time in each column: the war page's and My army's. `best` puts the longest serving first.
+        internal void ShowRoll(VeteranRoster.Roll roll,Faction army,bool best=false,string last=null,int most=int.MaxValue)
+        {
+            rollArmy=army;
+            foreach (var row in honours) row.Clear();
+            System.Array.Clear(firstName,0,firstName.Length);
             if (roll==null) return;
             Remember(0,roll.Ready);
             Remember(1,roll.Memorial);
@@ -120,8 +133,7 @@ namespace Siltline
 
             void Remember(int column,List<VeteranRoster.Veteran> people)
             {
-                var last=Vale.Title(war.LastMap);
-                var names=warResult ? people.OrderByDescending(v=>v.Battles).ThenByDescending(v=>v.Kills).Take(3) :
+                var names=best ? people.OrderByDescending(v=>v.Battles).ThenByDescending(v=>v.Kills).Take(most) :
                     people.OrderByDescending(v=>column==0 ? v.Health==Condition.Injured : v.FellAt==last)
                         .ThenByDescending(v=>v.Health==Condition.Unable)
                         .ThenByDescending(v=>v.Kills).ThenByDescending(v=>v.Battles);
@@ -174,7 +186,11 @@ namespace Siltline
                 float height=Points(244,154);
                 WarRoll(new Rect(Edge,bottom-gap-height,left,height),pad);
             }
-            int slots=war.CanReinforce ? 4 : 3;
+            var saved=StartingOver ? null : play.WarSaved;
+            string resume=saved==null ? null : saved.Minute>0 ? Phrase("Continue at minute {0}",saved.Minute) : "Continue the battle";
+            // A battle under way has its army: reinforcements wait until it is started over.
+            bool reinforce=war.CanReinforce && saved==null;
+            int slots=reinforce || saved!=null ? 4 : 3;
             float third=Mathf.Min((left+gap)/slots-gap,Points(140,114));
             var button=new Rect(Edge,bottom,third,row);
             Button(button,fromReport?"Report":fromTitle?"Back":"Setup",Action.Back);
@@ -193,10 +209,15 @@ namespace Siltline
                     button.x+=third+gap;
                 }
                 Button(button,"Abandon war",Action.War,id:(int)WarStep.Abandon);
-                if (war.CanReinforce)
+                if (reinforce)
                 {
                     button.x+=third+gap;
                     Button(button,"My army",Action.OpenArmy,id:(int)YardVisit.Reinforce);
+                }
+                if (saved!=null)
+                {
+                    button.x+=third+gap;
+                    Button(button,"Start over",Action.War,id:(int)WarStep.StartOver);
                 }
             }
 
@@ -211,7 +232,8 @@ namespace Siltline
             if (stage==0)
             {
                 Text(Join(MatchRules.FactionName(war.Player)," vs ",MatchRules.FactionName(war.Rival)),x,y+Tall(Letters.Body)/2,Letters.Body,paper);
-                Button(new Rect(x,body.yMax-row,body.width,row),"Start at Foundry",Action.War,true,(int)WarStep.Push);
+                Button(new Rect(x,body.yMax-row,body.width,row),resume ?? "Start at Foundry",Action.War,true,
+                    (int)(saved==null ? WarStep.Push : WarStep.Continue));
                 return;
             }
             if (!string.IsNullOrEmpty(war.LessonLine)) y+=Paragraph(war.LessonLine,x,y,body.width,Letters.Body,white);
@@ -223,6 +245,11 @@ namespace Siltline
             Text(Join(Number(war.CarriedVehicles),war.CarriedVehicles==1?" vehicle against ":" vehicles against ",Number(war.EnemyVehicles)),
                 body.xMax,heading,Letters.Body,white,Type.Heavy,Align.Right);
             orders+=Tall(Letters.Body)+gap;
+            if (saved!=null)
+            {
+                Button(new Rect(x,body.yMax-row,body.width,row),resume,Action.War,true,(int)WarStep.Continue);
+                return;
+            }
             float half=(body.width-gap)/2;
             WarChoice(new Rect(x,orders,half,body.yMax-orders),false);
             WarChoice(new Rect(x+half+gap,orders,half,body.yMax-orders),true);
@@ -342,7 +369,7 @@ namespace Siltline
                 key=person.Seat;
                 foreach (char c in person.Name) key=unchecked(key*31+c);
             }
-            SoldierPicture(face,play.War.Player,key,person.Role,person.Slot,true);
+            SoldierPicture(face,rollArmy,key,person.Role,person.Slot,true);
             float x=face.xMax+Gap,dy=Tall(Letters.Body)*(large?.72f:.56f);
             Text(item.name,x,row.center.y-dy,large?Letters.Head:Letters.Body,white,Type.Heavy,max:row.xMax-x);
             string detail=item.note;

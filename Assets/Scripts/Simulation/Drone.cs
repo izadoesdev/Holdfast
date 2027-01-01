@@ -428,12 +428,27 @@ namespace Siltline
                 s.CanScout(Ticks,out var pad,out pilot,stopping:launch) && (!launch || !DroneJammed(s,pad));
         }
 
+        internal bool BeyondRadio(Group g,Vector2 at) => g?.Role==Role.Drone && DistanceSquared(Team(g).Position,at)>DroneLink*DroneLink;
+
         internal string PatrolError(Group g,Vector2 at,bool planned=false)
         {
             if (Map.WeatherAt(Ticks).Grounded) return Weather.FlightHold;
-            if (!CanPilot(g,out _,planned,climbing:true)) return "Wait for the drone to launch";
+            // A player's crew walks into radio range first, so what stops a launch where it stands doesn't matter.
+            bool walks=!planned && Map.Size.Inside(at) && BeyondRadio(g,at);
+            if (walks ? !Orderable(g) || g.FlightState is DroneState.Diving or DroneState.Refitting : !CanPilot(g,out _,planned,climbing:true))
+                return LaunchBlock(g) ?? "Wait for the drone to launch";
             if (!Map.Size.Inside(at)) return "Off the map";
-            return DistanceSquared(Team(g).Position,at)>DroneLink*DroneLink ? "Too far for the drone's radio" : null;
+            return planned && BeyondRadio(g,at) ? "Too far for the drone's radio" : null;
+        }
+
+        // What keeps a grounded drone down for as long as its crew stays put.
+        string LaunchBlock(Group g)
+        {
+            if (g?.Role!=Role.Drone || !g.NeedsLaunch) return null;
+            var s=Team(g);
+            if (Interference.Jammed(s.Side,s.Leader.Position)) return "Drone link jammed here";
+            bool ring=s.Garrison?.Service is { Plan: { Ring:true }, Lost:false } post && post.Side==s.Side;
+            return s.Garrison is { RoofAccess:false } && !ring ? "Move out of the house to launch" : null;
         }
 
         internal string SetPatrol(Group g,Vector2 at,bool hover,bool planned=false)
@@ -442,6 +457,19 @@ namespace Siltline
             var s=Team(g);
             if (planned && hover && s.Drone.Survey && s.Drone.GivenCenter==at && s.Drone.GivenOrder==s.LastOrder) return null;
             s.Drone.Survey=planned && hover;
+            if (!planned && BeyondRadio(g,at))
+            {
+                // One loop inside the radio, so a man a few steps off his post still holds the link.
+                var post=Vector2.MoveTowards(at,s.Position,DroneLink-DroneOrbit);
+                // Water or a wall may stand there: the nearest ground they can walk to that still holds the link.
+                var mark=at;
+                if (!Map.Routes.NearestReachable(s.Position,post,g.Stats.Travel,out post,
+                    accept:p=>DistanceSquared(p,mark)<=DroneLink*DroneLink)) return "No way to within radio range";
+                if (DirectedMove(g,post) is string refused) return refused;
+                s.Drone.OrbitStart=0;
+                (s.Drone.Given,s.Drone.GivenCenter,s.Drone.GivenOrder)=(hover ? Patrol.Hover : Patrol.Orbit,at,g.Issued);
+                return null;
+            }
             // A marching crew first receives Hold. Keep the patrol on that same radio order through launch.
             if (!g.Scouting)
             {
@@ -621,7 +649,7 @@ namespace Siltline
         // One idle gun keeps the watch until it loses sight or gets ground work.
         internal bool CanWatchDrone(Person p,Section s)
         {
-            if (!p.Mobile || p.Member.Unarmed || p.Team.Isolated || !p.Team.Hostile(s) || p.Team.HoldFire || p.Team.Stealth || p.Team.ForcedTarget.HasValue ||
+            if (!p.Mobile || p.Member.Unarmed || p.Team.Isolated || !p.Team.Hostile(s) || p.Team.HoldFire && !p.Team.Lying || p.Team.Stealth || p.Team.ForcedTarget.HasValue ||
                 p.Team.FireMark.HasValue || p.Team.SuppressArea.HasValue || p.TravelPending || p.Ducked ||
                 p.Pinned || !p.WeaponAvailable || p.CrewLost || p.Flight!=null || p.Member.AirLauncher || p.Launcher || p.ActiveBurst!=0 && s.Drone.Defender!=p) return false;
             var d=DistanceSquared(p.Aperture,s.DronePoint);
@@ -746,7 +774,7 @@ namespace Siltline
         Section IncomingDrone(Person p,out Vector3 point,bool station=false)
         {
             point=default;
-            if (p.Member.AirLauncher || p.Team.HoldFire || !p.WeaponAvailable || p.Ducked || p.Pinned ||
+            if (p.Member.AirLauncher || p.Team.HoldFire && !p.Team.Lying || !p.WeaponAvailable || p.Ducked || p.Pinned ||
                 p.Target!=null && DistanceSquared(p.Position,p.Target.Position)<=Look.CloseSquared) return null;
             Section nearest=null;
             float best=DroneDefenceRange*DroneDefenceRange;
@@ -922,7 +950,8 @@ namespace Siltline
             var retreat=Map.Size.Clamp(eye+back*(2*DroneDefenceRange));
             if (DistanceSquared(crew.Position,retreat)>DroneLink*DroneLink || KnownInterference(crew,retreat,0))
                 retreat=Vector2.MoveTowards(eye,crew.Position,2*DroneDefenceRange);
-            return SetPatrol(unit,retreat,true,planned)==null;
+            // Looking away is no reason to march the crew off.
+            return !BeyondRadio(unit,retreat) && SetPatrol(unit,retreat,true,planned)==null;
         }
 
         bool WatchMark(Section crew,Vector2 mark)
@@ -1020,6 +1049,38 @@ namespace Siltline
                 (frame??=new()).Add(new Sighting(p,Ticks,s.Call));
             }
             if (frame!=null) radio.ReportDrone(s,frame,Supported(s));
+            LookOver(s,radio);
+        }
+
+        // A marked spot the camera sees into, with no enemy in view round it, counts as looked at once the word is in.
+        // Whoever hides behind something stays unseen, so a house or a trench is never taken for empty.
+        void LookOver(Section s,Radio radio)
+        {
+            var desk=Desk(s.Side);
+            var force=Of(s.Side);
+            float altitude=s.Drone.Height(Ticks);
+            List<Vector2> empty=null;
+            foreach (var report in desk.Contacts.Values)
+                if (!report.ByEar && report.Post<0 && report.Action!=Sighting.Activity.DugIn && !desk.IsContact(report,Ticks))
+                    Check(report.Position,report.At);
+            foreach (var threat in force.Heavy.All)
+                if (threat.Report is Sighting held && !held.ByEar && held.Post<0 && held.Action!=Sighting.Activity.DugIn) Check(held.Position,Laws.MarkerReview(held));
+            if (Planner(force) is { } planner)
+                foreach (var scar in planner.picture.Scars) Check(scar.Position,scar.At+300);
+            if (empty!=null) radio.ReportEmpty(s,empty,Ticks,Supported(s));
+
+            void Check(Vector2 at,int since)
+            {
+                if (Ticks<=since || desk.SeenEmpty(at,since) || desk.EmptyLooks.TryGetValue(at,out var sent) && !sent.heard &&
+                    Ticks-sent.seen<CommandPost.Expiry || empty?.Contains(at)==true) return;
+                if (!HeavyWeapons.OpenToAir(Map,at) ||
+                    !DroneSeesPoint(s.DronePoint,at,Map.Elevation(at)+Laws.KneelingEye,altitude)) return;
+                // As near as our own people's quiet counts: further off than a soldier looks, since nobody searches on foot.
+                foreach (var p in PeopleNear(at,HeavyWeapons.QuietReach))
+                    if (p.Team.Hostile(s) && DistanceSquared(p.Position,at)<=HeavyWeapons.QuietReach*HeavyWeapons.QuietReach &&
+                        InDroneView(s.DronePoint,p) && AerialSight(s.DronePoint,p,altitude)) return;
+                (empty??=new()).Add(at);
+            }
         }
 
         internal bool DroneSees(Section s,Person p)

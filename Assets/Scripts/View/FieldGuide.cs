@@ -42,7 +42,7 @@ namespace Siltline
             {
                 Color32 color=enemy?(old?Fade(enemyMark,.6f):enemyMark):white;
                 var plate=CounterBody(p);
-                Badge(plate,Profile.Roster[(int)Role.Line].Sign,hit?"4":"6",color,hit?enemyMark:rim,whole:hit?4/6f:1);
+                Badge(plate,Profile.Roster[(int)Role.Line].Sign,hit?"4":"6",color,hit?enemyMark:rim,whole:hit?4/6f:1,hurt:hit);
                 if (hit) FireArrow(new Vector2(plate.xMax+5,p.y),Vector2.right);
                 if (old) ReportClock(p+Vector2.up*21,31,color);
             }
@@ -67,7 +67,8 @@ namespace Siltline
             Hand("dragbox","Choose several","Drag a box around them.",null);
             Hand("rightclick","Give the order","The pointer says what they will do there.","Hold it to see what they would see.");
             Hand("scroll","Look around","Roll to zoom.",Join("Push the edge of the screen, or ",PanHint,", to move."));
-            Hand(null,play.Lan.Active?"Ask for a pause":"Stop the clock",play.Lan.Active?"The others vote on it.":"Give orders in peace.",null);
+            bool asks=play.Lan.Active && !play.Lan.OneSide;
+            Hand(null,asks?"Ask for a pause":"Stop the clock",asks?"The others vote on it.":play.Lan.Active?"It stops for everyone.":"Give orders in peace.",null);
             Block(page.x-DeskPad,foot,page.width+2*DeskPad,Hairline,fieldRule);
             Text("Point at any button for what it does.",page.x,page.yMax-ControlHeight*.5f,Letters.Body,paper);
             const string keys="Mouse and keys";

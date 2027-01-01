@@ -8,7 +8,7 @@ namespace Siltline
 {
     internal enum YardVisit { Solo, NewWar, Reinforce }
 
-    // Only a draft until Start. Returning troops belong to the war and can't be sold or saved as purchases.
+    // Only a draft until Start. Back keeps it for this run of the game. Returning troops belong to the war and can't be sold or saved as purchases.
     internal sealed class ArmyDesk
     {
         internal readonly YardVisit Visit;
@@ -26,29 +26,46 @@ namespace Siltline
         internal bool Changed,SaveFailed;
         internal string PresetKey => "MyArmyPreset."+Yard.Faction;
         internal string Error;
+        // Who came back from earlier battles on your own, and who did not. None for a war, which has its own page.
+        internal VeteranRoster.Roll Veterans { get; private set; }
+        internal bool RollOpen;
+        // For each stack in the yard, the veterans who would come back in it.
+        internal readonly List<(int count,string names)> Hands=new();
         internal Profile Kit=Profile.Find(Role.Line);
         internal int Tab=FieldHud.InfantryTab;
         internal bool Reinforcing => Visit==YardVisit.Reinforce;
+        readonly string openedName;
+        readonly Profile[] openedUnits;
+        internal bool Edited => Yard.Name!=openedName || !Yard.InYard.SequenceEqual(openedUnits);
+        readonly bool unread;
+        // An army that opened short, or wouldn't open, stays as it was saved until the player changes it.
+        internal bool Keeps => (Yard.LeftOut>0 || unread) && !Edited;
         internal bool Grouped => Yard.InYard.Count>5;
 
-        internal ArmyDesk(YardVisit visit,MatchRules rules,Vale land,MyArmy returning=null,Faction[] equipment=null)
+        internal ArmyDesk(YardVisit visit,MatchRules rules,Vale land,MyArmy returning=null,Faction[] equipment=null,
+            MyArmy.Plan draft=null,int drafted=-1)
         {
             (Visit,Rules,Land)=(visit,rules,land);
             fleet=equipment ?? Array.Empty<Faction>();
             Presets=Reinforcing ? Array.Empty<MyArmy>() : MyArmy.ReadyPresets(rules.AlderFaction,rules,land);
-            Yard=returning ?? MyArmy.Load(rules,land);
+            string damaged=null;
+            Yard=returning ?? draft?.Open(rules,land,fit:true) ?? MyArmy.Load(rules,land,null,out damaged,out unread);
             if (Yard==null) Choose(0);
             else
             {
                 Preset=Array.FindIndex(Presets,p=>p.InYard.SequenceEqual(Yard.InYard));
                 if (Preset<0 && returning==null)
                 {
-                    int prior=SavedOptions.Read(PresetKey,-1);
+                    int prior=draft!=null ? drafted : SavedOptions.Read(PresetKey,-1);
                     if ((uint)prior<Presets.Length) Preset=prior;
                 }
                 Refresh();
             }
             Offers=FieldHud.ArmyOffers(Yard);
+            (openedName,openedUnits)=(Yard.Name,Yard.InYard.ToArray());
+            Error=damaged;
+            if (Yard.LeftOut>0) Error=Yard.LeftOut==1 ? "1 unit of your army doesn't fit and was left out." :
+                $"{Yard.LeftOut} units of your army don't fit and were left out.";
         }
 
         internal void Choose(int index)
@@ -56,6 +73,24 @@ namespace Siltline
             Preset=index;
             Yard=Presets[index].Snapshot().Open(Rules,Land);
             Refresh();
+        }
+
+        internal void Recall(VeteranRoster.Roll roll) { Veterans=roll; Seat(); }
+
+        bool Together(int a,int b) => a==b || Grouped && Yard.InYard[a]==Yard.InYard[b] && Equipment(a)==Equipment(b) &&
+            (a<Yard.Returning)==(b<Yard.Returning);
+
+        void Seat()
+        {
+            Hands.Clear();
+            if (Veterans==null) return;
+            var men=VeteranRoster.Preview(Veterans,Yard);
+            foreach (var stack in Stacks)
+            {
+                var back=Enumerable.Range(0,men.Length).Where(i=>Together(stack.index,i)).SelectMany(i=>men[i]).ToList();
+                string names=string.Join(", ",back.Take(6).Select(v=>Profile.Grades[v.Rank].name+" "+v.Name));
+                Hands.Add((back.Count,back.Count>6 ? $"{names} and {back.Count-6} more" : names));
+            }
         }
 
         internal void Refresh()
@@ -68,18 +103,27 @@ namespace Siltline
             Stacks.Clear();
             for (int i=0;i<Yard.InYard.Count;i++)
             {
-                int stack=Grouped ? Stacks.FindIndex(s=>Yard.InYard[s.index]==Yard.InYard[i] && Equipment(s.index)==Equipment(i) &&
-                    (s.index<Yard.Returning)==(i<Yard.Returning)) : -1;
+                int stack=Stacks.FindIndex(s=>Together(s.index,i));
                 if (stack<0) Stacks.Add((i,1));
                 else Stacks[stack]=(Stacks[stack].index,Stacks[stack].count+1);
             }
+            Seat();
         }
     }
 
     public sealed partial class FieldGame
     {
         internal ArmyDesk Army { get; private set; }
-        internal MyArmy Reinforcements;
+        // Bought for one war's next battle: another war or a later stage has another seed. A war battle that is
+        // left starts again from its checkpoint, so they stay until the stage is over.
+        MyArmy bought;
+        int boughtFor;
+        internal MyArmy Reinforcements
+        {
+            get => War.Active && War.Seed==boughtFor ? bought : null;
+            set => (bought,boughtFor)=(value,War.Seed);
+        }
+        readonly Dictionary<Faction,(MyArmy.Plan plan,int preset)> drafts=new();
         Keyboard naming;
         string originalName;
         internal bool Renaming => naming!=null;
@@ -101,7 +145,15 @@ namespace Siltline
                 if (Reinforcements!=null)
                     foreach (var p in Reinforcements.InYard.Skip(Reinforcements.Returning)) returning.Add(p);
             }
-            Army=new ArmyDesk(visit,rules,land,returning,war ? War.Fleet(false).Select(v=>v.equipment).ToArray() : null);
+            drafts.TryGetValue(rules.AlderFaction,out var draft);
+            Army=new ArmyDesk(visit,rules,land,returning,war ? War.Fleet(false).Select(v=>v.equipment).ToArray() : null,
+                war ? null : draft.plan,draft.preset);
+            if (visit==YardVisit.Solo && !rules.Contest.Sandbox && !SavedOptions.Check &&
+                SavedOptions.File(VeteranRoster.FileName(rules.AlderFaction)) is { } file)
+            {
+                Army.Recall(VeteranRoster.Read(file,out var damaged,out _));
+                Army.Error??=damaged;
+            }
             Push(Panel.Army);
         }
 
@@ -124,6 +176,7 @@ namespace Siltline
                     PlayerEdit+=c==' ' ? c : LanLink.CleanName(c.ToString())[0];
                 return;
             }
+            if (c!='?' && FieldHud.Index(c)==FieldHud.Index('?')) c=LanLink.Plain(c);
             if (Menu!=Panel.Army || char.IsControl(c) || (c!='?' && FieldHud.Index(c)==FieldHud.Index('?'))) return;
             Army.Yard.Name+=c;
         }
@@ -160,6 +213,15 @@ namespace Siltline
             Army=null;
         }
 
+        // Back keeps what was built. The file waits for Start; bought units can still be taken out again.
+        void LeaveArmy()
+        {
+            var desk=Army;
+            CloseArmy(); // Settles a name still being typed.
+            if (desk.Reinforcing) Reinforcements=desk.Yard;
+            else if (desk.Edited) drafts[desk.Yard.Faction]=(desk.Yard.Snapshot(),desk.Preset);
+        }
+
         void ArmyOrder(Action action,int id)
         {
             var desk=Army;
@@ -183,6 +245,10 @@ namespace Siltline
                     return;
                 case Action.ArmyPreset: desk.Choose(id); return;
                 case Action.ArmyTab: desk.Tab=id; return;
+                case Action.ArmyRoll:
+                    desk.RollOpen=!desk.RollOpen;
+                    if (desk.RollOpen) hud.ShowRoll(desk.Veterans,yard.Faction,best:true);
+                    return;
                 case Action.ArmyKit: desk.Kit=Profile.Orders[id]; return;
                 case Action.ArmyPage: desk.Page=id; return;
                 case Action.ArmyRemove:
@@ -195,17 +261,21 @@ namespace Siltline
                 case Action.ArmyStart:
                     if (desk.Reinforcing)
                     {
-                        Reinforcements=yard;
                         Back();
                         return;
                     }
-                    if (!desk.SaveFailed && !yard.Save())
+                    bool save=!desk.SaveFailed && !desk.Keeps;
+                    if (save && !yard.Save())
                     {
                         desk.SaveFailed=true;
                         desk.Error="Can't save this army here.";
                         return;
                     }
-                    if (!desk.SaveFailed) SavedOptions.Write(desk.PresetKey,desk.Preset);
+                    if (save)
+                    {
+                        SavedOptions.Write(desk.PresetKey,desk.Preset);
+                        drafts.Remove(yard.Faction);
+                    }
                     ChosenArmy=yard;
                     if (desk.Visit==YardVisit.NewWar)
                     {
@@ -271,6 +341,12 @@ namespace Siltline
             Plate(footer,smoke,rim);
             var back=new Rect(edge+8,bottom+8,low?142:112,bar-16);
             Button(back,"Back",Action.Back);
+            if (desk.Veterans is { } served && served.Ready.Count+served.Memorial.Count+served.Missing.Count>0)
+            {
+                // Narrower than Back, so that the place and the rival still fit beside them on the lowest window.
+                (back.x,back.width)=(back.xMax+8,96);
+                Button(back,desk.RollOpen?"Close roll":"Roll",Action.ArmyRoll);
+            }
             string where=Vale.Title(desk.Land.Id);
             Text(Join(MatchRules.FactionName(yard.Faction)," · ",where),back.xMax+pad,footer.center.y,Letters.Body,white,Type.Heavy);
             string other=desk.Reinforcing ? play.War.EnemyLeader : desk.Visit==YardVisit.NewWar ? "Short war" :
@@ -290,6 +366,12 @@ namespace Siltline
             Total("box",totals.xMax-(low?264:240),balance.supplies,"SUPPLIES");
             Total("people",totals.xMax-(low?110:105),balance.recruits,"PEOPLE");
             ArmyShop(desk,new Rect(x,totals.yMax+gap,width,bottom-2*gap-totals.yMax),low,pad);
+            if (desk.RollOpen)
+            {
+                // As tall as on the war page, or what is left under the starting armies.
+                float under=bottom-2*gap-high, tall=Mathf.Min(Points(244,154),under-head.yMax-2*gap-(low?60:68));
+                WarRoll(new Rect(edge,under-tall,left,tall),pad);
+            }
             void Total(string sign,float at,int count,string word)
             {
                 Sign(sign,new Vector2(at,totals.center.y),Signs.Middle,plain);
@@ -347,11 +429,18 @@ namespace Siltline
                 var p=yard.InYard[index];
                 var r=new Rect(strip.x+pad+i*pitch,strip.y+52,pitch-gap,strip.height-52-pad);
                 bool kept=index<yard.Returning;
-                bool hot=MenuHit(r,kept?Action.Block:Action.ArmyRemove,index,kept?"From the last battle":"Remove one");
+                var hands=desk.Hands.Count>0 ? desk.Hands[desk.Page*fit+i] : default;
+                bool hot=MenuHit(r,kept?Action.Block:Action.ArmyRemove,index,
+                    kept?"From the last battle":hands.count>0?Join("Remove one · ",hands.names):"Remove one");
                 Plate(r,hot?tileHot:tileFace,hot?rimLit:tileRim);
                 UnitSign(p,new Vector2(r.x+16,r.y+16),Signs.Small,plain);
                 if (n>1) Text(Join("×",Number(n)),r.x+32,r.y+16,Letters.Body,white,Type.Heavy);
                 if (!kept) Sign("close",new Vector2(r.xMax-16,r.y+16),Signs.Small,plain);
+                if (hands.count>0)
+                {
+                    Chevrons(new Vector2(r.x+16,r.y+32));
+                    Text(Number(hands.count),r.x+32,r.y+40,Letters.Body,white,Type.Heavy);
+                }
                 var army=desk.Equipment(index);
                 if (hot && play.View!=null && play.View.CampPoint(desk.Display,index,out var point))
                 {

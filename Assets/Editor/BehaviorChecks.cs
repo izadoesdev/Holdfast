@@ -2058,7 +2058,7 @@ namespace Siltline.Editor
                 game.Wait(()=>unit.FlightState==DroneState.Grounded && team.Leader.Velocity.sqrMagnitude>1,30),"no marching drone crew");
             var order=new BattleOrder(Request.Patrol,unit){Point=watch,Ticket=unit.Issued};
             var refused=order;
-            refused.Point=team.Position+Vector2.right*(VehicleLibrary.DroneLink+1);
+            refused.Point=new Vector2(-1,211);
             Check(!refused.Apply(game).Ok && unit.Issued==order.Ticket,"an unreachable patrol stopped the crew");
             var result=order.Apply(game);
             Check(result.Ok && game.Wait(()=>unit.Scouting && team.DroneTask==Patrol.Orbit && team.PatrolCenter==watch &&
@@ -2073,6 +2073,11 @@ namespace Siltline.Editor
                 game.Wait(()=>unit.FlightState==DroneState.Grounded,30) &&
                 game.Wait(()=>unit.Scouting && team.DroneTask==Patrol.Orbit && team.PatrolCenter==next &&
                     team.DronePoint==game.PatrolPoint(team),30),"the patrol given during recall did not fly after landing");
+
+            var far=team.Position+Vector2.right*(VehicleLibrary.DroneLink+20);
+            Check(new BattleOrder(Request.Patrol,unit){Point=far,Ticket=unit.Issued}.Apply(game).Ok &&
+                game.Wait(()=>unit.Scouting && team.DroneTask==Patrol.Orbit && team.PatrolCenter==far,180) &&
+                Vector2.Distance(team.Position,far)<=VehicleLibrary.DroneLink,"the crew did not move up for a patrol beyond its radio");
         }
 
         // A break in the flight does not lose the place it was given. A new order to the crew does.
@@ -5559,8 +5564,9 @@ namespace Siltline.Editor
                     Check(guard.Mobile && !guard.InjuryIndoors && guard.InjuryTick<0,"aid retained an indoor hit");
                     guard.ResolveInjury(map,true,0,2,Vector2.right,blast:true);
                     var loss=new Motion(guard,1,2);
-                    Check(loss.Dead && !loss.Indoors && loss.InjuryIndoors && loss.InjuryTick==2 &&
-                        loss.ImpactDirection==Vector2.right,"ejection replayed a fatal hit outside or lost the fall direction");
+                    // Whoever dies inside stays where he fell.
+                    Check(loss.Dead && loss.Indoors && loss.InjuryIndoors && loss.InjuryTick==2 &&
+                        loss.ImpactDirection==Vector2.right,"a man killed indoors was put outside or lost the fall direction");
                 }
                 return;
             }
@@ -8084,13 +8090,16 @@ namespace Siltline.Editor
                     game.Complete(new Assignment { Type=Works.Clinic, Side=1, Start=ward, End=ward });
                 }
                 // Keep the walker queued through radio delivery while the medic
-                // has a short route around the near end of the same wall.
+                // has a way around the near end of the same wall, too long to be looked at past the queue.
                 const int halfWall=320;
-                nav.Wall(at+new Vector2(5,-1),at+new Vector2(5,2*halfWall));
+                nav.Wall(at+new Vector2(5,-30),at+new Vector2(5,2*halfWall));
                 var detour=at+Vector2.up*halfWall;
                 var walker=game.StageCheck(1,Role.Line,detour).Leader;
                 Check(walker.Position==detour,$"detour start moved from {detour} to {walker.Position}");
-                Check(walker.Accept(game.Map,walker.Position+Vector2.right*10,walker.LastOrder),"detour refused");
+                // Each to a place of his own, far enough apart that none borrows the other's road: one steered walk no
+                // longer lasts until the radio has spoken.
+                foreach (var man in walker.Team.People)
+                    Check(man.Accept(game.Map,walker.Position+Vector2.right*(10+20*man.Slot),man.LastOrder),"detour refused");
 
                 var team=game.StageCheck(1,Role.Medic,at);
                 var group=game.Groups[team.Id];
@@ -8179,11 +8188,11 @@ namespace Siltline.Editor
 
                 Check(medic.Walking && medic.Destination==care && medic.Goal==move && medic.ReturningPatient &&
                     patient.Helper==medic && patient.Duty==Duty.Evacuated,"move discarded the pending carry");
-                while (patient.Duty==Duty.Evacuated && game.Ticks<400) game.Tick();
+                while (patient.Duty==Duty.Evacuated && game.Ticks<2000) game.Tick();
                 Check(patient.Duty==Duty.Recovering && medic.Position==care && (patient.Position-care).sqrMagnitude<1,
                     "delivered away from care");
-                // Four hundred ticks for the walk.
-                for (int left=CheckLuck.CareTicks(patient,true)+400;(medic.InCare || medic.TravelPending) && left>0;left--) game.Tick();
+                // Time for the walk.
+                for (int left=CheckLuck.CareTicks(patient,true)+2000;(medic.InCare || medic.TravelPending) && left>0;left--) game.Tick();
                 Check(patient.Health==Condition.Fit && patient.Helper==null && !medic.TravelPending &&
                     medic.Destination==move && (medic.Position-move).sqrMagnitude<.01f,
                     "did not resume the new move after care");

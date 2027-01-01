@@ -21,12 +21,19 @@ namespace Siltline
                 (uint)Faction<MatchRules.FactionCount && Orders!=null &&
                 Orders.All(i=>(uint)i<Profile.Orders.Length && Profile.Orders[i].Serves(Faction));
 
-            internal MyArmy Open(MatchRules rules,Vale land,ShortWar.Opening carry=null)
+            // With fit a plan opens short of what no longer goes in, and says how much that is. A battle takes all or nothing.
+            internal MyArmy Open(MatchRules rules,Vale land,ShortWar.Opening carry=null,bool fit=false)
             {
                 if (!Valid || Faction!=rules.AlderFaction || !Solo(rules)) return null;
                 var army=new MyArmy(Faction,rules,land,carry) { Name=Name };
-                foreach (int order in Orders) if (!army.Append(Profile.Orders[order])) return null;
-                return army.CanStart ? army : null;
+                foreach (int order in Orders)
+                    if (!army.Append(Profile.Orders[order]))
+                    {
+                        if (!fit) return null;
+                        army.LeftOut++;
+                    }
+                while (fit && !army.CanStart && army.Remove(army.units.Count-1)) army.LeftOut++;
+                return fit || army.CanStart ? army : null;
             }
         }
 
@@ -37,6 +44,7 @@ namespace Siltline
         internal (int supplies,int recruits) LeftToSpend { get; private set; }
         internal IReadOnlyList<Profile> InYard => units;
         internal readonly int Returning;
+        internal int LeftOut { get; private set; }
         internal Faction Faction => shop.Faction;
         internal string Name;
         internal IEnumerable<Profile> Offers => Profile.Orders.Where(shop.Offers);
@@ -48,7 +56,7 @@ namespace Siltline
             if (carry==null && !resupply)
             {
                 // Price the player's actual opening once. Every opposing army gets that same purse.
-                foreach (var role in Skirmish.Contest.OpeningYard(rules,land??Vale.Load(),rules.OpeningSquads(1)))
+                foreach (var role in Skirmish.Contest.OpeningYard(rules,land??Vale.Load(),1,rules.OpeningSquads(1)))
                 {
                     var unit=Profile.Find(role);
                     Budget=(Budget.supplies+unit.CostFor(rules.AlderFaction),Budget.recruits+unit.PersonnelFor(rules.AlderFaction));
@@ -105,17 +113,7 @@ namespace Siltline
         internal static MyArmy EnemyYard(Habit habit,Faction faction,MatchRules rules,Vale land=null,bool resupply=false)
         {
             var army=new MyArmy(faction,rules,land,resupply:resupply);
-            var line=Profile.Find(Role.Line);
-            var guard=Profile.Find(Role.Guard);
-            var truck=Profile.Find(Role.Hauler);
-            var transport=Profile.Find(army.shop.LightTransport);
-            var (name,orders)=habit switch
-            {
-                Habit.Voss=>("Armour",new[]{line,Profile.Find(Role.Tank),Profile.Find(Role.IFV),guard,truck,Profile.Find(Role.Engineer)}),
-                Habit.Haddad=>("Flank",new[]{line,Profile.Find(Role.Scout),transport,Profile.LinePair,truck,Profile.Find(Role.IFV),Profile.Find(Role.AntiArmor)}),
-                Habit.Nadir=>("Raid",new[]{Profile.Find(Role.Specialist),Profile.Find(Role.Scout),transport,Profile.GuardSingle,truck,Profile.Find(Role.Sniper)}),
-                _=>("Dig in",new[]{guard,Profile.Find(Role.Mole),Profile.Find(Role.Engineer),Profile.LinePair,Profile.Find(Role.Mortar),Profile.Find(Role.AntiArmor),truck})
-            };
+            var (name,orders)=Skirmish.Contest.HabitYard(habit,army.shop.LightTransport);
             army.Name=name;
             foreach (var unit in orders) army.Add(unit);
             return army;
@@ -133,13 +131,11 @@ namespace Siltline
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return false; }
         }
 
-        internal static MyArmy Load(MatchRules rules,Vale land=null,string path=null)
-        {
-            path??=FileName(rules.AlderFaction);
-            if (!File.Exists(path)) return null;
-            try { return JsonConvert.DeserializeObject<Plan>(File.ReadAllText(path))?.Open(rules,land); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return null; }
-        }
+        internal static MyArmy Load(MatchRules rules,Vale land=null,string path=null) => Load(rules,land,path,out _,out _);
+        internal static MyArmy Load(MatchRules rules,Vale land,string path,out string problem,out bool unread) =>
+            VeteranRoster.ReadSave(path??FileName(rules.AlderFaction),"saved army",
+                text => JsonConvert.DeserializeObject<Plan>(text) is { Valid:true } plan ? plan : null,
+                out problem,out unread)?.Open(rules,land,fit:true);
 
         internal void Deploy(Skirmish game,Force f,Town held)
         {

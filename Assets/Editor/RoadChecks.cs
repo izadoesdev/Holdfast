@@ -115,6 +115,9 @@ namespace Siltline.Editor
             ParkedOrders();
             OnePoint();
             ShortArrival();
+            GoingAgain();
+            foreach (var role in new[]{Role.Hauler,Role.Tank}) RetreatBacks(role);
+            RetreatHides();
             TripEnds();
             foreach (var district in new[]{District.RedSalt,District.Foundry})
             {
@@ -424,6 +427,63 @@ namespace Siltline.Editor
             }
         }
 
+        // Told to retreat in peace, wheels back away like tracks do. Nobody turns round.
+        static void RetreatBacks(Role role)
+        {
+            var flat=CheckTerrain.Flat();
+            flat.home=new Vector2(35,130);
+            var game=new Skirmish(flat);
+            var team=game.StageCheck(1,role,new Vector2(150.5f,165.5f));
+            var driver=team.Leader;
+            var nose=driver.Facing=(driver.Position-team.Company.Sites[0].Position).normalized;
+            Require(new BattleOrder(Request.Withdraw,game.Groups[team.Id]).Apply(game).Ok,$"{role} retreat refused");
+            bool backed=false;
+            for (int i=0;i<30*Production.TicksPerSecond;i++)
+            {
+                game.Tick();
+                Require(Vector2.Angle(nose,driver.Facing)<45,$"{role} turned round to retreat");
+                backed|=Vector2.Dot(driver.Velocity,driver.Facing)<-.5f;
+            }
+            Require(backed,$"{role} never backed away");
+        }
+
+        // A tank in sight of another goes back as far as it takes to get a house between them.
+        static void RetreatHides()
+        {
+            var flat=CheckTerrain.Flat();
+            flat.home=new Vector2(35,165.5f);
+            var game=new Skirmish(flat);
+            var at=new Vector2(150.5f,165.5f);
+            var house=at+Vector2.left*45;
+            game.Map.Raise(house,house+Vector2.up*9);
+            var team=game.StageCheck(1,Role.Tank,at);
+            var enemy=game.StageCheck(-1,Role.Tank,at+Vector2.right*60);
+            enemy.HoldFire=true;
+            game.Desk(1).Contacts[enemy.Leader.Key]=new Sighting(enemy.Leader,game.Ticks,"Scout");
+            int before=team.LastOrder;
+            Require(new BattleOrder(Request.Withdraw,game.Groups[team.Id]).Apply(game).Ok &&
+                game.AdvanceUntil(200,()=>team.LastOrder!=before),"Retreat refused");
+            var goal=team.Destination;
+            Require(!game.Map.ClearSight(enemy.Position,Laws.StandingEye,goal,team.Stats.Eye,smoke:false) && (goal-at).magnitude<80,
+                $"The tank retreats {(goal-at).magnitude:F0} m and stays in sight");
+        }
+
+        // The word that it stopped short is taken back once it is clearly on its way again, not before.
+        static void GoingAgain()
+        {
+            var game=new Skirmish(CheckTerrain.Open());
+            var start=new Vector2(150.5f,40.5f);
+            var (team,truck)=game.Stage(1,Role.Hauler,start);
+            var driver=team.Leader;
+            driver.Facing=Vector2.right;
+            Require(game.Move(truck,start+Vector2.right*60) && game.AdvanceUntil(120,()=>driver.Walking),"Drive refused");
+            team.RespondShort((driver.Asked-driver.Position).magnitude,"Stopped short: way blocked");
+            game.Tick();
+            Require(team.Reply==OrderReply.Short,"Taken back before the truck had got anywhere");
+            Require(game.AdvanceUntil(400,()=>team.Reply==OrderReply.Acknowledged) && driver.Walking,
+                "Truck drives again and still says it stopped short");
+        }
+
         static void ShortArrival()
         {
             var game=new Skirmish(CheckTerrain.Open());
@@ -638,7 +698,8 @@ namespace Siltline.Editor
             string slow="";
             foreach (var district in new[]{District.Foundry,District.RedSalt})
             {
-                var game=new Skirmish(Vale.Load(district),new MatchRules(BattleMode.TownControl),17);
+                // Two players' armies: a computer's commander brings support of his own, and his column may park differently.
+                var game=new Skirmish(Vale.Load(district),new MatchRules(BattleMode.TownControl,versus:true),17);
                 var map=game.Map;
                 Town square=null;
                 foreach (var town in game.Towns)

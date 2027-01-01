@@ -178,7 +178,7 @@ namespace Siltline
                 else TextLink(button,layers[i],Action.MapLayer,i,paper,i==1?
                     "Show who holds which ground":"Check ammunition and send supply trucks");
             }
-            if (care) MedbayOrders(body);
+            if (care) { if (Clinic.Plan.Medical) MedbayOrders(body); else ServiceOrders(body); }
             else if (OpenPanel==Action.WorkSite) WorkOrders(body,InspectedJob);
             else PostOrders(body);
         }

@@ -113,6 +113,7 @@ namespace Siltline
                 rig.LooseGun.SetPositionAndRotation(place.position,place.rotation);
             }
             bool idles=frost && pose.Speed<=.25f && !pose.Dead && pose.Health!=Condition.Unable && rig.Rotor==null;
+            if (rig.Rotor is { Draught:>0 } rotor) Flatten(rotor,rig.Spec.Airframe,pose.FlightVelocity);
             if (pose.Dead ? age>=SmokeSeconds : !idles && wear==0 && pose.Speed<=.25f && work==0 &&
                 !rig.Rolling && rig.Brake<=.04f && role!=Role.Ambulance && !(rig.Rotor?.Wash>0)) return;
             // Motor runs before Render advances the event clocks. Capture the
@@ -251,8 +252,8 @@ namespace Siltline
         }
 
         // The film was made for a vehicle this tall, and dust rises in step with what raises it (EPA haul road report).
-        // It holds this many square metres of dust. A gram covers this many, by eye and the same for all.
-        const float RoadTall=2.4f, RoadHolds=74, GramCovers=18;
+        // It holds this many square metres of dust.
+        const float RoadTall=2.4f, RoadHolds=74;
 
         // Each track or row of wheels tears dust loose from the first wheel on. Under the hull it rolls out no higher than
         // the wheels, half as high as the vehicle. Behind the last wheel the air that closes in lifts the other half.
@@ -283,10 +284,29 @@ namespace Siltline
                     var ground=GroundPoint(map,at);
                     var earth=Earth(ground);
                     float hides=map.Snow(at) ? Laws.SnowThrown(2*rig.Spec.Ride.Tread,speed) :
-                        GramCovers*soil.DustTorn(tonnes,speed)*(soil.Exponent==0 ? 1 : Bare(at));
+                        Laws.DustCovers*soil.DustTorn(tonnes,speed)*(soil.Exponent==0 ? 1 : Bare(at));
                     earth.a=Mathf.Min(1.5f,metres*hides/(RoadHolds*size*size));
                     if (earth.a>.01f) Burst(Film.Road,ground,size*(.9f+.2f*Noise()),lastTick,earth);
                 }
+            }
+        }
+
+        // A hull the viewer does not see still raises its dust: the same law, with nothing under it.
+        void FarDust(Skirmish game)
+        {
+            const int beat=Production.TicksPerSecond/2;
+            float size=Laws.PlumeHeight/RoadTall;
+            foreach (var hull in game.OwnDesk.Plumes)
+            {
+                if (Mathf.FloorToInt((lastTick+hull.Id)/beat)==Mathf.FloorToInt((priorTick+hull.Id)/beat)) continue;
+                var driver=hull.Leader;
+                var at=driver.Position;
+                float speed=driver.Velocity.magnitude;
+                var soil=Laws.SoilAt(map,at);
+                var ground=GroundPoint(map,at);
+                var earth=Earth(ground);
+                earth.a=Mathf.Min(1.5f,speed*beat*Skirmish.Step*Laws.DustCovers*soil.DustTorn(hull.Vehicle.Mass(0),speed)/(RoadHolds*size*size));
+                if (earth.a>.01f) Burst(Film.Road,ground,size*(.9f+.2f*Noise()),lastTick,earth);
             }
         }
 
@@ -354,6 +374,15 @@ namespace Siltline
             {
                 if (light>0) Illuminate(sum/light,ParachuteFlare.Candela*light/(Person.FootScale*Person.FootScale),size,white:true);
             }
+        }
+
+        // The grass and bushes under it lie in the same air as its dust.
+        void Flatten(FieldView.RotorRig rotor,in Rotorcraft craft,Vector2 velocity)
+        {
+            var hub=rotor.Hub;
+            float height=hub.y-GroundPoint(map,hub.Ground()).y, peak=1.6f*craft.Radius;
+            float wake=rotor.Draught;
+            landscape?.Blow(Laws.WashCentre(hub.Ground(),velocity,height,wake),peak,Laws.WashAt(craft,wake,height,peak));
         }
 
         // A rotor's dust comes in waves so many ticks apart, close enough to read as one steady cloud. The banks are sized for
@@ -706,8 +735,13 @@ namespace Siltline
         void EngineLight(Vector3 vent,float flames,float strength) => BlazeLight(vent+Vector3.up*(.75f*flames),flames,strength);
 
         // Outside the picture only the last hit is known. An older fire is a little brighter once it comes in.
-        internal void EngineOutside(Role role,Vector3 point,Bounds hull,bool airborne,float age,float seed,float time) =>
-            EngineLight(point+Vector3.up*hull.max.y,EngineFlames(Breakup(role),age,airborne),Mathf.Clamp01(age)*Flicker(time+seed));
+        internal void EngineOutside(Role role,Vector3 point,Bounds hull,bool airborne,float age,float seed,float time)
+        {
+            var top=point+Vector3.up*hull.max.y;
+            float flames=EngineFlames(Breakup(role),age,airborne), grown=Mathf.Clamp01(age);
+            BurningOutside.Add((top,grown*Power(flames,0)));
+            EngineLight(top,flames,grown*Flicker(time+seed));
+        }
 
         // What that fire throws on the ground around it, and up close the glow on its deck.
         void EngineFire(in Wake v,float time,float hull,float fire,bool close)
@@ -881,6 +915,7 @@ namespace Siltline
             if (!slow) FuelLight(top,metres,seconds,age,seed);
             float burns=Burns(age,slow,seed)*Spread(age,slow,.3f*seconds);
             float tall=Laws.FlameHeight(burns*megawatts,burns*Bed(hull,megawatts));
+            if (burns>0) BurningOutside.Add((top,burns*megawatts));
             BlazeLight(top+Vector3.up*(.4f*tall),tall/reels[(int)Film.Wreck].flame,Flicker(age+7*seed));
         }
 

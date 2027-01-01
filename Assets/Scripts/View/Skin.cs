@@ -27,7 +27,8 @@ namespace Siltline
         // Everything the interface is painted with. They stand together because one is made from the other, in this order.
         internal static readonly Color32 white=new(247,250,252,255), ink=new(22,25,28,255), raised=new(58,64,69,255), slate=new(40,45,49,255);
         static readonly Color32 paper=new(232,238,242,255), plain=new(207,214,219,255), muted=new(170,181,188,255), keyline=new(110,118,123,255), steel=new(84,90,95,255);
-        internal static readonly Color32 friendlyMark=new(173,230,246,255), enemyMark=new(255,141,129,255);
+        internal static readonly Color32 friendlyMark=new(173,230,246,255), enemyMark=new(255,141,129,255),
+            mateMark=new(196,236,150,255);
         // Ground both sides fight for.
         static readonly Color32 contested=new(255,208,139,255);
         // Only a price that can't be paid. Nothing else has this colour.

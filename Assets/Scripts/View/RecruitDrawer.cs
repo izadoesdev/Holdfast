@@ -278,7 +278,7 @@ namespace Siltline
             bool turn=Hitbox(other,only || StationPending ? Action.Block : Action.Muster,null,next);
             if (turn) hint=only ? "You have no other base to send units from" : StationPending ? WaitingForHost :
                 Join("Send new units out from ",Game.Sites[next].Name,Game.HasRally?" · Removes the rally point":null," · Units already ordered stay where they are");
-            Sign("down",other.center,Signs.Small,only ? muted : turn ? white : plain);
+            Sign("back",other.center,Signs.Small,only ? muted : turn ? white : plain,mirrored:true);
 
             // A truck on its way to a base, or a man for a clinic, has no tile of its own.
             bool Apart(Production job)

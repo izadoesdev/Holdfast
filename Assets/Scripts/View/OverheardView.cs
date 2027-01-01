@@ -18,18 +18,18 @@ namespace Siltline
             return default;
         }
 
-        float InterceptHeight => Game.OwnDesk.Intercepts.Count==0 ? 0 : Mathf.Max(Tall(Letters.Small),Cell(Signs.Small))+2*Gap;
+        float InterceptHeight => Game.OwnDesk.Intercepts.Count==0 ? 0 : Mathf.Max(Tall(Letters.Body),Cell(Signs.Small))+2*Gap;
 
         void InterceptLine()
         {
             var call=Intercept(Game.OwnDesk,Game.Ticks);
             if (call.text==null) return;
-            float mark=Cell(Signs.Small),width=Length(call.text,Letters.Small,Type.Heavy)+mark+3*Gap;
+            float mark=Cell(Signs.Small),width=Length(call.text,Letters.Body,Type.Heavy)+mark+3*Gap;
             var row=new Rect(ObjectiveCenter-width*.5f,objectiveBounds.yMax-InterceptHeight,width,InterceptHeight-Gap);
             bool hot=Hitbox(row,call.action,Join("Go to ",Game.Towns[call.town].Name),call.town);
             Plate(row,hot ? smokeHot : smoke,rim);
             Sign("waveform",new Vector2(row.x+Gap+mark*.5f,row.center.y),Signs.Small,OwnerTint(call.side));
-            Text(call.text,row.x+2*Gap+mark,row.center.y,Letters.Small,hot ? white : paper,Type.Heavy);
+            Text(call.text,row.x+2*Gap+mark,row.center.y,Letters.Body,hot ? white : paper,Type.Heavy);
         }
 
         void InterceptMark(int town,Vector2 pin,bool label=false)

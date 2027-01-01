@@ -16,6 +16,28 @@ namespace Siltline
             return preset*(twoArmyShare-lossPerArmy*(armies-2))/twoArmyShare;
         }
 
+        // Seconds until the lead changes hands at these rates. Zero when it doesn't, or when a rival has won before that.
+        internal static (bool ahead,int seconds) Swing(System.ReadOnlySpan<int> scores,System.ReadOnlySpan<int> rates,int mine,int goal)
+        {
+            int pass=0, passed=int.MaxValue, beaten=int.MaxValue;
+            bool behind=false;
+            for (int i=0;i<scores.Length;i++)
+            {
+                if (i==mine) continue;
+                int gap=scores[i]-scores[mine], gain=rates[mine]-rates[i];
+                if (rates[i]>0) beaten=Mathf.Min(beaten,Mathf.Max(0,goal-scores[i]+rates[i]-1)/rates[i]);
+                if (gap>=0)
+                {
+                    behind=true;
+                    pass=gain>0 ? Mathf.Max(pass,gap/gain+1) : int.MaxValue;
+                    if (gain<=0) break;
+                }
+                else if (gain<0) passed=Mathf.Min(passed,(gap+gain+1)/gain); // Level is no longer ahead.
+            }
+            if (behind) return pass<=beaten && pass<passed ? (true,pass) : (false,0);
+            return passed==int.MaxValue ? (true,0) : (false,passed);
+        }
+
         // At the goal whoever leads wins only while he also holds the most towns. Until then the battle goes on.
         // Ownership and points already use alliance seats in a paired match.
         internal static int TownWinner(IReadOnlyList<Town> flags,ReadOnlySpan<int> points,int goal,
@@ -153,12 +175,38 @@ namespace Siltline
             internal override string FirstOrder(int side,Vale layout) => layout.Land.FirstOrder;
             internal override string Tip(int side) =>
                 $"{Town.CaptureRule} Two soldiers take a block in {TimeLabel.Seconds(Town.Seconds)}.";
-            internal override string OpeningReport(in MatchRules rules,int side,Vale layout) => rules.OpeningCarrier(layout) ?
-                Town.CaptureRule+(rules.OpeningLauncher(layout) ? " You start with an AT team and an IFV." : " You start with an IFV.")+
+            internal override string OpeningReport(in MatchRules rules,int side,Vale layout) => rules.OpeningCarrier(layout,side) ?
+                Town.CaptureRule+(rules.OpeningLauncher(layout,side) ? " You start with an AT team and an IFV." : " You start with an IFV.")+
                 " The third truck pays for a tank. Cancel the tank if you want something else." : Town.CaptureRule;
 
             internal override int OpeningSquads(in MatchRules rules,int side) =>
-                rules.FullOpening ? Town.FrontBlocks : base.OpeningSquads(rules,side);
+                rules.FullOpening(side) ? Town.FrontBlocks : base.OpeningSquads(rules,side);
+
+            // A computer army keeps the standard opening's squads, which hold the towns, and brings its commander's own
+            // support: the truck, then what his habit asks for, then whatever of the standard pieces still fits. Together
+            // they are priced no higher than the standard ones. What is left stays in the stores, and the people a larger
+            // crew needs come from the reserve.
+            internal override void Deploy(Skirmish game,Force f,int lines)
+            {
+                if (game.Rules.Guided || game.Campaign || game.Planner(f) is not { } ai) { base.Deploy(game,f,lines); return; }
+                var squad=Profile.Find(Role.Line);
+                var truck=Profile.Find(Role.Hauler);
+                var standard=OpeningYard(game.Rules,game.Map.Layout,f.Side,0).Select(Profile.Find).ToArray();
+                var habit=HabitYard(ai.Style,f.LightTransport).units;
+                int supplies=standard.Sum(unit=>f.RecruitOffer(unit).cost), people=standard.Sum(unit=>f.RecruitOffer(unit).staff);
+                var units=Enumerable.Repeat(squad,lines).ToList();
+                foreach (var unit in habit.Concat(standard).Prepend(truck))
+                {
+                    var (cost,staff,_)=f.RecruitOffer(unit);
+                    if (unit==squad || units.Contains(unit) || !f.Offers(unit) || cost>supplies || staff>people+f.Personnel) continue;
+                    units.Add(unit);
+                    (supplies,people)=(supplies-cost,people-staff);
+                }
+                f.Supplies+=supplies;
+                f.Personnel+=people;
+                f.WithoutCarrier=!units.Exists(unit=>unit.Family==Role.IFV);
+                DeployYard(game,f,units,null);
+            }
 
             static (Vector2 bank,Vector2 opposite)? Crossing(Skirmish game,Force f)
             {
@@ -174,7 +222,7 @@ namespace Siltline
             {
                 var f=game.Of(side);
                 var head=Crossing(game,f)?.bank;
-                if (head==null && game.Rules.FullOpening) return game.towns[game.towns.Length/2].Center;
+                if (head==null && game.Rules.FullOpening(side)) return game.towns[game.towns.Length/2].Center;
                 var yard=head ?? f.Yard;
                 return game.towns.OrderBy(town=>(town.Center-yard).sqrMagnitude).First().Center;
             }
@@ -212,7 +260,7 @@ namespace Siltline
             {
                 foreach (var force in game.sides) h.Add(game.Score(force.Side));
                 foreach (var field in game.ground) h.Add(field.ClaimHash);
-                foreach (var town in game.towns) h.Add(town.FriendlyGround);
+                foreach (var town in game.towns) { h.Add(town.FriendlyGround); h.Add(town.EnemyGround); }
             }
         }
 
@@ -234,6 +282,77 @@ namespace Siltline
         public int TownWinner() => Town.TownWinner(towns,TownScores,Rules.TownTarget,out _);
         internal (int winner,int seconds) TownForecast(Span<int> rates,bool projectExpiry=true) =>
             Town.Forecast(towns,Rules.TownTarget,TownScores,rates,projectExpiry);
+
+        // Who leads once this town is taken by these, so many seconds from now, at what the flags pay.
+        internal (bool ahead,int seconds) TownSwing(Town town,int alliance,int after,bool projectExpiry=true)
+        {
+            int count=Rules.TeamCount, mine=MatchRules.IndexOf(alliance);
+            Span<int> rates=stackalloc int[count], scores=stackalloc int[count];
+            TownForecast(rates,projectExpiry);
+            // A pair keeps one score between them, under the first of the two.
+            for (int i=0;i<count;i++) scores[i]=MatchRules.SideAt(i) is var side && Rules.Alliance(side)==side ? Score(side)+rates[i]*after : -1;
+            if (town.Income!=0) --rates[MatchRules.IndexOf(town.Income)];
+            ++rates[mine];
+            return Town.Swing(scores,rates,mine,Rules.TownTarget);
+        }
+
+        // Headquarters calls a change of who is on course to win, once that has held, and the last moment to turn it.
+        const int Held=CommandPost.FightQuiet;
+        [LanLocal("Calls to the players")] (int winner,int since) course;
+        [LanLocal("Calls to the players")] readonly (int winner,bool last)[] called=new (int,bool)[4];
+
+        void CallCourse(int winner,int seconds)
+        {
+            if (winner!=course.winner) course=(winner,Ticks);
+            if (winner==0 || Winner!=0) return;
+            foreach (var force in sides)
+            {
+                int i=MatchRules.IndexOf(force.Side);
+                bool theirs=winner!=force.Alliance;
+                if (called[i].winner!=winner && Ticks-course.since>=Held)
+                {
+                    // Whoever leads first is no turn of the battle.
+                    bool turned=called[i].winner!=0;
+                    var turning=theirs && turned ? TurningTown(force,0) : null;
+                    // Told so late that it can't wait, this is the last call as well.
+                    called[i]=(winner,turning!=null && TurningTown(force,Held/Production.TicksPerSecond)==null);
+                    if (turned) Call(force,winner,seconds,turning,theirs);
+                }
+                if (!theirs || called[i].winner==winner && called[i].last) continue;
+                if (TurningTown(force,0) is not { } town || TurningTown(force,Held/Production.TicksPerSecond)!=null) continue;
+                called[i]=(winner,true);
+                Call(force,winner,seconds,town,true);
+            }
+        }
+
+        // The town that would still turn it if the nearest squad set out for it so many seconds from now: the march, the
+        // taking, and then the lead at what the flags pay. Of several the one reached first.
+        Town TurningTown(Force force,int wait)
+        {
+            Town best=null;
+            float nearest=float.MaxValue;
+            foreach (var town in towns)
+            {
+                if (town.Gate || town.Owner==force.Alliance) continue;
+                float march=float.MaxValue;
+                foreach (var squad in Desk(force.Side).Units)
+                    if (squad.Stats.Human && squad.ReportedAt>=0 && squad.LostAt<0 && !squad.Safe)
+                        march=Mathf.Min(march,Vector2.Distance(squad.Position,town.Center)/squad.Stats.Speed);
+                if (march>=nearest || !TownSwing(town,force.Alliance,wait+Mathf.CeilToInt(march)+Town.Seconds,false).ahead) continue;
+                (best,nearest)=(town,march);
+            }
+            return best;
+        }
+
+        void Call(Force force,int winner,int seconds,Town town,bool theirs)
+        {
+            string who=theirs ? Rules.AllianceName(winner) : "You";
+            string line=$"{who} {(theirs ? "wins" : "win")} in {seconds/60}:{seconds%60:00}";
+            var at=town?.Center ?? Array.Find(towns,t => t.Owner==winner)?.Center ?? force.Yard;
+            var desk=Desk(force.Side);
+            desk.LogAt(Ticks,DeskUpdate.Course,town==null ? line : $"{line} / Take {town.Name}",theirs,at,subject:who);
+            desk.Reported?.Invoke(theirs ? DeskUpdate.TownLost : DeskUpdate.TownTaken,at);
+        }
 
         // Whoever loses a town hears that first, then how.
         void TellLoss(Town town,int before,string how=null)
@@ -264,7 +383,9 @@ namespace Siltline
                         if (force.Alliance==town.Owner) Desk(force.Side).Reported?.Invoke(DeskUpdate.TownTaken,town.Center);
                 }
                 var (kind,report)=town.Report(Ticks,previous,Rules);
-                TellLoss(town,previous.Owner,report?[town.Name.Length..]);
+                // Why it needs a second block is for the side that lost it: the others don't see its streets.
+                string how=report?[town.Name.Length..];
+                TellLoss(town,previous.Owner,kind==DeskUpdate.NeedBlock ? how+": "+town.SecondBlockReason(previous.Owner) : how);
                 if (report==null) continue;
                 foreach (var force in sides)
                 {
@@ -281,6 +402,7 @@ namespace Siltline
                     if ((changed&(1<<town.Index))!=0) changes.Add(new Change(Ticks,town,scores,before[town.Index]));
             }
             var (winner,left)=TownForecast(stackalloc int[Rules.TeamCount],projectExpiry:false);
+            CallCourse(winner,left);
             // Past the goal without the most towns it lasts until a flag falls.
             const int stand=(int)Commander.TownPlan.FlagLife;
             if (winner==0 && Mathf.Max(CompanyScore,BestOther(1))>=Rules.TownTarget) left=stand;

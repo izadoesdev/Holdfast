@@ -199,12 +199,15 @@ namespace Siltline.Editor
         static void Starts()
         {
             foreach (BattleMode mode in Enum.GetValues(typeof(BattleMode)))
-            foreach (var start in new[]{BattleStart.Helicopters,BattleStart.Artillery,BattleStart.LastStand})
+            foreach (var start in new[]{BattleStart.Storm,BattleStart.Helicopters,BattleStart.Artillery,BattleStart.LastStand})
             {
                 var rules=new MatchRules(mode,alderFaction:Faction.FreeTowns,thornFaction:Faction.China);
                 var game=new Skirmish(Vale.Load(),rules,17);
                 using var desk=new LanSession();
                 desk.Record(game);
+                // Seed 17 draws a clear day.
+                float clear=game.Map.Layout.Land.Visibility;
+                Require(game.Map.WeatherAt(0).Visibility==clear,"seed 17 has weather of its own");
                 var order=new BattleOrder(Request.StartArmies,value:(int)start);
                 Require(desk.SoloOrder(order).Ok,$"{mode} refused {start}");
                 foreach (var f in game.Armies)
@@ -213,6 +216,7 @@ namespace Siltline.Editor
                     Require(start switch {
                         BattleStart.Helicopters=>troops.Count(s=>s.Stats.Gunship && s.Equipment==f.Faction)==1,
                         BattleStart.Artillery=>troops.Count(s=>Profile.Battery(s.Role) && s.Stats.Serves(f.Faction) && s.Equipment==f.Faction)==2,
+                        BattleStart.Storm=>game.Map.WeatherAt(0).Visibility<clear && game.StartingGround.WeatherAt(0).Visibility<clear,
                         _=>f.Supplies==0 && f.Personnel==0 && troops.Any(s=>s.Role==Role.Line)
                     },$"{mode} {start} wrong for {f.Faction}");
                 }
@@ -221,7 +225,9 @@ namespace Siltline.Editor
                 var reset=desk.Opening(game.Map.Size.Center,100,0);
                 replay.Replay(reset,copy);
                 replay.Advance(0,1,int.MaxValue);
-                Require(replay.CaughtUp(reset) && copy.LanFingerprint()==game.LanFingerprint(),$"{mode} lost {start} on replay");
+                Require(replay.CaughtUp(reset) && copy.LanFingerprint()==game.LanFingerprint() && copy.Started==start &&
+                    copy.Map.WeatherAt(0).Visibility==game.Map.WeatherAt(0).Visibility,
+                    $"{mode} lost {start} on replay");
                 game.Tick();
                 Require(!order.Apply(game).Ok,"late opening accepted");
             }

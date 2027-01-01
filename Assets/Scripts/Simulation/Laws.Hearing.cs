@@ -56,18 +56,35 @@ namespace Siltline
             var ear=at.World(map.SightBase(at,listener.Inside ? listener.Building : null)+listener.FloorHeight+listener.EyeHeight(map,tick));
             float noise=Power(LocalNoise(listener,tick)), loudest=0;
             Person source=null;
-            foreach (var v in vehicles)
+            // As it reaches the ear with no wall in the way. Nothing for an engine that makes no sound.
+            float Open(Person v,out Vector3 point)
             {
-                if (v.Team.Isolated) continue;
+                point=default;
+                if (v.Team.Isolated) return 0;
                 float db=EngineDb(v);
-                if (float.IsNegativeInfinity(db)) continue;
-                var point=v.Position.World(map.Elevation(v.Position)+EngineHeight);
+                if (float.IsNegativeInfinity(db)) return 0;
+                point=v.Position.World(map.Elevation(v.Position)+EngineHeight);
                 if (v.Flight!=null)
                 {
                     var mast=v.Team.Vehicle.Plates.Rotor;
                     point=(v.Position+v.Facing*mast.x+Vector2.Perpendicular(v.Facing)*mast.z).World(v.Flight.Level+mast.y);
                 }
-                float level=EnginePower(air.Engine(v.Team.Vehicle),db,(point-ear).sqrMagnitude);
+                return EnginePower(air.Engine(v.Team.Vehicle),db,(point-ear).sqrMagnitude);
+            }
+            // A wall only takes away. Unless the loudest hostile engine would be heard with every other one behind a wall, no ray can tell.
+            float total=0, hostile=0;
+            foreach (var v in vehicles)
+            {
+                float level=Open(v,out _);
+                total+=level;
+                if (level>hostile && v.Team.Hostile(listener.Team)) hostile=level;
+            }
+            // The margin is for rounding in the two sums.
+            if (hostile*1.001f<DetectionPower*(noise+ScreenPower*(total-hostile))) return null;
+            foreach (var v in vehicles)
+            {
+                float level=Open(v,out var point);
+                if (level<=0) continue;
                 if (!map.ClearWalls(point,ear)) level*=ScreenPower;
                 if (level<=loudest) { noise+=level; continue; }
                 noise+=loudest;

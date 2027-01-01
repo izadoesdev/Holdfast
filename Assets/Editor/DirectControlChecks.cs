@@ -70,6 +70,22 @@ namespace Siltline.Editor
             Require(tank.Ammo<ammo,"No shot at ground beside the hull");
         }
 
+        // A click on somebody the gunner is still making out sends the round where the player points, not a second later.
+        static void FiresAtOnce()
+        {
+            var game=Start(out var unit,out var tank,out var enemy);
+            tank.TurretFacing=tank.PreviousTurret=(enemy.Position-tank.Position).normalized;
+            int ammo=tank.Ammo, found=0;
+            for (int i=0;i<10*Production.TicksPerSecond && tank.Ammo==ammo;i++)
+            {
+                if (i%(Production.TicksPerSecond/2)==0)
+                    Require(new BattleOrder(Request.ControlGun,unit,enemy.Key,true){Point=enemy.Position,Yaw=1}.Apply(game).Ok,"Rejected a mark on an enemy");
+                game.Tick();
+                if (found==0 && tank.Target==enemy) found=tank.AcquiredAt;
+            }
+            Require(tank.Ammo==ammo-1 && found>game.Ticks,$"The gun waited for its gunner: fired at {game.Ticks}, found at {found}");
+        }
+
         // Eight house corners, two head-on stops, four glancing walls and six wrecks per chassis.
         internal static string Approaches()
         {
@@ -205,12 +221,24 @@ namespace Siltline.Editor
             var keys=new BattleKeys(false);
             Require(keys.Physical(Action.TakeWheel) is >=UnityEngine.InputSystem.Key.A and <=UnityEngine.InputSystem.Key.Z &&
                 !keys.Shifted(Action.TakeWheel),"Taking control needs a plain letter on the button");
+            Require(BattleKeys.Cap("ф",UnityEngine.InputSystem.Key.A)=="A" && BattleKeys.Cap(";",UnityEngine.InputSystem.Key.Semicolon)==";" &&
+                BattleKeys.Cap("é",UnityEngine.InputSystem.Key.Quote)=="É" && BattleKeys.Cap("ς",UnityEngine.InputSystem.Key.W)=="W",
+                "A key on a non-Latin layout has no readable cap");
+            string Refused(UnityEngine.InputSystem.Key key) => keys.Error(BattleKeys.Index(Action.Halt),(int)key,-1);
+            foreach (var key in new[]{UnityEngine.InputSystem.Key.Numpad0,UnityEngine.InputSystem.Key.Numpad9,
+                UnityEngine.InputSystem.Key.NumpadDivide,UnityEngine.InputSystem.Key.NumpadPeriod,UnityEngine.InputSystem.Key.Insert,
+                UnityEngine.InputSystem.Key.End,UnityEngine.InputSystem.Key.PageDown})
+                Require(Refused(key)==null,$"No order can go on {key}");
+            foreach (var key in new[]{UnityEngine.InputSystem.Key.NumpadPlus,UnityEngine.InputSystem.Key.NumpadMinus,
+                UnityEngine.InputSystem.Key.NumpadEnter,UnityEngine.InputSystem.Key.Home})
+                Require(Refused(key)!=null,$"An order took {key}, which the game reads itself");
             foreach (int i in new[]{0,2,3,9,15,20,21}) Approach(Role.Tank,i,true);
             foreach (int i in new[]{8,20,21}) Approach(Role.IFV,i,true);
             foreach (int i in new[]{2,4,9,16,20,21}) Approach(Role.AFV,i,true);
             CannotFire(true);
             CannotFire(false);
             foreach (var side in new[]{Vector2.right,Vector2.up,Vector2.left}) FiresClose(side);
+            FiresAtOnce();
             var scene=Start(out _,out var carrier,out _,Role.Warden,Faction.FreeTowns);
             Require(carrier.NextPull(scene.Ticks,42,null,false,carrier.Ammo-1,out _).Mode==FireMode.Measured,
                 "The carrier gun could not fire at the ground without a contact");

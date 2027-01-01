@@ -25,6 +25,10 @@ namespace Siltline
             internal Vector3 Hub => rotor.position;
             internal float YawRate => craft.YawRate;
             internal float Wash { get; private set; }
+            // What the plants under it lie in: the wake, over about a second, or they would jump at touchdown and take-off.
+            internal float Draught { get; private set; }
+            // A wreck turns nothing and stirs nothing.
+            internal void Still() => Wash=Draught=0;
             // How much dust already hangs around it, as a share of what the air there can carry (FleetEffects.Downwash).
             internal float Laden, LadenAt=float.NegativeInfinity;
             // How far the picture has moved each point of a hull that hovers, for whatever hangs on it.
@@ -145,6 +149,7 @@ namespace Siltline
                 float before=first ? (turning ? 1 : 0) : spin;
                 spin=craft.Spin(before,turning,dt);
                 Wash=pose.FlightHeight>0 ? pose.Wash*spin : 0;
+                Draught=first ? Wash : Mathf.Lerp(Draught,Wash,1-Mathf.Exp(-dt));
                 float elapsed=(before+spin)*.5f*dt;
                 azimuth=Mathf.Repeat(azimuth+Mathf.Min(craft.Rpm*6*elapsed,Stride*360/craft.Blades),360);
                 if (tail) tailAngle=Mathf.Repeat(tailAngle+Mathf.Min(tailRpm*6*elapsed,Stride*360/fan.Blades),360);

@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using UnityEngine;
 
 namespace Siltline
@@ -26,6 +27,8 @@ namespace Siltline
             internal virtual bool ProtectedYards => true;
             // Won by the points that towns give.
             internal virtual bool Towns => false;
+            // No change of hands tells where it was lost: nothing changes hands but the end. The dearest fight does.
+            internal virtual bool TurnsOnFight => false;
             // Played alone, without an end, a price or a hidden enemy.
             internal virtual bool Sandbox => false;
 
@@ -57,22 +60,40 @@ namespace Siltline
             internal virtual void Deploy(Skirmish game,Force f,int lines)
                 => DeployYard(game,f,lines,null);
 
-            internal static System.Collections.Generic.IEnumerable<Role> OpeningYard(MatchRules rules,Vale layout,int lines)
+            internal static System.Collections.Generic.IEnumerable<Role> OpeningYard(MatchRules rules,Vale layout,int side,int lines)
             {
                 for (int i=0;i<lines;i++) yield return Role.Line;
                 yield return Role.Hauler;
                 yield return Role.Mole;
-                if (rules.OpeningCarrier(layout)) yield return Role.IFV;
-                if (rules.OpeningLauncher(layout)) yield return Role.AntiArmor;
+                if (rules.OpeningCarrier(layout,side)) yield return Role.IFV;
+                if (rules.OpeningLauncher(layout,side)) yield return Role.AntiArmor;
+            }
+
+            // The army each commander's habit asks for, under its name. Ready armies and the computer's openings draw on it.
+            internal static (string name,Profile[] units) HabitYard(Commander.Habit habit,Role lightTransport)
+            {
+                var line=Profile.Find(Role.Line);
+                var guard=Profile.Find(Role.Guard);
+                var truck=Profile.Find(Role.Hauler);
+                var transport=Profile.Find(lightTransport);
+                return habit switch
+                {
+                    Commander.Habit.Voss=>("Armour",new[]{line,Profile.Find(Role.Tank),Profile.Find(Role.IFV),guard,truck,Profile.Find(Role.Engineer)}),
+                    Commander.Habit.Haddad=>("Flank",new[]{line,Profile.Find(Role.Scout),transport,Profile.LinePair,truck,Profile.Find(Role.IFV),Profile.Find(Role.AntiArmor)}),
+                    Commander.Habit.Nadir=>("Raid",new[]{Profile.Find(Role.Specialist),Profile.Find(Role.Scout),transport,Profile.GuardSingle,truck,Profile.Find(Role.Sniper)}),
+                    _=>("Dig in",new[]{guard,Profile.Find(Role.Mole),Profile.Find(Role.Engineer),Profile.LinePair,Profile.Find(Role.Mortar),Profile.Find(Role.AntiArmor),truck})
+                };
             }
 
             internal static void DeployYard(Skirmish game,Force f,int lines,Town held)
+                => DeployYard(game,f,OpeningYard(game.Rules,game.Map.Layout,f.Side,lines).Select(Profile.Find),held);
+            internal static void DeployYard(Skirmish game,Force f,System.Collections.Generic.IEnumerable<Profile> units,Town held)
             {
                 Vector2? bay=game.FindBay(f,Role.Hauler,out var first,front:game.Front(f)) ? first : null;
                 int block=0;
-                foreach (var role in OpeningYard(game.Rules,game.Map.Layout,lines))
-                    game.Deploy(f,role,role==Role.Line ? held?.BlockCenter(block++) : null,
-                        bay:role is Role.Line or Role.Mole ? bay : null);
+                foreach (var unit in units)
+                    game.Muster(f,unit,unit.Family==Role.Line ? held?.BlockCenter(block++) : null,
+                        bay:unit.Family is Role.Line or Role.Mole ? bay : null,returning:false);
             }
 
             // The computer's review for an army. A mode that asks more of it than towns or bases says so here.
@@ -105,7 +126,7 @@ namespace Siltline
 #if UNITY_EDITOR
             if (stagedEncounter) return;
 #endif
-            if (f.Inbound.Deliveries!=3 || !Rules.OpeningCarrier(Map.Layout)) return;
+            if (f.Inbound.Deliveries!=3 || !Rules.OpeningCarrier(Map.Layout,f.Side)) return;
             const Role role=Role.Tank;
             var unit=Profile.Roster[(int)role];
             // The attached crew and stores stay available if the yard has no room for the order.
@@ -161,6 +182,15 @@ namespace Siltline
                 return;
             }
             throw new InvalidOperationException("No clear trench in "+town.Name);
+        }
+
+        // The player gives the battle up. The army against him that stands best has won it.
+        internal void Concede(int side)
+        {
+            winningSide=Enumerable.Range(0,Rules.Parties).Select(MatchRules.SideAt).Where(other=>Hostile(other,side))
+                .OrderByDescending(other=>Rules.Contest.Score(this,other) ?? 0).First();
+            Result=Ending.GaveUp;
+            Over();
         }
 
         // The battle is won by this side, or by nobody yet.

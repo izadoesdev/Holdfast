@@ -64,6 +64,12 @@ namespace Siltline
             if (Report==null) return;
             var battle=film?.Record ?? Game;
             if (CanWatch && battle.Winner==0) { WatchTurn(which); return; }
+            if (which==BattleReport.ByFight && Report.Fight is { } fight)
+            {
+                var spot=fight.dearest.At;
+                LookAt(new Review(-1,spot,fight.tick,battle,MenuMotion,(BattleFilm.PlaceName(battle,spot),"The fight that turned it")));
+                return;
+            }
             var town=Game.Map.Layout.towns[Report.Town];
             var (at,moment)=which<0 ? (new Vector2(town.x,town.y),battle.Ticks) : (Report.Handovers[which].At,Report.Handovers[which].Tick);
             LookAt(new Review(which,at,moment,battle,MenuMotion));
@@ -366,6 +372,8 @@ namespace Siltline
             }
             Button(Last(ReplayWidth("Report")),play.Seeking ? "Cancel" : "Report",Action.Back,true);
             Button(Last(ReplayWidth("Both sides")),play.BothSides ? "Both sides" : "My view",Action.ReplayView);
+            if (!play.WarReplay)
+                Button(Last(ReplayWidth("Fight from here")),"Fight from here",play.CanFight ? Action.FightFromHere : Action.Block);
             if (report.Marks.Count>0) ReplayEvents(Last(ReplayWidth("Losses & towns")));
             Text(Join(Moment(current)," / ",Moment(report.End)),(x+right)/2,y+ControlHeight/2,Letters.Body,white,Type.Heavy,Align.Center,max:right-x);
         }
@@ -375,8 +383,7 @@ namespace Siltline
             var mark=report.Marks[id];
             if (mark.lost)
             {
-                string cause=mark.side==Game.Viewer && reportedLosses.TryGetValue((mark.tick,mark.name),out var heard) ? heard : mark.cause;
-                return Join(mark.name," lost · ",cause ?? "Cause unknown");
+                return Join(mark.name," lost · ",mark.cause ?? "Cause unknown");
             }
             string owner=mark.side==0 ? "Neutral" : mark.side==Game.Viewer ? "You" : Game.Rules.ArmyName(mark.side);
             return Join(mark.name," · ",owner);
@@ -397,7 +404,7 @@ namespace Siltline
             float top=play.OnCourse ? Edge : Edge+Tall(Letters.Title)+50+Tall(Letters.Head);
             int lines=Mathf.Min(count,Mathf.Clamp((int)((foot-top)/pitch)-1,1,8));
             int start=Mathf.Min(play.ReplayPage,(count-1)/lines*lines);
-            float width=Mathf.Min(w-2*Edge,Mathf.Max(366,Tall(Letters.Body)*25));
+            float width=Mathf.Min(w-2*Edge,Mathf.Max(520,Tall(Letters.Body)*36));
             var box=new Rect(Mathf.Max(Edge,button.xMax-width),foot-lines*pitch,width,lines*pitch);
             if (count>lines) { box.y-=pitch; box.height+=pitch; }
             PanelPlate(box,desk);

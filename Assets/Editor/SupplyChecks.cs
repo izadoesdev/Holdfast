@@ -29,6 +29,8 @@ namespace Siltline.Editor
             ContestedRoad();
             CoveredRoad();
             TruckLoss();
+            HuntedRoad(true);
+            HuntedRoad(false);
             SeparateRoutes();
             PersonalLoads();
             HullRepair();
@@ -36,6 +38,9 @@ namespace Siltline.Editor
             RepairTime(Faction.Frontier);
             LocalInfantry();
             NearbySupply();
+            DryFetch();
+            TakenDepot();
+            PostLoad();
             PartialPickup();
             Automatic();
             BaysFit();
@@ -345,6 +350,105 @@ namespace Siltline.Editor
             AdvanceWhileOpen(game,2);
             Require(game.Move(truck,park+Vector2.right*60),"The truck could not leave");
             Expect(false,"on the move");
+        }
+
+        // With no truck to come, a dry squad walks to the stores and back to where it was. Told to hold, it stays.
+        static void DryFetch()
+        {
+            foreach (bool held in new[]{false,true})
+            {
+                var game=new Skirmish(CheckTerrain.Flat());
+                foreach (var each in game.Teams(1))
+                    if (each.Role==Role.Hauler) foreach (var p in each.People) p.Health=Condition.Dead;
+                var home=game.Company.Sites[0];
+                var (team,group)=game.Stage(1,Role.Line,home.Position+Vector2.right*60);
+                if (held) game.Stop(group);
+                AdvanceWhileOpen(game,5);
+                var post=team.Leader.Position;
+                team.Reserve=0;
+                foreach (var p in team.People) p.Ammo=0;
+                bool Rounds() => System.Array.Exists(team.People,p=>p.Ammo>0);
+                if (held)
+                {
+                    AdvanceWhileOpen(game,60);
+                    Require(!Rounds() && (team.Leader.Position-post).sqrMagnitude<1,"A squad told to hold left its place for rounds");
+                    continue;
+                }
+                Require(game.Wait(()=>group.DescribeActivity(out _)=="Fetching ammunition",20),"A dry squad with no truck coming stayed where it was");
+                Require(game.Wait(()=>Rounds() && team.PausedFor==OrderPause.None && (team.Leader.Position-post).sqrMagnitude<36,120),
+                    $"Dry squad {(Rounds() ? "never came back" : "got no rounds")}, {(team.Leader.Position-post).magnitude:F0} m from its place");
+            }
+            // The only squad on a town block would lose it on the way, so it waits there for a truck.
+            var battle=new Skirmish(CheckTerrain.Flat(),new MatchRules(BattleMode.TownControl));
+            foreach (var each in battle.Teams(1))
+                if (each.Role==Role.Hauler) foreach (var p in each.People) p.Health=Condition.Dead;
+            foreach (var each in battle.Teams(-1)) each.Isolated=true;
+            var town=battle.Towns.OrderBy(t=>(t.Center-battle.Company.Yard).sqrMagnitude).First();
+            var guard=battle.Stage(1,Role.Line,town.BlockCenter(0)).Item1;
+            AdvanceWhileOpen(battle,5);
+            var place=guard.Leader.Position;
+            guard.Reserve=0;
+            foreach (var p in guard.People) p.Ammo=0;
+            AdvanceWhileOpen(battle,60);
+            Require(town.BlockAt(place)>=0 && (guard.Leader.Position-place).sqrMagnitude<1,"A town block's only squad left it for rounds");
+        }
+
+        // An overrun depot serves whoever holds it. His squad fills up there, his truck lifts the rest as loot, and once the
+        // owners are back it serves him no more.
+        static void TakenDepot()
+        {
+            var game=new Skirmish(CheckTerrain.Flat(),new MatchRules(BattleMode.Conquest,versus:true));
+            var depot=game.Prebuild(game.Rival,Works.Depot);
+            foreach (var each in game.Teams(-1))
+                if (each.Role==Role.Hauler) foreach (var p in each.People) p.Health=Condition.Dead;
+                else if (each.Stats.Human) each.Isolated=true;
+            var way=(game.Company.Yard-depot.Position).normalized;
+            var squad=game.StageCheck(1,Role.Line,depot.Position+way*(depot.CaptureReach-2));
+            int Carried() { int rounds=squad.Reserve; foreach (var p in squad.People) rounds+=p.Ammo*p.Member.Sidearm.RoundCost; return rounds; }
+            Require(game.AdvanceUntil(60*20,()=>depot.Lost),"A squad at an undefended depot never overran it");
+            foreach (var p in squad.People) { p.Ammo=30; p.Grenades=p.GrenadeLoad; }
+            squad.Reserve=0;
+            depot.Ammo=90;
+            int held=Carried();
+            game.AdvanceTicks(5*20);
+            // Magazines only: a launcher's round is not counted here.
+            Require(depot.Ammo==0 && Carried()-held is >60 and <=90,$"The captors gained {Carried()-held} rounds while {90-depot.Ammo} left the shelf");
+            squad.Isolated=true;
+            var truck=game.StageCheck(1,Role.Hauler,depot.Position+way*(depot.CaptureReach+1));
+            game.Stop(game.Groups[truck.Id]);
+            truck.Reserve=0;
+            depot.Ammo=200;
+            Require(game.AdvanceUntil(30*20,()=>depot.Ammo==0) && truck.Loot==200 && truck.Reserve==200,
+                $"A truck at their depot lifted {truck.Reserve}, {truck.Loot} of it as loot, and left {depot.Ammo}");
+            var theirs=game.StageCheck(-1,Role.Line,depot.Position-way*(depot.CaptureReach-2));
+            Require(game.AdvanceUntil(60*20,()=>!depot.Lost),"Its owners never took the depot back");
+            depot.Ammo=200;
+            theirs.Isolated=true;
+            var late=game.StageCheck(1,Role.Line,depot.Position+way*(depot.CaptureReach+8));
+            foreach (var p in late.People) p.Ammo=30;
+            game.AdvanceTicks(20);
+            Require(depot.Ammo==200,"A depot taken back still served its captors");
+        }
+
+        // Nobody gives an order: one truck brings a new outpost its load, is free again and leaves it there.
+        static void PostLoad()
+        {
+            var game=new Skirmish(CheckTerrain.Flat(),new MatchRules(BattleMode.Conquest,versus:true));
+            var post=game.Prebuild(game.Company,Works.Outpost);
+            // A second one close by: neither may be stocked out of the other.
+            var other=game.Prebuild(game.Company,Works.Outpost);
+            var home=game.Company.Sites[0];
+            post.Ammo=post.Reported=other.Ammo=other.Reported=0;
+            home.Ammo=720;
+            // Squads standing by fill pouches as the loads arrive, so neither stays exactly full.
+            Require(game.AdvanceUntil(60*20*8,()=>post.Ammo>post.Goal*9/10 && other.Ammo>other.Goal*9/10),
+                $"no truck stocked the new outposts: {post.Ammo} and {other.Ammo} of {post.Goal}");
+            Require(game.AdvanceUntil(60*20*3,()=>game.Teams(1).All(team=>team.Role!=Role.Hauler || team.Supply==null)),
+                "the truck stayed tied to the outpost");
+            game.AdvanceTicks(60*20);
+            // Left standing there, a truck drew the shelf down to the reserve. Passers-by may fill a few pouches.
+            Require(post.Ammo>post.Goal*3/4 && other.Ammo>other.Goal*3/4,
+                $"an outpost was emptied again, {post.Ammo} and {other.Ammo} of {post.Goal} left");
         }
 
         static void PartialPickup()
@@ -844,6 +948,45 @@ namespace Siltline.Editor
                 "A remembered position kept the base closed after contact broke");
             Require(game.Wait(()=>truck.Reserve==0,CommandPost.Expiry/Production.TicksPerSecond+120) && fob.Ammo==load,
                 $"The load never arrived after the fighting: {truck.Leader.Trip()}");
+        }
+
+        // Trucks destroyed under a tank: no free truck follows into the same gun until the tank has not been reported
+        // for as long as the drive takes. That holds for a base's own truck and for a route handed to another truck,
+        // also when only the routed truck is lost and no base waits for one of its own.
+        static void HuntedRoad(bool both)
+        {
+            var game=new Skirmish(CheckTerrain.Flat(),new MatchRules(BattleMode.Conquest,supplies:500,versus:true));
+            var at=game.Company.Yard+Vector2.right*400;
+            var home=game.Company.Sites[0];
+            home.Ammo=Skirmish.Load*4;
+            game.Complete(new Assignment { Type=Works.ForwardBase,Side=1,Start=at,End=at });
+            var fob=game.Company.Sites[^1];
+            var own=game.OwnTruck(fob);
+            var routed=ExtraTruck(game,"Route");
+            Require(game.AssignSupply(routed,home,fob)==null,"No route to lose");
+            var first=game.Sections(1)[routed.Id];
+            Require(game.Wait(()=>own.Supply.Stage==SupplyStage.Delivering && !game.Docked(own,home) &&
+                !game.Docked(first,home) && first.Reserve>0,120),"No trucks on the road to hunt");
+            var tank=(home.Position+fob.Position)/2+Vector2.up*150;
+            void Report() => game.Headquarters.Receive(new Sighting(702,game.Ticks,"Observer",tank,Vector2.down,Role.Tank),game.Ticks);
+            // The free truck the lost route is handed to.
+            Group Next() => game.Groups.FirstOrDefault(g=>g.Id!=routed.Id && game.SupplyFor(g) is { Convoy:false, Destination:var to } && to==fob);
+            Report();
+            first.Leader.Health=Condition.Dead;
+            if (both) own.Leader.Health=Condition.Dead;
+            for (int t=0;t<Skirmish.TruckReplacement*4;t++)
+            {
+                if (t%100==0) Report();
+                game.Tick();
+                Require((fob.Truck==null || fob.Truck==own) && (Next() is not { } sent || (sent.Position-fob.Position).magnitude>200),
+                    $"A truck followed the lost ones, {t/20} s on, under a reported tank");
+                Require(t<20 || game.Ticks<fob.HuntedUntil,$"The road was given up as clear {t/20} s on, under a reported tank");
+            }
+            var next=Next();
+            Require(next!=null && game.Sections(1)[next.Id].Reserve>0,"No free truck took the route over and waited with its load");
+            int held=fob.Ammo;
+            Require(game.Wait(()=>both ? fob.Ammo>held && fob.Truck!=null && fob.Truck!=own : game.Ticks>=fob.HuntedUntil,600),
+                "The road stayed hunted after the tank was no longer reported");
         }
 
         static Group ExtraTruck(Skirmish game,string call)
@@ -1381,7 +1524,9 @@ namespace Siltline.Editor
         // A truck fills up beside the yard, then loads and unloads on a supply order. Each takes what the law says.
         static void TruckLoad()
         {
-            var (game,f,fob,_)=Route(PostRoster.Empty);
+            var (game,f,fob,post)=Route(PostRoster.Empty);
+            // A low outpost would take the truck away by itself (PostLoad).
+            post.Ammo=post.Reported=post.Goal;
             var truck=game.Groups[2];
             var driver=game.Sections(1)[truck.Id];
             void Time(string what,int stores)
@@ -1728,8 +1873,10 @@ namespace Siltline.Editor
             site.Target=0;
             var order=BattleOrder.AddSupplyTruck(site);
             game.SetPriority(site,Urgency.Paused);
-            Require(!order.Apply(game).Ok && !BattleOrder.AddSupplyTruck(f.Sites[0]).Apply(game).Ok &&
+            Require(!BattleOrder.AddSupplyTruck(f.Sites[0]).Apply(game).Ok &&
                 f.Queue.Count==0 && f.Supplies==500 && f.Personnel==8,"Invalid supply order spent resources");
+            Require(game.CheckRecruit(f,Role.Hauler,false,site,out _) is { Success:true, Warning:not null },
+                "A paused road refused a truck, or didn't say the truck waits");
             game.SetPriority(site,Urgency.Normal);
             Require(order.Apply(game).Ok,"Could not order after reopening the road");
             site.Lost=true;
@@ -2041,12 +2188,11 @@ namespace Siltline.Editor
         static void Paused()
         {
             var (game,_,fob,post)=Route(PostRoster.Empty);
-            int index=game.Sites.IndexOf(post);
-            game.CyclePriority(index);
+            game.SetPriority(post,Urgency.Paused);
             AdvanceWhileOpen(game,240);
             Require(post.Priority==Urgency.Paused && post.Ammo==0,$"paused road still delivered {post.Ammo}");
             Require(fob.Ammo>0,"the FOB starved while the outpost road was paused");
-            game.CyclePriority(index);
+            game.SetPriority(post,Urgency.Normal);
             Require(game.Wait(()=>post.Ammo>0,300) && post.Priority==Urgency.Normal,
                 $"resumed road never delivered: {fob.Truck?.Leader.Trip()}");
         }
@@ -2575,7 +2721,12 @@ namespace Siltline.Editor
                 game.Sections(1)[first].ExitPost==post,"no march to the ring");
             foreach (var p in game.Sections(1)[first].People)
                 for (int i=0;i<5 && p.Health!=Condition.Dead;i++) p.ResolveInjury(game.Map,true,0,game.Ticks);
+            Contact(game,game.Sections(1)[first].Position);
             AdvanceWhileOpen(game,3);
+            Require(f.Queue.Count==0 && f.Reserved==0 && game.PostRequested(post,Role.Mortar) &&
+                game.PostStatus(post,Role.Mortar)=="Waits until the enemy leaves","watch sent the next team after the lost one into the same enemy");
+            Require(game.AdvanceUntil(Sighting.ReportLife+5*Production.TicksPerSecond+2,()=>f.Queue.Count!=0),
+                "watch gave up once the enemy had left");
             Require(f.Queue.Count==1 && f.Queue[0].Role==Role.Mortar && f.Queue[0].Outpost==post &&
                 game.PostGroup(post,Role.Mortar)==null && game.PostEta(post,Role.Mortar)>0,
                 "watch did not replace a team lost in transit");

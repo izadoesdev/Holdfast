@@ -164,13 +164,20 @@ namespace Siltline
             return Frames(frames);
         }
 
-        static void Point(Vector2 at,float wheel = 0,bool left = false,bool middle = false,bool right = false)
+        static void Point(Vector2 at,float wheel = 0,bool left = false,bool middle = false,bool right = false,Vector2 slide = default)
         {
-            var state=new LowLevel.MouseState{ position=at, scroll=new Vector2(0,wheel) };
+            var state=new LowLevel.MouseState{ position=at, delta=slide, scroll=new Vector2(0,wheel) };
             if (left) state=state.WithButton(LowLevel.MouseButton.Left);
             if (middle) state=state.WithButton(LowLevel.MouseButton.Middle);
             if (right) state=state.WithButton(LowLevel.MouseButton.Right);
             InputSystem.QueueStateEvent(mouse,state);
+        }
+
+        // Only the way the hand goes, as a held pointer reports it.
+        static IEnumerator MoveMouse(Vector2 by)
+        {
+            Point(mouse.position.ReadValue(),slide:by);
+            return Frames(2);
         }
 
         static void PressRight(Vector2 at) => Point(at,right:true);

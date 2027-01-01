@@ -100,7 +100,7 @@ namespace Siltline
             {
                 var enemy=game.Of(game.Opposing(game.Viewer));
                 int start=Mathf.Max(0,next-(int)(RunUp/(road[1]-road[0]).magnitude));
-                Tank=game.Add(enemy.Side,Role.Tank,game.NextCall(enemy,Role.Tank),road[start]);
+                Tank=game.Add(enemy.Side,Role.Tank,Skirmish.NextCall(enemy,Role.Tank),road[start]);
                 Tank.Leader.PreviousFacing=Tank.Leader.Facing=(road[start+1]-road[start]).normalized;
                 Tank.DirectFire(game.Ticks,hold:true);
             }

@@ -101,12 +101,12 @@ def documented_keys(inputs, *, gestures_only=False):
     keys = set()
     groups = {
         "WASD": "WASD", "1-9": "123456789", "0-9": "0123456789",
-        "1-9, 0": "1234567890", "Slash": ("/",),
+        "1-9, 0": "1234567890", "Slash": ("/",), ";": ("Semicolon",),
         "Pointer at the edge of the screen": (), "Drag the arrow on the small map": (),
         "Num 0-9": tuple(f"Num {i}" for i in range(10)),
         "Arrows": ("Up Arrow", "Down Arrow", "Left Arrow", "Right Arrow"),
     }
-    gestures = {"Click", "left-click", "Drag", "Double-click", "Middle-drag", "Right-click", "Right-drag", "Hold right-click", "Wheel"}
+    gestures = {"Click", "left-click", "Drag", "Double-click", "Double Right-click", "Middle-drag", "Right-click", "Right-drag", "Hold right-click", "Wheel"}
     for label in inputs:
         for option in re.split(r" / | or |,? then ", label):
             # Split Shift+N, but keep the plus in Num+.
@@ -194,7 +194,7 @@ class GuideTests(unittest.TestCase):
             "Air defence": "AirDefense", "Air strike": "Flight", "Mortars": "Mortar",
             "Marksmen": "Sniper", "Spec ops": "Specialist", "MRAP / Technical": "AFV",
             "Outpost runner": "Runner", "Medics / Rescue crew": "Medic", "Recon team": "Scout",
-            "Truck or Rebel Bus": "Hauler", "Excavator": "Mole", "Combat engineers": "Engineer",
+            "Truck or Rebel Bus": "Hauler", "Digger": "Mole", "Combat engineers": "Engineer",
             "Drones / Survey crew": "Drone", "Ambulance": "Ambulance", "SPG-9": "SPG9",
             "T-62": "Tank", "Type 99": "Tank", "T-90M": "Tank", "Abrams": "Tank",
             "Mortar Track": "Badger", "Mortar APC": "Badger", "Rocket Truck": "Branik",

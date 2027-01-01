@@ -15,11 +15,12 @@ namespace Siltline
         }
 
         // The hour after noon at which the sun has come down to this height, in degrees. It stood as high as long before noon.
+        // A winter sun that never climbs so high is asked for at its highest, at noon, and one that never sinks so low at midnight.
         internal static float HourAt(float latitude,float declination,float height)
         {
             float p=latitude*Mathf.Deg2Rad, d=declination*Mathf.Deg2Rad;
-            return 12+BattleMath.Acos((BattleMath.Sin(height*Mathf.Deg2Rad)-BattleMath.Sin(p)*BattleMath.Sin(d))/
-                (BattleMath.Cos(p)*BattleMath.Cos(d)))*Mathf.Rad2Deg/15;
+            return 12+BattleMath.Acos(Mathf.Clamp((BattleMath.Sin(height*Mathf.Deg2Rad)-BattleMath.Sin(p)*BattleMath.Sin(d))/
+                (BattleMath.Cos(p)*BattleMath.Cos(d)),-1,1))*Mathf.Rad2Deg/15;
         }
 
         // How many times the air overhead a ray crosses at this height above the horizon in degrees

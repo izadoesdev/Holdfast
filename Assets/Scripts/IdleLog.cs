@@ -5,13 +5,16 @@ using UnityEngine;
 namespace Siltline
 {
     // Every 30 seconds of battle one line in the play log: how many of the player's own units stand about, and why.
-    // It only reads what the battle shows, so no battle and no network state can depend on it.
+    // The roster marks the same ones. It only reads what the battle shows, so no battle and no network state can depend on it.
     internal sealed class IdleLog
     {
         const int Every=30*Production.TicksPerSecond;
         readonly Dictionary<Section,Standing> units=new();
         Skirmish game;
         int look, line;
+
+        // What this unit leaves undone, once it has stood long enough to count. Null for one that doesn't.
+        internal string Undone(Section s) => game!=null && units.TryGetValue(s,out var standing) && standing.Stands(game.Ticks) ? standing.Undone : null;
 
         internal void Step(Skirmish now,float speed)
         {

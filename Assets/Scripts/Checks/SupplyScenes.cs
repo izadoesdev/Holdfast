@@ -564,6 +564,7 @@ namespace Siltline
             Require(game.ResidentLog==null ? null : "Enemy dispatches exposed during play");
             game.DeclareWinner(1);
             yield return Frames(4);
+            while (field.Holding) yield return null;
             Require(field.Menu==Panel.Report && game.ResidentLog!=null ? null : "Missing after-action report");
             Save("DispatchReport");
 

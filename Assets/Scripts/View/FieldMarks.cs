@@ -1152,6 +1152,7 @@ namespace Siltline
             if (!HasRoute(g)) return;
             var tone = g.Assault!=null ? highlight : g.Pending ? highlight : ivory;
             var end=Course(g.Course,play.View.Anchor(g).Ground(),stroke*.95f,tone);
+            Watched(g,stroke*.95f);
             Ring(end,Mathf.Max(1.1f,stroke*6),stroke,tone,5);
         }
 
@@ -1163,7 +1164,11 @@ namespace Siltline
                 if (g==HoverOrder || play.Selection.Contains(g) || play.Rig.Span>=150) return;
             }
             Course(play.Display.Way(g),g.Position,stroke*2,tint);
+            Watched(g,stroke*2);
         }
+
+        // The pieces of a unit's way that reported weapons see.
+        void Watched(Group g,float width) { foreach (var (from,to) in g.CourseFire) Line(from,to,width,risk); }
 
         // A group reports the next waypoint first. A freight road starts where the truck did.
         Vector2 Course(List<Vector2> path,Vector2 from,float width,Color color)
@@ -1244,8 +1249,10 @@ namespace Siltline
             vertexCount=0;
             writing=recolored=false;
             Frame.Part(play.Display,static hud => hud.GroundControl());
-            if (play.Minimal || play.InAir || play.Site!=null || play.Rig.LowView) { Clear(); return; }
-            Frame.Part(play.Display,static hud => hud.FollowWays());
+            // Riding along, only the mark where a click sent them.
+            bool low=play.Rig.LowView;
+            if (play.Minimal || play.InAir || play.Site!=null || low && play.Pulse<=0) { Clear(); return; }
+            if (!low) Frame.Part(play.Display,static hud => hud.FollowWays());
             if (play.Display.SupplyOpen || play.Rig.Covered) { Clear(); return; }
             stroke = Mathf.Clamp(play.Rig.Span*.0023f,.022f,.27f);
             var lens=play.Rig.Lens;
@@ -1258,6 +1265,14 @@ namespace Siltline
             // A ground-space pixel along the view direction is foreshortened by the camera pitch.
             groundPixel=pixel/Mathf.Max(.5f,Mathf.Abs(lens.transform.forward.y));
             pen=Mathf.Max(.095f,Mathf.Max(stroke*1.65f,pixel*1.8f));
+            if (low)
+            {
+                // The lens looks along the ground, wherever the mark lies.
+                sideLimit=float.PositiveInfinity;
+                Ring(play.Marker,2.95f-play.Pulse*2.81f,stroke*2,highlight,10);
+                Upload();
+                return;
+            }
             Frame.Each(this,play.Game.Engineering.Passages.Count,static (m,i) =>
             {
                 var play=m.play;
@@ -1289,6 +1304,15 @@ namespace Siltline
                 Line(from,to,stroke*2,tint,5);
                 Ring(to,1.5f,stroke*2,tint);
             }
+            // Where the gun that keeps a unit of ours waiting was last seen, broader for the one looked at.
+            foreach (var g in play.Game.OwnDesk.Units)
+                if (play.Display.HeldGun(g,out var keeper))
+                {
+                    bool lit=play.Hovered==g || play.First==g;
+                    Color tint=FieldHud.enemyMark;
+                    tint.a=lit ? .95f : .5f;
+                    Ring(keeper.Position,Mathf.Max(3.5f,pixel*12),stroke*(lit ? 3 : 1.8f),tint,vehicle:true);
+                }
             if (play.Display.FieldLayer==MapLayer.Supply) SupplyGround();
             // Drape the footprint like a supply radius. Buildings and the near plane clip it in world space.
             if (play.Display.ScoutSelected && play.Game.DronePose(play.First,play.View.tickFraction,out var scout))

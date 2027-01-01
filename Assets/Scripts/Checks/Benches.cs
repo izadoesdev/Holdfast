@@ -625,7 +625,7 @@ namespace Siltline
             // The lens is under way from the first picture of the report to the last, so the worst one is the longest anybody waits.
             float down=Time.time+4;
             yield return Leg("report",3000,() => game.DeclareWinner(1),there:() => Time.time>down);
-            yield return Leg("look back",3000,() => field.Act(Action.Review,field.Report.Turn),there:() => field.Reviewing);
+            yield return Leg("look back",3000,() => field.Act(Action.Review,field.Report.TurnId),there:() => field.Reviewing);
             yield return Leg("back to the report",3000,() => field.Act(Action.Back),there:() => field.Review==null);
 
             if (FieldWarmup.TraceMisses)

@@ -16,6 +16,12 @@ namespace Siltline
             internal int Town=-1, Before, Count=1;
             internal Dispatch Report;
             internal Group Unit;
+            // The sign of an enemy loss. Ours show the unit itself.
+            internal string Sign;
+            // What gives way in the line: towns and the like to nothing, a loss of ours to them, our successes to both.
+            internal int Rank;
+            internal float Lasts=MomentSeconds;
+            internal bool Signed => Town>=0 || Unit!=null || Sign!=null;
             internal string Name, Verdict, Detail, Brief;
             internal bool Won;
             internal Vector2? At;
@@ -61,10 +67,16 @@ namespace Siltline
                 else if (item.Kind is DeskUpdate.DroneLost or DeskUpdate.EnemyDroneDown)
                 {
                     bool won=item.Kind==DeskUpdate.EnemyDroneDown;
-                    Rise(new Turning { At=item.Position, Won=won, Name=won?"ENEMY DRONE":"SCOUT DRONE",
+                    Rise(new Turning { Report=item, At=item.Position, Won=won, Name=won?"ENEMY DRONE":"SCOUT DRONE",
                         Verdict=won?"DOWN":"LOST", Detail=Game.OwnDesk.Units[item.Unit].Call });
                 }
                 else if (item.Unit>=0 && item.Kind is DeskUpdate.Destroyed or DeskUpdate.SquadLost) LossMoment(item);
+                else if (item.Kind==DeskUpdate.EnemySurrender) SurrenderMoment(item);
+                else if (item.Subject==null) continue;
+                else if (item.Kind==DeskUpdate.Course) CourseMoment(item);
+                else if (item.Kind==DeskUpdate.Delivery) GroupMoment(item);
+                else if (item.Kind==DeskUpdate.Taken) ExitMoment(item);
+                else KillMoment(item);
             }
             momentSerial=Mathf.Max(momentSerial,newest);
             momentBox=default;
@@ -73,9 +85,24 @@ namespace Siltline
             {
                 var m=moments[0];
                 if (m.Since<0) m.Since=FilmTime.Now;
-                if (FilmTime.Now-m.Since<MomentSeconds) break;
+                if (FilmTime.Now-m.Since<m.Lasts) break;
                 moments.RemoveAt(0);
             }
+        }
+
+        // At the end only the news of the deciding place is told, and it stays as long as the lens does.
+        BattleReport decided;
+        void HoldDeciding()
+        {
+            if (decided==play.Report || play.Report==null || moments.Count==0) return;
+            decided=play.Report;
+            var at=play.DecidedAt;
+            float Away(Turning m) => m.At is { } spot ? (spot-at).sqrMagnitude : float.MaxValue;
+            var last=moments[0];
+            foreach (var m in moments) if (Away(m)<=Away(last)) last=m;
+            (last.Since,last.Lasts)=(FilmTime.Now,FieldGame.HoldSeconds);
+            moments.Clear();
+            moments.Add(last);
         }
 
         void TownMoment(Town town,int before)
@@ -104,9 +131,10 @@ namespace Siltline
 
         void LossMoment(in Dispatch item)
         {
-            var last=moments.Count>0 ? moments[^1] : null;
-            bool together=last?.Unit!=null && (last.Since<0 || FilmTime.Now-last.Since<SameBlow);
-            var loss=together ? last : new Turning { Verdict="LOST" };
+            // Successes wait behind our losses, so the last loss need not be the last in line.
+            var last=moments.FindLast(m => m.Unit!=null);
+            bool together=last!=null && (last.Since<0 || FilmTime.Now-last.Since<SameBlow);
+            var loss=together ? last : new Turning { Verdict="LOST", Rank=1 };
             // The newest explained loss owns the words, the map pulse and the jump.
             if (item.Cause.HasValue || !loss.Report.Cause.HasValue) loss.Report=item;
             var report=loss.Report;
@@ -127,21 +155,90 @@ namespace Siltline
             Rise(loss);
         }
 
+        // Enemy armour one of our own saw finished, with the plate it went through.
+        void KillMoment(in Dispatch item)
+        {
+            var last=moments.FindLast(m => m.Report.Kind is DeskUpdate.EnemyDestroyed or DeskUpdate.EnemyAbandoned);
+            bool together=last!=null && (last.Since<0 || FilmTime.Now-last.Since<SameBlow);
+            var kill=together ? last : new Turning { Won=true, Rank=2, Sign="tank" };
+            kill.Report=item;
+            kill.At=item.Position;
+            kill.Brief=item.Cause?.Text;
+            string call=item.Unit<0 ? null : Game.OwnDesk.Units[item.Unit].Call;
+            string how=call==null ? kill.Brief : kill.Brief==null ? call : Join(call," · ",kill.Brief);
+            if (together)
+            {
+                kill.Name=Phrase("{0} VEHICLES",++kill.Count);
+                kill.Verdict="DOWN";
+                kill.Detail=how==null ? item.Subject : Join(item.Subject," · ",how);
+                if (kill.Since>=0) kill.Since=FilmTime.Now-MomentIn;
+                return;
+            }
+            kill.Name=Upper(item.Subject);
+            kill.Verdict=item.Kind==DeskUpdate.EnemyAbandoned ? "ABANDONED" : item.Cause?.Face switch
+            {
+                "rear" => "REAR KILL", "left flank" or "right flank" => "SIDE KILL", _ => "DESTROYED"
+            };
+            kill.Detail=how;
+            Rise(kill);
+        }
+
+        // Who is on course to win, with the town that would turn it. The click goes there.
+        void CourseMoment(in Dispatch item)
+        {
+            int split=item.Text.IndexOf(" / ",System.StringComparison.Ordinal), from=item.Subject.Length+1;
+            moments.RemoveAll(m => m.Since<0 && m.Report.Kind==DeskUpdate.Course);
+            Rise(new Turning { Report=item, At=item.Position, Won=!item.Urgent, Sign="town", Name=Upper(item.Subject),
+                Verdict=Upper(split<0 ? item.Text[from..] : item.Text[from..split]), Detail=split<0 ? null : item.Text[(split+3)..] });
+        }
+
+        // Those of one lot who give up together share a line.
+        void SurrenderMoment(in Dispatch item)
+        {
+            bool headquarters=item.Subject!=null;
+            string name=headquarters ? Upper(Join(item.Subject," HQ")) : "ENEMY";
+            moments.RemoveAll(m => m.Since<0 && m.Name==name);
+            Rise(new Turning { Report=item, At=item.Position, Won=true, Rank=headquarters ? 0 : 2, Sign=headquarters ? "town" : "people",
+                Name=name, Verdict=headquarters ? "FALLEN" : "SURRENDERS", Detail=item.Text[(item.Text.LastIndexOf('/')+1)..].TrimStart() });
+        }
+
+        void GroupMoment(in Dispatch item)
+        {
+            bool won=Game.Relative(1)==1;
+            Rise(new Turning { Report=item, At=item.Position, Won=won, Rank=won ? 2 : 1, Sign="people",
+                Name=Upper(item.Subject), Verdict="HOME", Detail=DisplayFacts(item.Text) });
+        }
+
+        void ExitMoment(in Dispatch item)
+        {
+            for (int b=0;b<Town.BlockCount;b++)
+            {
+                if (Game.EastGate.BlockCenter(b)!=item.Position) continue;
+                bool won=Game.Relative(Game.EastGate.Block(b).Owner)==1;
+                string name=Upper(Join(item.Subject," exit"));
+                // The newest word on an exit replaces the one still waiting.
+                moments.RemoveAll(m => m.Since<0 && m.Name==name);
+                Rise(new Turning { Report=item, At=item.Position, Won=won, Rank=won ? 2 : 1, Sign="town",
+                    Name=name, Verdict=won?"HELD":"LOST", Detail=DisplayFacts(item.Text) });
+            }
+        }
+
         void HeadquartersMoment(in Dispatch item)
         {
             int stop=item.Text.IndexOf(". ",System.StringComparison.Ordinal);
-            Rise(new Turning { At=item.Position, Name="HQ", Verdict="LOST", Detail=stop<0?null:item.Text[(stop+2)..] });
+            Rise(new Turning { Report=item, At=item.Position, Name="HQ", Verdict="LOST", Detail=stop<0?null:item.Text[(stop+2)..] });
         }
 
-        // Three in line are enough. A loss gives way to a town, in the number and in the order.
+        // Three in line are enough. The one on show stays. Behind it, the lesser gives way, in the number and in the order.
         void Rise(Turning next)
         {
             if (moments.Count>=3)
             {
-                int old=moments.FindIndex(1,m => m.Unit!=null);
-                moments.RemoveAt(old<0?1:old);
+                int least=Mathf.Max(moments[1].Rank,moments[2].Rank);
+                if (next.Rank>least) return;
+                moments.RemoveAt(moments[1].Rank==least ? 1 : 2);
             }
-            int turn=next.Unit!=null || moments.Count==0 ? -1 : moments.FindIndex(1,m => m.Unit!=null);
+            int turn=moments.Count==0 ? -1 : moments.FindIndex(1,m => m.Rank>next.Rank);
             moments.Insert(turn<0?moments.Count:turn,next);
         }
 
@@ -149,8 +246,8 @@ namespace Siltline
 
         const float MomentSpacing=1.5f;
         float MomentWords(Turning m,Letters size) => Length(m.Name,size,Type.Heavy,MomentSpacing)+Length(m.Verdict,size,Type.Heavy,MomentSpacing)+
-            Tall(size)*.36f*(m.Town>=0 || m.Unit!=null ? 2 : 1)+(m.Town>=0 || m.Unit!=null ? Cell(Signs.Large) : 0);
-        float MomentLink(Turning m) => m.Unit!=null && m.At.HasValue && play.CanVisit ? Length("Locate",Letters.Body,Type.Heavy)+2*Gap : 0;
+            Tall(size)*.36f*(m.Signed ? 2 : 1)+(m.Signed ? Cell(Signs.Large) : 0);
+        float MomentLink(Turning m) => (m.Report.Serial!=0 || m.Town>=0) && m.At.HasValue && play.CanVisit ? Length("Locate",Letters.Body,Type.Heavy)+2*Gap : 0;
 
         // The free band under the score. Whatever stands open beside it makes it narrower. Where the news would not fit
         // whole, it stands under the panel in its way.
@@ -189,7 +286,7 @@ namespace Siltline
 
         void DrawMoment(Turning m,float age)
         {
-            float come=Mathf.Clamp01(age/MomentIn), go=Mathf.Clamp01((MomentSeconds-age)/MomentOut);
+            float come=Mathf.Clamp01(age/MomentIn), go=Mathf.Clamp01((m.Lasts-age)/MomentOut);
             float settle=1-(1-come)*(1-come);
             var tone=m.Won?friendlyMark:enemyMark;
             MomentOnMap(m,age,tone);
@@ -222,10 +319,11 @@ namespace Siltline
                 if (turn>0 && turn<1) Dot(at,sign*(1+turn),Fade(white,.7f*(1-turn)),true);
                 x+=(sign+gap);
             }
-            else if (m.Unit!=null)
+            else if (m.Signed)
             {
                 var at=new Vector2(x+sign*.5f,c.y);
-                UnitSign(m.Unit.Stats,at,Signs.Large,plain);
+                if (m.Unit!=null) UnitSign(m.Unit.Stats,at,Signs.Large,plain);
+                else Sign(m.Sign,at,Signs.Large,enemyMark);
                 var slash=new Vector2(.62f,-.5f)*sign*.62f*Mathf.Clamp01((age-MomentIn)/.12f);
                 Stroke(at-slash,at+slash,6,ink);
                 Stroke(at-slash,at+slash,3,enemyMark);
@@ -235,12 +333,13 @@ namespace Siltline
             x+=gap;
             Said(m.Verdict,tone);
             float y=c.y+letters*.98f;
-            if (m.Unit!=null) Text(note,c.x-link*.5f+1,y+Hairline,Letters.Body,ink,Type.Heavy,Align.Center,max:room-link);
+            Text(note,c.x-link*.5f+1,y+Hairline,Letters.Body,ink,Type.Heavy,Align.Center,max:room-link);
             Text(note,c.x-link*.5f,y,Letters.Body,white,Type.Heavy,Align.Center,max:room-link);
             if (link>0 && detail>=link)
             {
                 var jump=new Rect(c.x+detail*.5f-link,y-16,link,32);
-                bool hot=opacity>=LabelHitAlpha && Hitbox(free,Action.VisitReport,Join(m.Unit.Call," · ",m.Report.Cause?.Text ?? m.Detail),m.Report.Serial);
+                bool hot=opacity>=LabelHitAlpha && (m.Town>=0 ? Hitbox(free,Action.OverheardTown,Join("Go to ",Game.Towns[m.Town].Name),m.Town) :
+                    Hitbox(free,Action.VisitReport,m.Unit==null ? m.Detail : Join(m.Unit.Call," · ",m.Report.Cause?.Text ?? m.Detail),m.Report.Serial));
                 Text("Locate",jump.center.x+1,y+Hairline,Letters.Body,ink,Type.Heavy,Align.Center);
                 Text("Locate",jump.center.x,y,Letters.Body,hot?white:friendlyMark,Type.Heavy,Align.Center);
                 Block(jump.x+Gap,y+Tall(Letters.Body)*.6f,link-2*Gap,Hairline,hot?white:friendlyMark);

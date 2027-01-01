@@ -100,8 +100,9 @@ namespace Siltline
         {
             if (!LayoutCurrent) return;
             var key=menuKey==default ? primaryKey : menuKey;
-            int index=hits.Count-1;
-            while (index>=fieldHits && (hits[index].action,hits[index].id)!=key) index--;
+            // The same control can stand twice on a page, as a link and as a block. The keys know it at its first place.
+            int First((Action,int) control) => hits.FindIndex(fieldHits,hit=>(hit.action,hit.id)==control);
+            int index=First(key);
             int count=hits.Count-fieldHits;
             if (step!=0 && menuKey==default && play.Lan.Stage==LanStage.Browse && lanChoice>0)
                 index=hits.FindIndex(fieldHits,c=>c.action==Action.LanChoose && c.id==lanChoice-1);
@@ -117,7 +118,8 @@ namespace Siltline
             {
                 index=fieldHits+(index-fieldHits+step+count)%count;
                 var hit=hits[index];
-                if (hit.action is Action.Block or Action.Moment || play.Menu==Panel.Guide && hit.action==Action.GuidePage) continue;
+                if (hit.action is Action.Block or Action.Moment || play.Menu==Panel.Guide && hit.action==Action.GuidePage ||
+                    First((hit.action,hit.id))!=index) continue;
                 if (hit.action==Action.LanChoose) { DisplayedLanHost(hit.id); menuKey=default; return; }
                 menuKey=(hit.action,hit.id);
                 return;
@@ -427,7 +429,7 @@ namespace Siltline
             {
                 bool failed=lan.Stage==LanStage.Failed;
                 if (lan.Hosting) FriendControls(2*Edge+ControlHeight,width);
-                Text(failed?"Can’t connect":lan.Stage==LanStage.Connecting?"Connecting":lan.Hosting?"Starting the battle":"Joining the battle",x,y+12,Letters.Head,white,Type.Heavy);
+                Text(failed?lan.Dropped?"Disconnected":"Can’t connect":lan.Stage==LanStage.Connecting?"Connecting":lan.Hosting?"Starting the battle":"Joining the battle",x,y+12,Letters.Head,white,Type.Heavy);
                 float used=Paragraph(lan.Status,x,y+34,inner,Letters.Body,paper);
                 if ((!failed || lan.CanRetry) && !lan.FriendGuest && lan.InviteNotice==null) Text(lan.HostAddress,x,y+46+used,Letters.Body,muted);
                 var again=new Rect(x,desk.yMax-DeskPad-PlayHeight,inner,PlayHeight);
@@ -457,7 +459,10 @@ namespace Siltline
             if (count==0)
             {
                 Text(!lan.Discovering ? "Can't look for games here" : lan.Scanning ? "Looking for games" : "No games found",x,y+72,Letters.Head,white,Type.Heavy);
-                Paragraph("Both computers have to be on the same network. Type the address below, or host a game yourself.",x,y+92,inner,Letters.Body,muted);
+                float used=Paragraph("Both computers have to be on the same network. Type the address below, or host a game yourself.",x,y+92,inner,Letters.Body,muted);
+                // A Mac that was never allowed to, finds nothing and says nothing.
+                if (lan.Discovering && !lan.Scanning && Application.platform==RuntimePlatform.OSXPlayer)
+                    Paragraph("On a Mac, also check that Holdfast is on in System Settings > Privacy & Security > Local Network.",x,y+92+used+Gap,inner,Letters.Body,paper);
             }
             for (int i=lanFirstRow;i<Mathf.Min(count,lanFirstRow+rows);i++)
             {

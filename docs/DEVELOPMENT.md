@@ -647,8 +647,8 @@ sides and in the corners of ledges, and wears latches and steps to steel inside 
 (`PlateScan` in `Glazing.shader`). That part fades between 1.1 and .5 screen pixels per base texel, so it still shows from 22 m.
 How dark dirt is and how far it wears are set by eye.
 
-Each vehicle has two measured figures in its row of `VehicleModel` (`Paint`): texels per metre as above, and the luminance of clean
-paint, the upper quartile (weighted by area) of its sand-coloured parts in linear light. On the Abrams that quartile is .239. Dust is as bright as clean paint, so it
+Each vehicle has two measured figures in its row of `VehicleModel` (`Paint`), which `FieldView.Own` puts into the hull's copy of the
+material: texels per metre as above, and the luminance of clean paint, the upper quartile (weighted by area) of its sand-coloured parts in linear light. On the Abrams that quartile is .239. Dust is as bright as clean paint, so it
 changes the colour of a roof without darkening it in blotches.
 
 | Vehicle | Texels/m | Clean paint |
@@ -953,9 +953,6 @@ A full `Art/hud.py` run also packs the lettering and crest masks in the single-c
 and writes the card and face locations alongside the glyph widths in `Widths.json`.
 Run it after changes to the layout. `--sheet-only` leaves metrics, licenses and the app icon alone.
 After updating the sheet, use **Holdfast → Refresh field materials** in Unity.
-
-The four former aid vehicles and shunter remain in the art library.
-Rebuild them with `Art/bake.py free_aid --skip-portraits`.
 
 `Art/sounds.py` rebuilds the field bank under `Assets/Resources/Field/Sounds`
 with NumPy and SciPy. The source tapes in `Art` are `Outdoor takes.wav`,

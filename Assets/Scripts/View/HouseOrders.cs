@@ -357,7 +357,7 @@ namespace Siltline
         readonly Dictionary<int,((int?,int,int,int,int,int) key,string text)> structureLines=new();
         string StructureStatus(Structure b,HouseReport known)
         {
-            if (known.entry.Active) return EntryLine(known.entry);
+            if (known.entry.Active) return known.entry.Status;
             // A blank on the radio map is not evidence of an empty building.
             // Keep the age of the actual observation, even on the first second.
             int seconds=known.age/20;
@@ -448,7 +448,31 @@ namespace Siltline
         // Houses this near the pointer show that the squad can go in: across a street and the front of the house beyond it.
         const float HouseReach=12;
         readonly List<(Structure house,int free)> openings=new();
+        // The way there of whoever would be sent: into the house under the pointer, or to the ground ordered.
         Skirmish.WayIn wayIn;
+        // The pointer has to rest in a cell of the map of danger before a way there is looked for, so that a sweep across the
+        // field starts no search. Held down, the place is fixed.
+        Vector2Int restCell;
+        float restSince;
+
+        Vector2? OrderedSlot()
+        {
+            var g=play.First;
+            if (g==null || ExpandedMap ||
+                // A click that would attack shows the attack, not a move.
+                !(play.Aiming ? play.Live : ProposingMove && play.HoveredStructure==null && play.TrenchAttack==null && plannedAttack==null) ||
+                g.Stats.Helicopter || g.Riding!=null || !OnMap(g) || !Game.CanOrder(g) || play.MoveSlot is not Vector2 slot) return null;
+            if (play.Aiming) return slot;
+            var cell=KnownFire.Cell(slot);
+            if (cell!=restCell) (restCell,restSince)=(cell,FilmTime.Now);
+            return FilmTime.Now-restSince<HelpDelay ? null : slot;
+        }
+
+        void GroundWay()
+        {
+            var slot=OrderedSlot();
+            wayIn=Game.Entering(slot==null ? null : play.First,null,slot ?? default);
+        }
 
         // Reported free places. Whoever is selected and already inside needs no invitation, and an enemy in there is the attack's business.
         int PlacesFor(Structure b)
@@ -462,13 +486,12 @@ namespace Siltline
         void ReadOpenings()
         {
             openings.Clear();
-            wayIn=null;
             var house=play.HoveredStructure;
             bool sign=hover.action is Action.Structure or Action.HousePlan;
             if (ExpandedMap || play.Watching || !play.Live || play.Mode!=Tool.Select || play.House!=null || !play.HasInfantry || play.Aiming ||
                 play.Dragging || play.Rig.Grabbing || play.Rig.Span>AboveUnits || play.OverHud && !sign || play.Hovered!=null && house==null)
             {
-                Game.Entering(null,null);
+                GroundWay();
                 return;
             }
             if (house!=null && PlacesFor(house) is var room and >0) openings.Add((house,room)); else house=null;
@@ -482,7 +505,8 @@ namespace Siltline
                 foreach (var order in play.GarrisonOrders(house,out _))
                     if (order.House==house && (walker==null ||
                         (order.Unit.Position-house.Door).sqrMagnitude>(walker.Position-house.Door).sqrMagnitude)) walker=order.Unit;
-            wayIn=Game.Entering(walker,walker==null ? null : house);
+            if (walker==null) GroundWay();
+            else wayIn=Game.Entering(walker,house);
         }
 
         // The edge of the roof and the door in soft light, and the way there with the pieces under fire in red. It lies under every sign and panel.
@@ -513,10 +537,20 @@ namespace Siltline
                 System.Span<Vector2> door=stackalloc Vector2[4] { a,c,d,e };
                 Stroke(door,1.2f,Fade(paper,.7f*light),true);
             }
-            if (wayIn is not { Seconds:>=0 }) return;
+            // On open ground a pointer that only passes shows nothing but a way under fire.
+            if (wayIn is not { Seconds:>=0 } || wayIn.House==null && !play.Aiming && wayIn.UnderFire.Count==0) return;
             var road=wayIn.Road;
             for (int i=1;i<road.Count;i++) ClippedLine(FieldArea,MoveScreen(road[i-1]),MoveScreen(road[i]),Fade(paper,.8f),1.6f);
             foreach (var (from,to) in wayIn.UnderFire) ClippedLine(FieldArea,MoveScreen(from),MoveScreen(to),enemyMark,3);
+        }
+
+        // How long the way to the ground ordered takes, at its end.
+        void WayTime()
+        {
+            if (wayIn is not { Seconds:>=0, House:null } way || !play.Aiming && way.UnderFire.Count==0) return;
+            var at=MoveScreen(way.To);
+            if (OnField(at))
+                Tag(TimeLabel.Seconds(Mathf.RoundToInt(way.Seconds)),at+Vector2.up*24,way.UnderFire.Count>0 ? enemyMark : paper,Letters.Body,true);
         }
 
         // Where the wall ends, over the ground beside it.
@@ -528,7 +562,7 @@ namespace Siltline
         string OpeningStatus(int free)
         {
             string room=Phrase("{0} free",free);
-            if (wayIn is not { Seconds:>=0 }) return room;
+            if (wayIn is not { Seconds:>=0, House:not null }) return room;
             string time=TimeLabel.Seconds(Mathf.RoundToInt(wayIn.Seconds));
             return wayIn.UnderFire.Count>0 ? Join(room," · ",time," · Way under fire") : Join(room," · ",time);
         }
@@ -560,8 +594,8 @@ namespace Siltline
             if (FriendlyHouse(known) && b.HasUpstairs) return "Click to look at the floors";
             if (play.HasInfantry) return known.side.HasValue && !FriendlyHouse(known) ?
                 "Right-click to enter":"Right-click to hold";
-            if (play.First is { Stats: { Helicopter:true } } craft)
-                return Game.WillCarry(craft,later:false) ? "Right-click to let the soldiers out here" : "Right-click to fly there";
+            if (play.First is { Stats: { Helicopter:true } })
+                return play.Selection.Exists(g=>Game.WillCarry(g,later:false)) ? "Right-click to let the soldiers out here" : "Right-click to fly there";
             return play.First==null?"Click for orders":"Right-click to move to door";
         }
 
@@ -759,13 +793,14 @@ namespace Siltline
             if (report.entry.Active)
             {
                 var door=report.entry;
-                var color=door.Open?paper:door.Holding?friendlyMark:enemyMark;
+                var color=door.Holding?enemyMark:friendlyMark;
                 var row=new Rect(x,y,266,32);
                 Sign("door",new Vector2(x+12,y+14),Signs.Middle,color);
-                Text(door.Open?"Door open":door.Holding?"Our men at the door":"Enemy at the door",x+30,y+14,Letters.Body,color,Type.Heavy,max:170);
                 float pitch=Mathf.Min(10,60f/Mathf.Max(1,report.waiting));
+                float room=230-report.waiting*pitch;
+                Text(Length(door.Status,Letters.Body,Type.Heavy)<=room ? door.Status : door.Brief,x+30,y+14,Letters.Body,color,Type.Heavy,max:room);
                 for (int j=0;j<report.waiting;j++) Block(row.xMax-6-(j+1)*pitch,y+9,pitch-2,11,friendlyMark);
-                if (Hitbox(row,Action.Block)) hint=Join(EntryLine(door),report.waiting>0?Phrase(" · {0} lined up",report.waiting):null);
+                if (Hitbox(row,Action.Block)) hint=Join(door.Status,report.waiting>0?Phrase(" · {0} lined up",report.waiting):null);
                 Block(x,y+27,266,3,fieldRule);
                 Block(x,y+27,266*Mathf.Abs(door.Progress)*.01f,3,door.Progress>=0?friendlyMark:enemyMark);
                 y+=34;
@@ -827,11 +862,7 @@ namespace Siltline
         string AttackState(AssaultPlan plan,bool compact=false)
         {
             if (plan.House is { } house && Known(house).entry is { Active:true, Holding:false } entry)
-            {
-                if (entry.Open) return compact?"Clearing":"Clearing the house";
-                if (entry.Joined || entry.Progress!=0) return compact?"Forcing":"Forcing the door";
-                return compact?"Lining up":"Lining up at the door";
-            }
+                return compact ? entry.Brief : entry.Status;
             if (plan.After>=0) return "Waiting to advance";
             return plan.Step switch
             {
@@ -990,6 +1021,8 @@ namespace Siltline
         float HouseLine => Mathf.Max(19,Tall(Letters.Body)+2);
         float HouseRow => 9+2*HouseLine;
         float HouseStep => HouseRow+6;
+        float ConversionPitch => 2*HouseLine+8;
+        int conversionColumns=2;
 
         Rect MeasureHouse(bool convert)
         {
@@ -1015,7 +1048,17 @@ namespace Siltline
             }
             stormExtra=stormNote==null ? 0 : WrappedCopy(stormRunner,246)+WrappedCopy(stormNote,246)-HouseLine;
             float buttons=HouseHeader(b)+HouseRow+16;
-            buttons+=fighting ? stormExtra : HouseStep+(convert?94:0)+(HouseService(b)?HouseStep:0)+(RepairNest(b)?HouseStep:0);
+            // A name too long for half the card gives every conversion its whole width.
+            int conversions=0;
+            conversionColumns=2;
+            foreach (var plan in Blueprint.Catalog)
+            {
+                if (!plan.Adaptable) continue;
+                ++conversions;
+                if (Length(plan.Name,Letters.Body,Type.Heavy)>116) conversionColumns=1;
+            }
+            float converting=(conversions+conversionColumns-1)/conversionColumns*ConversionPitch+2;
+            buttons+=fighting ? stormExtra : HouseStep+(convert?converting:0)+(HouseService(b)?HouseStep:0)+(RepairNest(b)?HouseStep:0);
             if (!fighting && TakeDownOffered(b)) buttons+=HouseStep;
             // Open beside the entire footprint. Keep the original side as the pointer
             // leaves the building for its floor rows, even after a roof is removed.
@@ -1100,7 +1143,8 @@ namespace Siltline
             else if (plannedAttack?.House==b)
                 Row(y,stormAction,stormRunner,Action.Reinforce,true);
             else if (leaving>0)
-                Row(y,"Leave the house",Phrase("{0} inside · Move outside the door",leaving),Action.LeaveHouse,true);
+                Row(y,"Leave the house",Phrase(b.BackWay(Game.Viewer)!=null ? "{0} inside · Out by a back window" :
+                    b.Besieged(Game.Viewer) ? "{0} inside · Go when the fight is over" : "{0} inside · Move outside the door",leaving),Action.LeaveHouse,true);
             else Row(y,attacking?"Enter building":"Hold building",instruction,Action.Reinforce,infantry);
             if (attacking) return;
             y+=HouseStep;
@@ -1134,24 +1178,28 @@ namespace Siltline
                 y+=HouseStep;
             }
             if (TakeDownOffered(b))
-                Row(y+HouseStep,"Take down",b.HasFixedGun ? "Release crew · No refund" : "Remove stores · Keep building",Action.TakeDown,true,
+                Row(y+HouseStep,"Take down",b.HasFixedGun ? "Release crew · No refund" : b.Service.Type is Works.Depot or Works.Outpost ?
+                    "Remove stores · Keep building" : "Release staff · Keep building",Action.TakeDown,true,
                     b.HasFixedGun ? ~b.Id : Game.Sites.IndexOf(b.Service));
             if (!convert) return;
             int i=0;
             foreach (var plan in Blueprint.Catalog)
             {
                 if (!plan.Adaptable) continue;
-                var r=new Rect(x+i%2*135,y+HouseStep+4+i++/2*46,131,42);
-                string problem=Game.RefitError(b,plan.Type);
+                var r=new Rect(x+i%conversionColumns*135,y+HouseStep+4+i++/conversionColumns*ConversionPitch,conversionColumns==1?266:131,ConversionPitch-4);
+                float upper=r.y+2+HouseLine*.5f, lower=upper+HouseLine;
+                var quote=Game.RefitQuote(Game.Own,b,plan.Type);
+                string problem=quote.Error;
+                bool poor=quote.Missing==MissingResource.Supplies, few=quote.Missing==MissingResource.Personnel;
                 bool hot=Hitbox(r,problem==null?Action.Adapt:Action.Block,null,(int)plan.Type);
                 if (hot) Paint(r,fieldHover);
                 Block(r.x,r.y,r.width,Hairline,fieldRule);
-                Text(plan.Name,r.x+6,r.y+12,Letters.Body,problem==null?paper:muted,Type.Heavy,max:116);
-                Sign("box",new Vector2(r.x+14,r.y+30),Signs.Small,muted);
-                Text(Number(plan.ConversionCost),r.x+26,r.y+30,Letters.Body,problem==null?white:muted,Type.Book);
-                Sign("people",new Vector2(r.x+75,r.y+30),Signs.Small,muted);
-                Text(Number(plan.ConversionStaff),r.x+87,r.y+30,Letters.Body,muted,Type.Book);
-                if (problem!=null) Sign("refuse",new Vector2(r.xMax-13,r.y+30),Signs.Small,white);
+                Text(plan.Name,r.x+6,upper,Letters.Body,problem==null?paper:muted,Type.Heavy,max:r.width-15);
+                Sign("box",new Vector2(r.x+14,lower),Signs.Small,poor?shortfall:muted);
+                Text(Number(plan.ConversionCost),r.x+26,lower,Letters.Body,poor?shortfall:problem==null?white:muted,Type.Book);
+                Sign("people",new Vector2(r.x+75,lower),Signs.Small,few?shortfall:muted);
+                Text(Number(plan.ConversionStaff),r.x+87,lower,Letters.Body,few?shortfall:muted,Type.Book);
+                if (problem!=null) Sign("refuse",new Vector2(r.xMax-13,lower),Signs.Small,white);
                 if (!hot) continue;
                 string use=plan.Type switch
                 {

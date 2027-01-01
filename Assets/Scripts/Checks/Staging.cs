@@ -7,7 +7,7 @@ namespace Siltline
     {
         // In a full Conquest battle both squads and what carries them are on their way to the first town.
         internal static bool RidesOut(this Skirmish game,Group unit) => game.Rules.Mode==BattleMode.Conquest &&
-            game.Rules.OpeningCarrier(game.Map.Layout) && (unit.Role is Role.Line or Role.Hauler or Role.IFV);
+            game.Rules.OpeningCarrier(game.Map.Layout,unit.Side) && (unit.Role is Role.Line or Role.Hauler or Role.IFV);
 
         internal static void CheckOpeningRoster(this Skirmish game)
         {
@@ -20,11 +20,20 @@ namespace Siltline
                 bool escort=crossing && army.Side==-1 && squads>1;
                 bool right=squads==full || squads>0 && squads<full && game.Rules.IsAI(army.Side) && game.Rules.Rival!=Difficulty.Veteran;
                 int support=squads+2+(escort ? 1 : 0);
-                right&=units.Count==support+(game.Rules.OpeningLauncher(game.Map.Layout) ? 2 : game.Rules.OpeningCarrier(game.Map.Layout) ? 1 : 0);
-                for (int i=0;right && i<units.Count;i++)
-                    right=units[i].Role==(i==truck ? Role.Hauler : i==support+1 ? Role.AntiArmor :
-                        i==support ? Role.IFV : i==support-1 ? Role.Mole :
-                        escort && i==support-2 ? Role.AntiArmor : Role.Line);
+                // In an ordinary Town Control battle a computer army has its commander's own support behind the squads.
+                if (game.Rules.Mode==BattleMode.TownControl && !game.Rules.Guided && !game.Campaign && game.Planner(army)!=null)
+                {
+                    right&=units.Count>squads && units[squads].Role==Role.Hauler;
+                    for (int i=0;right && i<squads;i++) right=units[i].Stats==Profile.Find(Role.Line);
+                }
+                else
+                {
+                    right&=units.Count==support+(game.Rules.OpeningLauncher(game.Map.Layout,army.Side) ? 2 : game.Rules.OpeningCarrier(game.Map.Layout,army.Side) ? 1 : 0);
+                    for (int i=0;right && i<units.Count;i++)
+                        right=units[i].Role==(i==truck ? Role.Hauler : i==support+1 ? Role.AntiArmor :
+                            i==support ? Role.IFV : i==support-1 ? Role.Mole :
+                            escort && i==support-2 ? Role.AntiArmor : Role.Line);
+                }
                 foreach (var unit in units)
                 {
                     var group=game.Desk(army.Side).Units[unit.Id];

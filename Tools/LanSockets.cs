@@ -224,8 +224,14 @@ namespace Siltline
                         guest.Lost("Router restarted");
                         Wait(()=>!seats[1].Connected);
                     }
+                    string told=null;
+                    void Hear(string notice) => told=notice;
+                    Feedback+=Hear;
                     Invite(request,null);
+                    Check(told==(Active ? LostInvite : null));
                     Check(Invite(BeginInvite(),Open(true)));
+                    Check(told==(Active ? change=="lease" ? LostInvite : MovedInvite : null));
+                    Feedback-=Hear;
                     Check((change=="lease")==original.IPv4.Equals(InviteEndpoint));
                     if (change!="lease") Check(Status.Contains("no longer works"));
                     Check(CopyInvite(false)==null && Status==AddressNotice);
@@ -279,7 +285,12 @@ namespace Siltline
                 // Leave the original TCP stream open but unread. The host still counts the seat.
                 using var silent=change is "silent" or "removed" || again && Active ? guest.link : null;
                 if (silent!=null) guest.link=null;
-                if (guest.Guest) guest.Lost("Lost connection");
+                if (guest.Guest)
+                {
+                    bool live=guest.Active;
+                    guest.Lost("Lost connection");
+                    Check(guest.Dropped==live);
+                }
                 if (silent==null) Wait(()=>!seats[1].Connected);
                 else Check(seats[1].Connected);
                 if (change=="removed")
@@ -1006,6 +1017,100 @@ namespace Siltline
             peer=new Peer(new LanLink());
             Hello(token);
             Check(peer.Rejoining && peer.Seat==1);
+        }
+
+        // Friends on one side stop the clock without asking. Going on and another speed are still asked.
+        internal void CheckFriendsPause()
+        {
+            using var guest=new LanSession("test") { PlayerName="Amy" };
+            var read=new List<string>(); var own=new List<string>();
+            Feedback+=read.Add;
+            guest.Feedback+=own.Add;
+            PrepareLobby();
+            ConnectLocal(guest);
+            Poll();
+            StartGuests(guest);
+            void Deliver() { guest.Poll(); guest.Advance(0); }
+            Check(OneSide && guest.OneSide);
+            guest.TogglePause();
+            Poll();
+            Deliver();
+            Check(Paused && guest.Paused && VoteId==0 && guest.VoteId==0 && read.Contains("Amy paused") && !own.Contains("Amy paused"));
+            guest.TogglePause();
+            Poll();
+            Deliver();
+            Check(Paused && guest.Paused && VoteId!=0 && VotingOnPause);
+            TogglePause();
+            Deliver();
+            Check(!Paused && !guest.Paused && VoteId==0);
+            // Both press together: the second press must not set the battle going again.
+            guest.TogglePause();
+            TogglePause();
+            Poll();
+            Deliver();
+            Check(Paused && guest.Paused && VoteId==0);
+            TogglePause();
+            Deliver();
+            guest.ChangeSpeed(2);
+            Poll();
+            Deliver();
+            read.Clear();
+            guest.TogglePause();
+            Poll();
+            Deliver();
+            Check(Paused && guest.Paused && VoteId!=0 && !VotingOnPause && read.Contains("Amy paused") && !own.Contains("Amy paused"));
+        }
+
+        internal void CheckFriendsPoint()
+        {
+            using var guest=new LanSession("test") { PlayerName="Amy" };
+            var mine=new List<(int,float)>(); var theirs=new List<(int,float)>();
+            var myOrders=new List<(int,int)>(); var theirOrders=new List<(int,int)>();
+            Pointed+=(seat,at)=>mine.Add((seat,at.x));
+            guest.Pointed+=(seat,at)=>theirs.Add((seat,at.x));
+            Ordered+=(seat,order)=>myOrders.Add((seat,order.Value));
+            guest.Ordered+=(seat,order)=>theirOrders.Add((seat,order.Value));
+            PrepareLobby();
+            ConnectLocal(guest);
+            Poll();
+            StartGuests(guest);
+            void Deliver() { Poll(); guest.Poll(); guest.Advance(0); }
+            Deliver();
+            uint hash=game.LanFingerprint();
+            int past=history.Count;
+            Check(CanPoint && guest.CanPoint);
+            PointAt(new(1,2));
+            Deliver();
+            guest.PointAt(new(3,4));
+            Deliver();
+            var both=new[]{(0,1f),(1,3f)};
+            Check(mine.SequenceEqual(both) && theirs.SequenceEqual(both));
+            Check(history.Count==past && game.LanFingerprint()==hash);
+            Submit(new BattleOrder { Side=1, Value=5 });
+            Deliver();
+            guest.Submit(new BattleOrder { Side=1, Value=6 });
+            Deliver();
+            Check(myOrders.SequenceEqual(new[]{(1,6)}) && theirOrders.SequenceEqual(new[]{(0,5)}));
+        }
+
+        // The other side is shown neither a place nor an order.
+        internal void CheckNothingForTheEnemy()
+        {
+            using var guest=new LanSession("test");
+            int seen=0;
+            guest.Pointed+=(_,_)=>++seen;
+            guest.Ordered+=(_,_)=>++seen;
+            Ordered+=(_,_)=>++seen;
+            StartLocal(guest);
+            void Deliver() { Poll(); guest.Poll(); guest.Advance(0); }
+            Deliver();
+            Check(!CanPoint && !guest.CanPoint);
+            Relay(0,new(1,2));
+            Submit(new BattleOrder { Side=1, Value=5 });
+            Deliver();
+            guest.Submit(new BattleOrder { Side=-1, Value=6 });
+            Deliver();
+            Check(seen==0);
         }
 
         internal void CheckSubmissions()
@@ -2035,6 +2140,11 @@ namespace Siltline
             using (var session=new LanSession("test")) session.CheckTransitions();
             Console.WriteLine("PASS lobby edits across start and failed rejoin with ticket recovery");
             using (var session=new LanSession("test")) session.CheckSubmissions();
+            using (var session=new LanSession("test")) session.CheckFriendsPause();
+            Console.WriteLine("PASS friends on one side pause at once, resume and speed are still asked");
+            using (var session=new LanSession("test")) session.CheckFriendsPoint();
+            using (var session=new LanSession("test")) session.CheckNothingForTheEnemy();
+            Console.WriteLine("PASS a friend's place and order reach the same side, not the enemy or the battle");
             Console.WriteLine("PASS local order matching, application errors, early refusal, disconnect, replay, victory and reentrant leave");
 #if !UNITY_WEBGL
             using (var link=new LanLink()) { link.CheckOffers(); link.CheckInterfaceChange(); }

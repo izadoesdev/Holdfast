@@ -244,6 +244,8 @@ namespace Siltline
         internal BattleFilm(Skirmish game,BattleReport report)
         {
             Record=game;
+            // Given up before the first step. Takes without a length would not push each other out.
+            if (report.End==0) return;
             var fights=game.BattleEvents.Where(e=>e.Actor.Unit>=0 && e.Kind!=BattleOutcome.Wounded &&
                 game.Rules.Hostile(e.Actor.Side,e.Victim.Side)!=(e.Kind==BattleOutcome.Saved)).ToArray();
             bool Take(IEnumerable<Clip> from,out Clip taken)
@@ -254,7 +256,8 @@ namespace Siltline
             }
 
             // What turned the battle, and somebody in it.
-            if (Take(Changes(report.Turn,1).Append(End()),out var turn)) turn.Turning=true;
+            var turned=report.Fight is { } fight ? new[] { Of(fight.dearest,Human(fight.dearest.Actor),", and the battle turned") } : Changes(report.Turn,1);
+            if (Take(turned.Append(End()),out var turn)) turn.Turning=true;
             if (Take(Deeds(),out var deed)) deed.Human=true;
             // Then the dearest machines and the longest held towns in turn, and after them whoever fell.
             var kinds=new List<IEnumerator<Clip>> { Losses().GetEnumerator(),Gains().GetEnumerator() };
@@ -284,7 +287,7 @@ namespace Siltline
                     // A neutralised town can already be empty of the side that lost it.
                     var squad=Nearest(game,change.At,change.Tick,change.Owner);
                     yield return new Clip(game,change.Tick,Clip.Stood(game,squad,change.Tick) ?? change.At,
-                        Told(game,change)+(i==report.Turn ? ", and the battle turned" : null),squad,(0,-1),i);
+                        Told(game,change)+(i==report.Turn && report.Fight==null ? ", and the battle turned" : null),squad,(0,-1),i);
                 }
             }
 
@@ -311,16 +314,20 @@ namespace Siltline
                 var best=report.Armies.Where(army=>army.Soldier!=null).OrderByDescending(army=>army.Party==report.Winner).Select(army=>army.Soldier.Actor.Key).ToList();
                 int Rank(BattleEvent e) => e.Kind==BattleOutcome.Saved ? 0 : !Human(e.Actor) ? 9 :
                     e.Kind==BattleOutcome.VehicleDestroyed ? 1 : best.Contains(e.Actor.Key) ? 2+best.IndexOf(e.Actor.Key) : 8;
-                return fights.Where(e=>Human(e.Victim) || Human(e.Actor)).OrderBy(Rank).ThenBy(e=>e.Building>=0).ThenByDescending(e=>e.Tick).Select(e=>Of(e,Human(e.Actor)));
+                // First what one of our people did, then what happened to one of them, then the other army's.
+                int Whose(BattleEvent e) => Ours(e.Actor) ? 0 : Ours(e.Victim) ? 1 : 2;
+                return fights.Where(e=>Human(e.Victim) || Human(e.Actor)).OrderBy(Whose).ThenBy(Rank).ThenBy(e=>e.Building>=0).ThenByDescending(e=>e.Tick).Select(e=>Of(e,Human(e.Actor)));
             }
 
-            IEnumerable<Clip> Falls() => fights.Where(e=>e.Kind==BattleOutcome.Killed).OrderBy(e=>e.Building>=0).ThenByDescending(e=>e.Tick).Select(e=>Of(e,false));
+            IEnumerable<Clip> Falls() => fights.Where(e=>e.Kind==BattleOutcome.Killed).OrderBy(e=>!Ours(e.Victim)).ThenBy(e=>e.Building>=0).ThenByDescending(e=>e.Tick).Select(e=>Of(e,false));
 
-            Clip Of(BattleEvent e,bool actor)
+            bool Ours(in BattleActor who) => Human(who) && game.Relative(who.Side)==1;
+
+            Clip Of(BattleEvent e,bool actor,string outcome=null)
             {
                 var (by,on)=((e.Actor.Side,e.Actor.Unit),(e.Victim.Side,e.Victim.Unit));
                 var at=actor ? Clip.Stood(game,by,e.Tick) ?? e.At : e.At;
-                return new Clip(game,e.Tick,at,Told(game,e),actor ? by : on,actor ? on : by) { Beside=actor };
+                return new Clip(game,e.Tick,at,Told(game,e)+outcome,actor ? by : on,actor ? on : by) { Beside=actor };
             }
         }
 
@@ -362,15 +369,27 @@ namespace Siltline
             };
         }
 
-        // Who, what and from how far, in one line. A vehicle's army is named, for both sides number theirs from one.
+        // Who, what and from how far, in one line. A soldier of ours goes with his squad, everybody else with his army,
+        // and so does every vehicle, for both sides number theirs from one.
         internal static string Told(Skirmish game,in BattleEvent e)
         {
-            string Name(in BattleActor who) => Human(who) || who.Unit<0 ? who.Name : game.Rules.ArmyName(who.Side)+" "+who.Name;
-            string on=Name(e.Victim),by=Name(e.Actor);
-            if (e.Kind==BattleOutcome.Saved) return $"{by} saved {on}";
+            bool Ours(in BattleActor who) => Human(who) && game.Relative(who.Side)==1;
+            string Name(in BattleActor who) => who.Unit<0 ? who.Name : Ours(who) ? $"{who.Name}, {who.Call}," :
+                game.Rules.ArmyName(who.Side)+" "+who.Name;
+            // A fire, a crash or dry tanks have nobody to name.
+            if (e.Actor.Side==0)
+            {
+                string fate=Name(e.Victim).TrimEnd(',')+(e.Kind==BattleOutcome.VehicleDestroyed ? " was knocked out" : " was killed");
+                return e.LossWeapon!=null ? fate+" · "+e.LossWeapon : fate;
+            }
+            string by=Name(e.Actor);
+            // Who was saved belongs to the same army as the one who saved him.
+            if (e.Kind==BattleOutcome.Saved) return $"{by} saved {(Human(e.Victim) ? e.Victim.Name : Name(e.Victim))}";
+            string on=Name(e.Victim);
             string line=e.Kind==BattleOutcome.VehicleDestroyed ? $"{by} knocked out {on}" : $"{by} killed {on}";
             if (e.Cause==BattleCause.Gunfire && game.TraceAt(game.Teams(e.Actor.Side)[e.Actor.Unit],e.Tick,out var from))
                 line+=$" at {Mathf.RoundToInt((from.At-e.At).magnitude)} m";
+            else line=line.TrimEnd(',');
             return Human(e.Actor) && e.LossWeapon!=null ? line+" · "+e.LossWeapon : line;
         }
     }

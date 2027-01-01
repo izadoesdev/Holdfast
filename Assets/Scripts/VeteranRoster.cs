@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using Newtonsoft.Json;
 
 namespace Siltline
@@ -17,17 +18,13 @@ namespace Siltline
             public int Seat, Rank, Battles, Kills, Saved, Vehicles, Wounds;
 
             internal int Joined;
-            [JsonProperty] internal int PortraitKey { get; private set; }=-1;
+            // The key his face and build are drawn from, taken in his first battle on this roll.
+            [JsonProperty, System.ComponentModel.DefaultValue(-1)] internal int PortraitKey { get; private set; }=-1;
             [JsonProperty, System.ComponentModel.DefaultValue(-1)] internal int Slot=-1;
-            bool keepPortrait=true;
-            // A standalone roster spans unrelated battles, so its keys are local to the latest report.
-            [UnityEngine.Scripting.Preserve]
-            public bool ShouldSerializePortraitKey() => keepPortrait && PortraitKey>=0;
 
-            internal void FinishTour(int key,bool war)
+            internal void FinishTour(int key)
             {
-                keepPortrait=war;
-                PortraitKey=key;
+                if (PortraitKey<0) PortraitKey=key;
                 bio=null;
             }
 
@@ -53,6 +50,13 @@ namespace Siltline
             public List<Veteran> Ready=new(), Memorial=new(), Missing=new();
             internal bool Valid => Check(Ready) && Check(Memorial) && Check(Missing);
 
+            // Older files didn't count the battle a man was lost in.
+            internal Roll Counted()
+            {
+                foreach (var v in Memorial.Concat(Missing)) v.Battles=Math.Max(1,v.Battles);
+                return this;
+            }
+
             static bool Check(List<Veteran> list) => list!=null && list.TrueForAll(v=>v!=null &&
                 !string.IsNullOrWhiteSpace(v.Name) && !string.IsNullOrWhiteSpace(v.Call) &&
                 (uint)v.Rank<Profile.Grades.Length && Profile.Find(v.Role)!=null && v.Seat>=-1 &&
@@ -60,7 +64,7 @@ namespace Siltline
                 v.Battles>=0 && v.Kills>=0 && v.Vehicles>=0 && v.Wounds>=0 && v.Saved>=0);
         }
 
-        // This muster only, before unused reserves return and the oldest memorials leave the file.
+        // This muster only, before unused reserves return.
         internal readonly Roll Served=new();
         readonly BattleLog log;
         readonly string path;
@@ -71,6 +75,9 @@ namespace Siltline
         readonly HashSet<int> vacancies=new();
         internal readonly Roll FileRoll;
         internal string Summary { get; private set; }
+        // Why the roll on file couldn't be read, in the player's words.
+        internal string Problem { get; private set; }
+        readonly bool unread;
 
         internal static VeteranRoster Open(Skirmish game)
         {
@@ -87,29 +94,105 @@ namespace Siltline
             this.returning=returning;
             log=game.BattleEvents;
             log.Rejoined=new();
-            FileRoll=roll ?? Read(path);
-            reserve=FileRoll.Ready.OrderByDescending(v=>v.RescuedAt!=null).ToList();
+            if (roll==null)
+            {
+                roll=Read(path,out var problem,out unread);
+                Problem=problem;
+            }
+            FileRoll=roll;
+            reserve=Reserve(FileRoll);
             if (regroup) foreach (var v in reserve) if (v.Health==Condition.Injured) v.Health=Condition.Fit;
             Muster(game);
         }
 
-        static Roll Read(string path)
+        static List<Veteran> Reserve(Roll roll) => roll.Ready.OrderByDescending(v=>v.RescuedAt!=null).ToList();
+
+        // His own call sign first, then anybody of the trade. A war's squads take back only their own.
+        static int Pick(List<Veteran> reserve,Predicate<Veteran> eligible,Predicate<Veteran> own,bool others)
         {
+            int i=reserve.FindIndex(v=>eligible(v) && own(v));
+            return i<0 && others ? reserve.FindIndex(eligible) : i;
+        }
+
+        // Who a battle on your own would seat in these units, unit by unit, before there is a battle.
+        internal static List<Veteran>[] Preview(Roll roll,MyArmy army)
+        {
+            var reserve=Reserve(roll);
+            var force=new Force(1,default,"HQ",0,army.Faction);
+            return army.InYard.Select(unit =>
+            {
+                var men=new List<Veteran>();
+                string call=Skirmish.NextCall(force,unit.Family,unit);
+                for (int i=0;i<(unit.Human ? unit.Members : unit.PersonnelFor(army.Faction));i++)
+                {
+                    int seat=unit.Human ? -1 : i;
+                    int next=Pick(reserve,v=>v.Role==unit.Family && v.Seat==seat,v=>v.Call==call,true);
+                    if (next<0) continue;
+                    men.Add(reserve[next]);
+                    reserve.RemoveAt(next);
+                }
+                return men;
+            }).ToArray();
+        }
+
+        internal static Roll Read(string path) => Read(path,out _,out _);
+        internal static Roll Read(string path,out string problem,out bool unread) => ReadSave(path,"veterans roster",
+            text => JsonConvert.DeserializeObject<Roll>(text) is { Valid:true } roll ? roll.Counted() : null,
+            out problem,out unread) ?? new Roll();
+
+        // A save that no longer reads gives way to the copy kept from the write before, and is itself set aside, never
+        // written over. Unread: the file is there but wouldn't open, so nothing may take its place.
+        internal static T ReadSave<T>(string path,string name,Func<string,T> parse,out string problem,out bool unread)
+            where T:class
+        {
+            problem=null;
+            unread=false;
             try
             {
-                if (File.Exists(path) && JsonConvert.DeserializeObject<Roll>(File.ReadAllText(path)) is Roll roll &&
-                    roll.Valid) return roll;
+                string copy=path+".bak",aside=path+".damaged";
+                if (!File.Exists(path))
+                {
+                    // A write that stopped between its two renames left the new file whole, only without its name.
+                    if (path==null || !File.Exists(copy) || !File.Exists(path+".tmp") || Parse(path+".tmp") is not T written)
+                        return null;
+                    File.Move(path+".tmp",path);
+                    return written;
+                }
+                if (Parse(path) is T save) return save;
+                if (File.Exists(copy) && Parse(copy) is T previous)
+                {
+                    File.Copy(copy,path+".tmp",true);
+                    File.Replace(path+".tmp",path,aside);
+                    problem=$"Your {name} was damaged. The previous copy is back.";
+                    return previous;
+                }
+                File.Delete(aside);
+                File.Move(path,aside);
+                problem=$"Your {name} is damaged and couldn't be restored. The file is kept.";
             }
-            catch (JsonException) {}
-            catch (IOException) {}
-            catch (UnauthorizedAccessException) {}
-            return new Roll();
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                unread=true;
+                problem=$"Couldn't open your {name}. It is left as it is.";
+            }
+            return null;
+
+            T Parse(string file)
+            {
+                try { return parse(File.ReadAllText(file)); }
+                catch (JsonException) { return null; }
+            }
         }
 
         internal void Clear()
         {
-            if (path!=null) File.Delete(path);
+            if (path!=null)
+            {
+                File.Delete(path+".bak");
+                File.Delete(path);
+            }
             log.Identities.Clear();
+            log.Seats.Clear();
             log.Rejoined=null;
             stationed.Clear();
             reserve.Clear();
@@ -164,9 +247,8 @@ namespace Siltline
                     }
                     bool Eligible(Veteran v) => v.Role==team.Role && v.Seat==seat && (path!=null ||
                         v.Health==Condition.Fit || v.Health==Condition.Injured && game.Ticks==0);
-                    int i=reserve.FindIndex(v=>Eligible(v) && (former==null ? v.Call==team.Call :
-                        v.Call==former.Call && v.Slot==slot));
-                    if (i<0 && former==null) i=reserve.FindIndex(Eligible);
+                    int i=Pick(reserve,Eligible,v=>former==null ? v.Call==team.Call : v.Call==former.Call && v.Slot==slot,
+                        former==null);
                     if (i<0) return;
                     Post(key,seat,reserve[i]);
                     reserve.RemoveAt(i);
@@ -184,6 +266,8 @@ namespace Siltline
             void Post(int key,int seat,Veteran v)
             {
                 stationed[(key,seat)]=v;
+                // A rescued man has his name in the next vehicle before he has a battle to show.
+                if (seat>=0) log.Seats[(key,seat)]=v.Name;
                 if (v.Battles==0) return;
                 int slot=game.PersonIndex(key);
                 v.Joined=slot<0 ? 0 : PersonReport.Rank(game.People[slot].Experience);
@@ -194,15 +278,21 @@ namespace Siltline
                     p.Team.LocalReports[p.Slot]=new PersonReport(p,0);
                     game.OwnDesk.Receive(new RollCall(p.Team,0),0,fromRadio:true);
                 }
-                if (seat<0) log.Identities[key]=(v.Name,v.Rank,v.Joined);
+                if (seat<0) log.Identities[key]=(v.Name,v.Rank,v.Joined,v.PortraitKey);
             }
         }
 
         internal static void Write(string path,string json)
         {
             string temp=path+".tmp";
-            File.WriteAllText(temp,json);
-            if (File.Exists(path)) File.Replace(temp,path,null);
+            // On the disk before it takes the old save's place, and the old one stays beside it.
+            using (var stream=File.Create(temp))
+            {
+                var bytes=Encoding.UTF8.GetBytes(json);
+                stream.Write(bytes,0,bytes.Length);
+                stream.Flush(true);
+            }
+            if (File.Exists(path)) File.Replace(temp,path,path+".bak");
             else File.Move(temp,path);
         }
 
@@ -233,13 +323,18 @@ namespace Siltline
                     {
                         if (outOfHull.TryGetValue((p.Key,seat),out var crew))
                             Record(crew.Team,crew.Key,crew.Name,PersonReport.Rank(crew.Experience),crew.Health==Condition.Dead,seat,p.Key);
-                        else Record(team,p.Key,Section.Surname(game.Own.Faction,team.ScanStart+seat),rank,p.HullFinished,seat);
+                        else Record(team,p.Key,team.CrewName(seat),rank,p.HullFinished,seat);
                     }
                 }
             }
             ready.AddRange(reserve);
             int count=ready.Count;
-            if (path!=null && FileRoll.Memorial.Count>12) FileRoll.Memorial.RemoveRange(0,FileRoll.Memorial.Count-12);
+            // A roll that wouldn't open holds more than this battle knows.
+            if (unread)
+            {
+                Summary="Veteran roster could not be saved";
+                return false;
+            }
             try
             {
                 // A war saves the roll with the vehicles in a single checkpoint.
@@ -277,13 +372,14 @@ namespace Siltline
                         foreach (var e in log) if (e.Kind==BattleOutcome.Killed && e.Victim.Key==key) { v.Slot=e.Victim.Slot; break; }
                     var health=slot>=0 ? game.People[slot].Health : Condition.Fit;
                     v.Health=health is Condition.Injured or Condition.Unable ? health : Condition.Fit;
-                    if (killed) v.FellAt=Vale.Title(game.Map.Layout.Id);
                 }
-                v.FinishTour(seat<0 ? key : -1,path==null);
+                if (killed) v.FellAt=Vale.Title(game.Map.Layout.Id);
+                ++v.Battles;
+                v.FinishTour(seat<0 ? key : -1);
                 (killed ? Served.Memorial : team.Surrendered ? Served.Missing : Served.Ready).Add(v);
                 if (killed) FileRoll.Memorial.Add(v);
                 else if (team.Surrendered) FileRoll.Missing.Add(v);
-                else { ++v.Battles; ready.Add(v); }
+                else ready.Add(v);
 
                 void Credit(int actor,int station)
                 {

@@ -2,7 +2,7 @@
 
 [First battle](#your-first-battle) · [Controls](#controls) · [LAN setup](#lan-co-op-and-versus) · [Troubleshooting](#troubleshooting)
 
-This manual covers Holdfast 1.5.1. [Download it](README.md#play) for Mac or Windows. The browser version stays at 1.4.0.
+This manual covers Holdfast 1.6.0. [Download it](README.md#play) for Mac or Windows. The browser version stays at 1.4.0.
 
 | I want to… | Start here |
 | --- | --- |
@@ -26,7 +26,13 @@ four desktop players on the same build.
 After a battle, the report says who won, what decided it and by how much.
 The winner camps where it was decided. Press any key or click to be there
 at once. Then press **Enter** for a rematch or choose **New battle** to
-change the setup.
+change the setup. A solo battle that is lost can be ended with **Give up**
+on the pause page. It counts as a defeat and has its report and film.
+
+The number of your fallen leads to them in the full roll, each with face,
+squad, what hit him and where. Click a man to see that moment. **Losses &
+towns** says for each lost unit where the shot came from and whether the
+shooter was on your map.
 
 In Town Control, the strip at the bottom shows how the points ran. Each
 letter is a town that changed hands for at least a minute: filled for the
@@ -34,6 +40,8 @@ army that took it, hollow where nobody held it. The white line marks the
 turning point, the last gain that found the winner as far behind as it ever
 was. Hover over a letter to see the town and the time. In the other modes
 the strip shows headquarters, groups, or the route and the exits instead.
+In Conquest and Holdout **Turning point** leads to the minute that cost the
+loser the most against the winner.
 
 Click a letter, or the name above the strip, to go back to that place. You
 see the minute before it changed hands at eight times the speed, with every
@@ -41,17 +49,23 @@ unit where it stood. An enemy sign filled with red wasn't on your map at the
 time. Drag along the strip for any other moment. **Space** pauses and
 **Enter** returns to the report.
 
+**Fight from here** hands you a solo battle back at the moment on screen, to
+try another idea. Drag to the start to fight the whole of it again. The
+finished battle, your veterans and your saved battle stay as they were. A
+battle taken over this way isn't saved, and Short War battles can only be
+watched.
+
 The best soldier and the best vehicle of an army are those with the most
 enemy kills, destroyed vehicles and people saved together. Hover over a
 picture to see which vehicles were destroyed.
 
 ### Desktop updates
 
-**Mac 1.5.1** — Open [Holdfast-Mac.dmg](https://github.com/izadoesdev/Holdfast/releases/download/v1.5.1/Holdfast-Mac.dmg), drag **Holdfast** to Applications and open it there. From 1.4.0 or 1.5.0, use **Updates** in the game. Mac versions through 1.3.1 need a manual upgrade. Quit the old game and replace it with this copy.
+**Mac 1.6.0** — Open [Holdfast-Mac.dmg](https://github.com/izadoesdev/Holdfast/releases/download/v1.6.0/Holdfast-Mac.dmg), drag **Holdfast** to Applications and open it there. From 1.4.0 or later, use **Updates** in the game. Mac versions through 1.3.1 need a manual upgrade. Quit the old game and replace it with this copy.
 
-**Windows x64** — Run [Holdfast-Windows.exe](https://github.com/izadoesdev/Holdfast/releases/download/v1.5.1/Holdfast-Windows.exe), choose an empty folder and open **Holdfast.exe**. For a portable copy, extract the [complete ZIP](https://github.com/izadoesdev/Holdfast/releases/download/v1.5.1/Siltline-windows.zip) and open **Siltline.exe**. Keep the game files together. Install 1.5.1 manually if you have 1.2.0 or earlier.
+**Windows x64** — Run [Holdfast-Windows.exe](https://github.com/izadoesdev/Holdfast/releases/download/v1.6.0/Holdfast-Windows.exe), choose an empty folder and open **Holdfast.exe**. For a portable copy, extract the [complete ZIP](https://github.com/izadoesdev/Holdfast/releases/download/v1.6.0/Siltline-windows.zip) and open **Siltline.exe**. Keep the game files together. If an update from 1.5.1 or earlier asks for the ZIP, run the new installer once. Install 1.6.0 manually if you have 1.2.0 or earlier.
 
-**LAN** — Everyone needs the same version. 1.5.1 cannot join a 1.5.0 game.
+**LAN** — Everyone needs the same version. 1.6.0 cannot join a 1.5.1 game, and battles saved in 1.5.1 don't continue. Your settings, armies and veterans stay.
 
 **Web** — The browser version stays at 1.4.0. Extract the [browser build](https://github.com/izadoesdev/Holdfast/releases/download/v1.4.0/Siltline-web.zip) and follow the [web instructions](Tools/Web-README.md). It supports solo play.
 
@@ -94,7 +108,7 @@ armament and remaining stores. The icon follows the new crew.
 
 ### Rebels
 
-In Town Control you start with two squads of Volunteers, a loaded KamAZ and an excavator.
+In Town Control you start with two squads of Volunteers, a loaded KamAZ and a digger.
 Right-click the same town with both squads selected to send them down separate streets.
 The first delivery brings enough people for another squad.
 
@@ -122,15 +136,15 @@ row below. **F1** opens the field guide: one page with the mouse and the marks.
 
 **Learn to play** is a battle of its own: Town Control on Easy, on the map
 and with the army you chose last. You have two six-person squads, a supply
-truck and an excavator. The card gives you one task at a time and gold corners
+truck and a digger. The card gives you one task at a time and gold corners
 mark where to click. What happens in the battle finishes a lesson.
 
 1. **Move the view.** Pan with **WASD** and zoom with the wheel or **+ / −**. **H** or **Home** returns to headquarters.
 2. **Select a squad.** Click its badge, or drag a box around several.
 3. **Take a town.** Right-click **West Wells** on Red Salt or **South Works** on Foundry. Two squads, each in a street of its own, take it in 20 seconds. On the way they see an enemy tank far down the road. The next two lessons answer it.
-4. **Order an AT team.** AT means anti-tank. Choose **Recruit**, open **Infantry** and click its card. The first truck brings the supplies you still need.
+4. **Order an AT team.** AT means anti-tank. Open **Infantry** and click its card. The first truck brings the supplies you still need.
 5. **Use a house.** Click the team and right-click the marked house. Another house counts as well if its windows see the enemy's road.
-6. **Read the score.** Click it at the top. Each town gives 1 point a second. Lead at 2,400 and hold the most towns to win. Without the most towns the battle goes on.
+6. **Read the score.** Click it at the top. Each town gives 1 point a second. Lead at 2,400 and hold the most towns to win. Without the most towns the battle goes on. Headquarters calls when another side is on course to win, and the last moment to turn it.
 7. **Stop a tank.** It sets off once the team is at the windows. The team fires by itself, as long as none of your own people stand in the line of fire.
 8. **Call supplies.** Point at the sign over the house, click the team, then click the ammunition on its card. A truck drives there from HQ.
 
@@ -158,17 +172,21 @@ Left-click a name to look there. Right-click to order selected units there.
 
 ### Town Control
 
-In a two-army battle, both rifle squads and an IFV start on the approach to
-**Union Square** or **Salt Market**. On Foundry an AT team covers the opposite side of the street. Push for the crossing together or turn back to secure your
-nearest town. Your truck and excavator start at headquarters.
+In a two-army battle you start at headquarters with both rifle squads, an IFV,
+your truck and your digger, on Foundry an AT team too. **Union Square** or
+**Salt Market** lies halfway. Push for the crossing together or turn back to
+secure your nearest town.
 
 The first convoy leaves your production queue free. The third funds a tank
 and adds it to the normal queue with its crew. Cancel the order to use those
 supplies and people elsewhere. A blocked convoy delays the order too.
 
-Against an Easy computer, including **Learn to play**, and in battles with
-more than two armies, your first squad starts near the closest town, the other
-at headquarters. In these battles you order your own armour from the outset.
+An Easy computer opens with one rifle squad and no IFV or AT team. Beside its
+squads and truck a computer brings what its commander favours, such as armour,
+scouts or heavy weapons. It gets no more for it than you, and keeps any
+change in its stores. In **Learn
+to play** and in battles with more than two armies, no army starts with an IFV or
+a free tank, so you order your own armour from the outset.
 
 Click a town beside the score to look there. Select two
 infantry squads and right-click the town to send them down different streets.
@@ -257,7 +275,12 @@ orders more. **Pause** at any time to add, move or remove somebody, then press
 **Go** again. **Reset** brings back the setup you first pressed **Go** on.
 The playground is for one player and two sides.
 
-All solo battles offer the same starts. **Gunships** gives each army its own
+It is kept apart from your battle: **Continue** still offers the open battle,
+and **Open playground** goes on where you left the playground. Another map,
+army, enemy, difficulty or start begins a new one, as does **Restart**.
+
+All solo battles offer the same starts. **Storm** opens in a dust wall or, on
+Foundry and Rimewater, in morning fog, new each time. **Gunships** gives each army its own
 attack helicopter. **2× artillery** gives each two batteries. **Last stand**
 empties the starting reserves until supplies arrive and puts one rifle squad
 on each side of an empty playground. **Standard** clears the choice.
@@ -355,7 +378,11 @@ soldier’s local picture. Click another to switch. Orders still go to the squad
 
 Press **I** to ride beside a vehicle, helicopter or squad leader. If you
 inspected a soldier, you start beside him. Drag to orbit and scroll to
-change the distance. The arrow keys switch soldiers.
+change the distance. The arrow keys switch soldiers. Right-click the ground,
+an enemy or a house to give the order from there. When he climbs aboard, the view
+goes with the helicopter or truck and is back beside him when he gets out. Scroll
+all the way in on the way to look at him in his seat. From a helicopter you look
+down at the town, and a drag up or down tilts the view.
 
 To see through a soldier’s eyes, scroll in until the camera stops, pause,
 then scroll in once more. Drag to look around and release to look where
@@ -388,8 +415,8 @@ Under **More**, choose **Stand**, **Crouch** or **Prone** for a stance, or
 **Auto** to let each soldier decide. Above it stands how they go: **Auto**,
 **Fast** or **Quiet**. **Fast fire** is there too. **Details** opens
 the full unit report. Click a member to inspect them without changing
-orders. Choose **Follow** (**I**) to ride along or **Back to squad** (**F**)
-to restore the squad controls.
+orders. Choose **Follow** (**I**) to ride along. The **Squad** button (**J**), **I**
+or **Esc** brings back the squad controls.
 
 **Drive** (**U**) puts you at the wheel and the gun of the selected vehicle,
 with or without a squad aboard.
@@ -409,7 +436,7 @@ hold the right button at the destination on the field, drag in the desired
 direction and release. To have a look without sending anybody, go back onto
 your own unit before you let go, or click left. **Esc** works as well.
 In **Auto** infantry walks, and runs where it is dangerous. If it meets an enemy who hasn't noticed it, it comes closer low and quietly and opens fire together. The card says **Creeping up**, then **Taking aim**. **Fast** (**P**) makes it run wherever you send it, until you click it again.
-**Shift** with the right-click runs for one move. A small sign on the squad's tile shows whether it runs or goes quietly.
+Right-click the same spot twice, or hold **Shift** with the right-click, to run for one move. A small sign on the squad's tile shows whether it runs or goes quietly.
 Repeating the same move while it travels by radio keeps its place in line.
 Changing the destination, pace or facing sends a new order.
 
@@ -461,12 +488,25 @@ and then head for the latest post. Moving between separate
 trenches can take troops across open ground. To leave a trench,
 start the move on open ground. To enter an ordinary house, select
 infantry and right-click the house. Left-click it for building options.
+Drag from the house before you let go and they take the windows that look that
+way and keep watching there; a reported enemy still comes first. A recon team
+in a house can be shown where to look in the same way.
+While their door is being stormed, **Leave the house**, or an order to a place
+beside or behind it, sends them out over the sill of a back window until the enemy
+gets in. A wounded man, or a house without such a window, waits until it is over.
 Point at a house you hold to see which way each man inside can fire. Click its
 name to look at the floors.
 While infantry is selected, the houses near the pointer that have room light up
 at the roof edge and the door and say how many places are free. The one under the pointer
 also shows the way in and how long it takes. The pieces of that way that a reported
 enemy can fire on are red.
+A move over open ground shows the same before you order it. Hold the right button
+and the first selected unit's way to its place appears with its time and the red
+pieces. Resting the pointer on the spot shows them for a single unit when
+something can fire on the way. The way it has been ordered on keeps the red pieces.
+While you place infantry, a small arrowhead at a reported enemy soldier means
+that spot sees him with nothing of the ground between: his wall or crater does
+not face it. Enemies inside houses get no mark.
 Press **X** to hold position. This cancels the
 move without interrupting recovery. A new order releases the unit.
 See [squad reports](#watching-the-units) and [contested entrances](#contested-entrances).
@@ -482,14 +522,23 @@ Other passengers stay aboard. **Shift-right-click** makes the infantry run inste
 Once the driver has a drop-off, you can select the riders and give them a
 different destination or house. They still get out at the planned stop.
 
+You need not select the transport. Where a truck or carrier standing idle would
+get a squad there sooner, the order takes it: hold the right button to see **Via**
+and its name. Orders aimed at the ground ask this way; map and sign orders, and
+orders given while riding along, do not. It stays where it lets them out. A vehicle that is held, busy, on
+supply work, handing out ammunition, being driven or in contact is left alone, as is one that reports put in enemy fire
+on the way. Right-click again to run and it stays behind.
+
 Select one or more squads and **right-click a friendly transport** on
 the field, on the map or in the roster. A moving or turning vehicle stops
-for the whole group. Squads wait in cover until the driver stops, then
+for the whole group, and goes on where you sent it once they are in. Squads
+wait in cover until the driver stops, then
 board in selection order as space allows. The vehicle card shows occupied
 and reserved seats.
 
-Finish casualty care first. Boarding cannot interrupt a delivery in motion,
-an evacuation or unloading. Moving a squad cancels its reservation.
+A squad with a wounded man keeps its seats, sees to him and then boards. It
+takes him aboard once he can walk. Boarding cannot interrupt a delivery in
+motion, an evacuation or unloading. Moving a squad cancels its reservation.
 Give the driver a destination during boarding and the vehicle waits for
 the last squad. **Hold** cancels departure. A second move sends it away.
 
@@ -521,7 +570,9 @@ operate the BMP-3’s forward guns.
 Drive to cover and choose **Unload** or press **V**. The driver
 stops first. Each squad needs space at the rear or sides. If a squad
 stays aboard, move to open ground and try again. Survivors of a wreck
-try to get out under suppression.
+try to get out under suppression. Once it has been quiet for ten seconds they
+start for home on foot, unless a weapon your side knows of covers the straight
+way there; a squad or a vehicle can still fetch them.
 
 ## Field orders
 
@@ -560,6 +611,18 @@ heads toward its base. The order travels by radio. When it arrives, stealth
 ends and fit soldiers can sprint. A squad under fire can spend its rescue
 smoke. Hold fire stays in effect and the chosen posture resumes after the
 run. A plain **X** still orders a halt.
+
+A vehicle backs away with its front to them. If there is a place on the way
+to base where they can't see it, it goes there.
+
+A squad in front of a tank it can't hurt gets out of its sight by itself.
+While it is running where you sent it, on a **Retreat** or a run order, it
+keeps to your order and looks for that cover only once it is there.
+
+A squad waiting out of a tank's sight, a casualty nobody can reach and the
+medic who waits for him say so on their cards and in the radio log. When the
+map no longer marks that tank, a faint broken ring shows where it was last
+seen. Destroy it, go round it or order the squad on.
 
 ### Defend a road
 
@@ -608,15 +671,15 @@ The rifle squad takes nine and 16 seconds respectively. A squad that lost people
 
 ### Open a route
 
-- Send Infantry, Volunteers, engineers or an excavator to cut
+- Send Infantry, Volunteers, engineers or a digger to cut
   wire (5 supplies), remove a wall, tank traps or a roadblock (15), or clear rubble
   (25). Ordinary infantry take twice as long. U.S. crews take 20% less time.
   A green mark shows where a passage opened.
 - To demolish a bridge, select infantry or engineers and click the deck. A fit
   soldier goes to within 6 m of it. It costs 60 supplies. Move clear within five seconds.
-- To open a marked gap or replace a ruined bridge, select an excavator or
+- To open a marked gap or replace a ruined bridge, select a digger or
   engineers and click the crossing. Allow 100 supplies and 18 seconds for
-  the excavator or 24 seconds for three engineers, plus time to reach the bank.
+  the digger or 24 seconds for three engineers, plus time to reach the bank.
   Fewer engineers take longer. If the crew leaves early, another one can go on
   from the bank where the bridge was begun. If an enemy opens the crossing
   first, you get all supplies back. Once open, any army can cross.
@@ -625,10 +688,10 @@ The rifle squad takes nine and 16 seconds respectively. A squad that lost people
 
 | What you see | Who to select | What to do |
 |---|---|---|
-| Damaged friendly vehicle | Supply truck or excavator | Unload passengers and click the vehicle. The truck drives up to within 30 m. Allow six seconds to hook up, then pull the vehicle up to 10 m. A new move releases the cable. |
-| Damaged hull or injured crew | Engineers or excavator | Click it. They drive or walk there and start when they have a safe place to work. They take eight seconds to unpack. The same crew can resume within a minute without starting over. Each [paid repair](#supply) restores hull strength and treats one injured crew member. |
+| Damaged friendly vehicle | Supply truck or digger | Unload passengers and click the vehicle. The truck drives up to within 30 m. Allow six seconds to hook up, then it pulls the vehicle in beside itself, as far as the lane is clear and about 20 m at most. To bring it farther, move and hook up again. A new move releases the cable. |
+| Damaged hull or injured crew | Engineers or digger | Click it. They drive or walk there and start when they have a safe place to work, and wait while the vehicle is firing or under fire. They take eight seconds to unpack. The same crew can resume within a minute without starting over. Each [paid repair](#supply) restores hull strength and treats one injured crew member. |
 | Abandoned vehicle | Infantry, gunners or engineers | Click a visible hull your faction can recruit. They go there, and two fit soldiers need 12 seconds beside a truck, 20 beside a carrier or 30 beside a tank. They pause under fire and keep their progress. It takes the usual crew and a quarter of its supply cost, paid on success. |
-| Wreck | Engineers or excavator | Point at a visible wreck for time and supplies left. Click to send the crew. Three fitters take about 27 seconds for a truck, 53 for a carrier and 90 for a tank. An excavator is faster. Supplies come back as the ring fills. Another crew can finish the job. The stripped hull blocks the road for ten more seconds. |
+| Wreck | Engineers or digger | Point at a visible wreck for time and supplies left. Click to send the crew. Three fitters take about 27 seconds for a truck, 53 for a carrier and 90 for a tank. A digger is faster. Supplies come back as the ring fills. Another crew can finish the job. The stripped hull blocks the road for ten more seconds. |
 
 ### Scout and stay in contact
 
@@ -649,13 +712,13 @@ The rifle squad takes nine and 16 seconds respectively. A squad that lost people
 
 ## Building and digging
 
-**Your excavator builds and digs.** Press **Z**, choose a card and point at
+**Your digger builds and digs.** Press **Z**, choose a card and point at
 the ground. Check the cost, work time and facing. With a squad selected, you
-see how long the excavator takes alone and how long with that squad.
+see how long the digger takes alone and how long with that squad.
 Click when the outline is green.
-The nearest idle excavator drives to the site. Select one before placing
+The nearest idle digger drives to the site. Select one before placing
 the order to use that machine. Travel takes extra time.
-For a red outline, read the reason and move the plan. **Find open ground**
+For a red outline, read the reason and move the plan. **Find site**
 moves the camera without placing anything. Leave the delivery road clear.
 
 Press where it should stand, drag to turn it and let go to build. **Right-click**
@@ -669,9 +732,9 @@ shows why. An outpost opens its staffing plan.
 
 **Send help.** Select any infantry squad and right-click the unfinished
 site. The order goes by radio. Once the supplies and staff are there, the
-squad starts by hand. The excavator joins when it arrives. The time saved
-includes the squad’s walk and the assigned excavator’s drive. If the machine
-leaves, the squad keeps working. Select another excavator and right-click the
+squad starts by hand. The digger joins when it arrives. The time saved
+includes the squad’s walk and the assigned digger’s drive. If the machine
+leaves, the squad keeps working. Select another digger and right-click the
 job to send it there.
 Order a replacement under **Vehicles → 4**.
 
@@ -682,24 +745,25 @@ or try clearer ground. A standalone trench needs at least 3 m. Bends add
 digging time. Trenches cost no supplies.
 
 You can also click the start and end. In **As drawn**, the default,
-press **V** to pin a bend at the pointer before placing the trench.
+press **C** to pin a bend at the pointer before placing the trench.
 **Right-click** or **Backspace** removes one point. Hold **Shift** or use
 **Repeat** to keep placing. With clicks, the last end becomes the next start.
 **Right-click** undoes a bend or cancels the current stroke first. **Esc** exits. To cancel work already
 placed, leave the tool, point at the unfinished work and press **Delete**
 or **Backspace**.
 
-Each excavator digs one trench at a time and crawls along the line as it
+Each digger digs one trench at a time and crawls along the line as it
 digs, about 1.6 m per second in every army.
 With a squad selected, choose **Trench** and click the ground: they dig in
-right there. Drag to draw a longer trench. **Dig in** in the strip turns this
-off, and the excavator digs instead.
+right there, the line shifting a few metres or turning to lie clear of rocks and
+walls. Drag to draw a longer trench, which stays as drawn. **Dig in** in the strip turns this
+off, and the digger digs instead.
 For a finished trench, right-click it with infantry selected.
 
 **Extend from cover.** Select a rifle or guard squad inside a finished
 trench, choose **Extend** and drag from the trench to dig by hand.
-At a staffed outpost, choose **By hand**. It is slow work, for places an
-excavator can't reach. One man needs 25 seconds for a metre, and a second
+At a staffed outpost, choose **By hand**. It is slow work, for places a
+digger can't reach. One man needs 25 seconds for a metre, and a second
 joins him after two. Four metres take over a minute, twelve metres three.
 
 **Build defences.** Open **Defence** for a three-person **MG nest** or
@@ -729,13 +793,15 @@ to the side of a wall closes against it without a gap. Hold **V** to bypass
 snapping.
 
 **Build by hand.** Select one squad before you choose the card, and it lays
-sandbags, wire or an MG nest itself. Engineers also set tank traps. You don't
-need an excavator, which is no faster at this than one man. Six riflemen lay a
-nest in 14 seconds and a metre of sandbag wall in two. An engineer does
-the work of one and a half men. The squad stays exposed while it works.
+sandbags, wire, an earth barrier, an MG nest, a bunker or an outpost itself.
+Engineers also set tank traps. You don't need a digger. For bags and wire it
+is no faster than one man: six riflemen lay a nest in 14 seconds and a metre
+of sandbag wall in two. Earth is slow work by spade, so check the time first.
+An engineer does the work of one and a half men. The squad stays exposed while
+it works.
 
-**Earth barrier.** Your excavator unfolds a row of wire cells and fills them
-with earth. It costs more than sandbags and stops everything but a heavy hit
+**Earth barrier.** Your digger, or a squad with spades, unfolds a row of wire
+cells and fills them with earth. It costs more than sandbags and stops everything but a heavy hit
 on the cell itself. A standing soldier can still fire over the top.
 
 **Shells break walls.** A mortar bomb, explosive tank shell or artillery rocket
@@ -746,10 +812,11 @@ Draw a new line across the gap to close it.
 
 **Repair, fortify or adapt.** Click a building and choose **Fortify** or
 **Repair and fortify** for 60 supplies. Soldiers inside fill and stack the bags
-themselves while no enemy is in sight. Six need half a minute for a farmhouse, an
-excavator driver alone almost three. Choose **Adapt** to fit an eligible building
+themselves while no enemy is in sight. Six need half a minute for a farmhouse, a
+digger driver alone almost three. Choose **Adapt** to fit an eligible building
 with a medbay, depot, radio station or bunkhouse for one staff member and
-half the supply cost, rounded up. The same job repairs damage as long as
+half the supply cost, rounded up. **Take down** removes a service you no longer
+want and returns its staff, without a refund. The same job repairs damage as long as
 the building is still standing. Choose **Hold building** or right-click with
 infantry to occupy it. If friendly squads have reported in, the panel shows
 open posts and how many of the selected soldiers would stay outside.
@@ -767,9 +834,9 @@ If the supplies or people aren't there yet, the crew drives out and waits for th
 next trucks. The marker counts down to them.
 Work under way pauses while an armed enemy is seen close by, for 15 seconds
 at most after the last sighting. A pause never cancels it. Keep control of a
-building while repairing or adapting it, and of the base around a new one.
-If you lose the place, the work stops until you take it back. **Cancel** returns
-the unused supplies. Finished trench sections stay in place.
+building while repairing or adapting it. If you lose it, the job is cancelled
+and the unused supplies come back. **Cancel** returns the unused supplies too.
+Finished trench sections stay in place.
 
 ### Where you can build
 
@@ -795,7 +862,8 @@ An incapacitated occupant keeps their seat but cannot cover a shift.
 If nobody in a requested team can serve, the base orders relief when
 there are enough free seats. If the team recovers before help leaves the base,
 you get a refund.
-The base replaces requested teams at full cost. **Cancel request** ends
+The base replaces requested teams at full cost, once no enemy is reported at the
+outpost or where the last team fell. **Cancel request** ends
 an unpaid request. **Stop & refund** cancels a queued team and returns the
 people and supplies. **Stop replacements**
 ends replacements and recalls the team the base sent.
@@ -816,21 +884,30 @@ A walking casualty moves at about 58% of normal pace. Anyone who falls
 needs help where they lie or someone to carry them.
 
 **Get help there early.** Without help a fallen soldier loses consciousness
-after about 16–32 seconds and dies after 20–40 seconds. A carry pauses the
-clock. In place, a medic needs about half a second to control the bleeding,
-a squadmate just over a second. If they break off before the wound is secure,
+after about 47–96 seconds and dies after 59–120 seconds. A carry pauses the
+clock. In place, a medic needs just under two seconds to control the bleeding,
+a squadmate just under four. If they break off before the wound is secure,
 the clock runs again. An unconscious soldier can still be saved.
 
+Treatment gets a soldier back into the fight, but every wound counts for the
+rest of the battle. From the second on, a wound that fells him is likelier to
+kill, and the fourth always does.
+
+A soldier hit in an arm or leg stops the bleeding himself in 10 to 20 seconds
+once the fire at him pauses, then lies there until somebody helps him up. One
+who had to crawl out of a gun's sight gets back up by himself.
+
 A medic, medbay or parked ambulance gets a soldier with an arm or leg wound
-walking again in about 3 or 6 seconds. A squadmate takes about 4 or 7.
-A wound that needs packing takes about 25 seconds either way. These times
-include the initial pressure. A walking casualty needs another 4 seconds
-for a dressing with medical help or 5 with ordinary help, including at a
+walking again in about 8 or 18 seconds. A squadmate takes about 11 or 20.
+A wound that needs packing takes about 75 seconds either way. These times
+include the initial pressure. A walking casualty needs another 12 seconds
+for a dressing with medical help or 16 with ordinary help, including at a
 base or field truck. A soldier with a field dressing can also tend a
-walking wound alone in about 10 quiet seconds.
+walking wound alone in about 29 quiet seconds.
 
 **Request medic team** trains a squad at the FOB and sends it to the medbay.
-The order waits through shortages and replaces lost teams at normal cost.
+The order waits through shortages and replaces lost teams at normal cost,
+once no enemy is reported at the medbay or where the last team fell.
 Cancel training for a refund. Once the medics leave, cancelling stops the
 trip and any attempts to find another route. Medics finish any treatment in progress.
 Choose **Release team** to stop
@@ -845,7 +922,8 @@ the wounded in place and leave recovery of the fallen for a later attempt.
 A cross marks the unit. Its card shows how many are hurt. **Aid within** is the
 time left at the last report. It can be shorter by the time you read it.
 The medbay puts the shortest reported time first. A carry or steady pressure
-replaces the time on the card with aid progress.
+replaces the time on the card with aid progress. **Bleeding stopped** means
+he has no time limit left.
 
 A squad looks after its own wounded. When someone can no longer walk and the
 fire has lifted, the nearest squadmate goes to them, in a house through the
@@ -861,6 +939,8 @@ decide the risk: he goes even where the enemy can fire. With no cover near he
 treats him where he lies, and another one goes only when he is hit. Where they wouldn't go
 by themselves because of a reported enemy, the sign turns red with an alarm
 beside it. A gun nobody has reported doesn't show. The next order ends it.
+Once they are done with him, a squad that was marching goes on, and one that
+left a house goes back to it.
 
 The radio log groups casualty reports by unit. Medics can still report a recovery after
 the unit's final roll call. Death is permanent.
@@ -875,8 +955,8 @@ The recruit needs a clear way in and a free post if the squad is garrisoned.
 When a replacement is next in line to lead, the acting leader stays in charge
 until the two are within four metres for two quiet seconds.
 Each replacement costs one person and the unit's per-member
-supply cost rounded up. A rifle squad replacement costs 36 supplies for the U.S., 31 for Russia,
-34 for China and 25 for the Rebels.
+supply cost rounded up. A rifle squad replacement costs 34 supplies for the U.S., Russia and
+China and 29 for the Rebels.
 
 ## Recruiting
 
@@ -884,7 +964,7 @@ Choose **Base**, **Defence**, **Infantry**, **Vehicles** or **Support**
 directly below your resources. Click the active tab again or press **Esc** to close it.
 In a window with room for it, a battle begins with **Infantry** open. The number
 keys still call your groups there until you turn to a page yourself.
-**Z** cycles through construction and **R** cycles through recruitment and support.
+**Z** cycles through construction and **B** cycles through recruitment and support.
 Click a card or press its number on the open tab. Hover to read its range,
 seats and weapons.
 
@@ -892,14 +972,15 @@ seats and weapons.
 |---|---|---|---|
 | 1 | Infantry / Volunteers | Tank | Truck |
 | 2 | Medics / Rescue crew | Infantry support | Ambulance |
-| 3 | Gunners / Town guard | MRAP / Technical | Bus (Rebels) |
-| 4 | AT team | Excavator | |
-| 5 | Mortars | [Mobile artillery](#mobile-artillery) | |
+| 3 | Gunners / Town guard | MRAP / Technical | Attack helicopter (Rebels: Bus) |
+| 4 | AT team | Digger | Transport helicopter (Rebels: attack helicopter) |
+| 5 | Mortars | [Mobile artillery](#mobile-artillery) | Transport helicopter (Rebels) |
 | 6 | Marksmen | HIMARS (U.S.) / Grad (Russia) / Gun Truck (China) / SPG-9 (Rebels) | |
 | 7 | Drones / Survey crew | TOS (Russia) / Missile APC (China) | |
 | 8 | Combat engineers | | |
 | 9 | Recon team | | |
 | 0 | SEALs / Spetsnaz / Sea Dragons / Raiders | | |
+| Click | Air defence | | |
 
 **Spec ops.** Press **0** in Infantry. Eight elite soldiers, trained in 43 seconds, made to go behind the enemy and take something apart: two carry a light anti-tank launcher, one an air missile, one a charge, and there is a marksman and a machine gunner. They fire a launcher by themselves at a vehicle within 125 m or a helicopter within reach of the missile, never at people on foot. Hit tanks from the side. With **Hold fire** they shoulder the launchers and wait, and when you let them they fire together. The charge opens a held door, or use **More → Demolish** beside a stationary enemy vehicle or depot and move clear within five seconds. A parked truck or a depot replaces launchers, missile and charge. They need eight seats: a transport helicopter or a truck takes them all, and ropes put them on a roof.
 
@@ -923,12 +1004,12 @@ The shop, unit plates and radio use the same short names. **Truck**,
 also identifies its make and model. The Rebel
 command vehicle is **Bus**.
 
-| Army | Light transport | Truck | Ambulance | Excavator |
+| Army | Light transport | Truck | Ambulance | Digger |
 |---|---|---|---|---|
-| U.S. | MaxxPro | FMTV | Humvee | Cat 320 |
-| Russia | Typhoon | Ural | UAZ | ZX210 |
-| China | Mengshi | Dongfeng | CTL-181 | SY215C |
-| Rebels | Technical | KamAZ | Hiace | JS220 |
+| U.S. | MaxxPro | FMTV | Humvee | HMEE-I |
+| Russia | Typhoon | Ural | UAZ | E195A |
+| China | Mengshi | Dongfeng | CTL-181 | SY155W |
+| Rebels | Technical | KamAZ | Hiace | 3CX |
 
 The MaxxPro and Technical seat six passengers. The Typhoon and Mengshi
 seat eight. Each light transport carries 120 stores.
@@ -957,7 +1038,7 @@ the base retries for 30 seconds, then refunds the order. A captured base
 refunds unfinished orders.
 
 In Town Control, Conquest and Holdout you normally start with 100 supplies and no free people.
-You have two squads, a loaded supply truck and an excavator, and in
+You have two squads, a loaded supply truck and a digger, and in
 [Town Control](#town-control) an IFV, on Foundry an AT team too. At full strength in Breakthrough, the attacker gets a third
 rifle squad. The defender gets an AT team at the gate.
 
@@ -974,7 +1055,7 @@ and one person in a converted house.
 A **Forward base** costs 305 supplies and four people. It has
 its own order queue and a supply road.
 
-If you lose your last excavator, order another under
+If you lose your last digger, order another under
 **Vehicles → 4** for 150 supplies and one person.
 
 ## Unit prices
@@ -1002,7 +1083,7 @@ A captured vehicle keeps its own seats and crew requirement. Only the Rebels can
 | Medics / Rescue crew | 105 | 3 |
 | Recon team | 135 | 3 |
 | Truck or Rebel Bus | 150 | 2 |
-| Excavator | 150 | 1 |
+| Digger | 150 | 1 |
 | Combat engineers | 160 | 3 |
 | Drones / Survey crew | 180 | 2 |
 | Ambulance | 180 | 3 |
@@ -1054,14 +1135,15 @@ eight minutes and each later truck about eleven.
 
 The minimap stays under the navigation buttons while the field is open.
 **Units** and **Map** show the latest reports. A gold order is waiting
-for a reply. **Fall back order sent** means the message is on its way.
-**Breaking contact** means the squad has reported movement. A refused or
+for a reply. **Retreat order sent** means the message is on its way.
+**Retreating** means the squad has reported movement. A refused or
 blocked order shows the reason on the squad card. At wide zoom, nearby reports share a marker. Hover over it
 to see how many are still in sight.
 
 Press **N** to visit the next urgent report. **Return** takes you to your
 original view and zoom. Both work while paused and keep the current selection.
-Click an alert to visit its reported position. The alert clears when a new
+Click an alert to visit its reported position. After a live call about a vehicle the view goes on with it until
+you move the camera; zooming does not stop it. The alert clears when a new
 report resolves it or the event expires. Several units in one fight share a row.
 A lost or stopped vehicle, a lost squad, site or town keeps a gold mark on the field and the
 map until you look at the place. If the shooter was seen, a line points to the place for
@@ -1071,9 +1153,9 @@ skips routine acknowledgements.
 
 ### Reports and decisions
 
-The resident commander groups important reports and reacts after the
-[difficulty setting's delay](#difficulty-and-settings). It plans spending
-and production every five seconds on all difficulties. The
+The resident commander groups important reports and reviews them every
+five seconds, when it also plans spending and production, on every
+[difficulty](#difficulty-and-settings). The
 commander in Town Control sends guards to different blocks, moves a third
 squad to break ties and waits for relief before leaving a defended street.
 It uses public flags and recent reports from troops on the street to
@@ -1085,7 +1167,8 @@ construction, recruitment and delivery rules.
 When the resident commander attacks with two groups, it fights by fire and
 flank. One group goes to ground where it can see the objective, at rifle range,
 and fires on it. The other swings round the outside to come in from the side,
-out of the defenders' sight where the ground allows. Only then do both go in.
+out of the defenders' sight where the ground allows, and keeping clear on the way
+of weapons it has had reported. Only then do both go in.
 
 ### Map views
 
@@ -1105,20 +1188,20 @@ elevation and straight-line range from your first selected unit. Friendly
 circles mark infantry and squares mark vehicles. Hover a unit on the map
 or in the roster to trace its route. Select it to keep the route visible. The roster
 lets you pick units that share a position. Hover a town for block boundaries
-or open **Control** to see all of them. The minimap's left edge has shortcuts
-to your base, the rival base, Control and Supply.
+or open **Control** to see all of them. The layers button on the minimap holds
+**Headquarters**, **Enemy base**, **Control**, **Supply** and **Radio range**.
+Zoom in far enough on **Map** and you are back on the field at that spot.
 
-Pull back to the district view to see estimated control on the terrain
-and minimap. The colors stay visible at the widest zoom. Reported ground
+**Map → Control** shows estimated control. Reported ground
 stays claimed when a unit leaves. If both sides leave a contested area,
-the last uncontested owner keeps it. **Map → Control** shows the same estimate on
-grey land and the share of each side beside it. Blue marks friendly ground, red marks
+the last uncontested owner keeps it. The estimate lies on
+grey land with the share of each side beside it. Blue marks friendly ground, red marks
 enemy ground and amber stripes mark contested ground. Neutral ground has no control color. An unobserved block also
 has no color. Point at it to check which applies.
 
-Field overlays appear only in select mode. Use **Keep control visible**
-to pin the colors. Pinning **Supply** replaces them with supply routes.
-Click the highlighted flag beside the minimap to unpin control.
+The field shows these colors only while you pin them, in select mode. Choose
+**Show it on the ground too** on the map. Pinning **Supply** replaces them with
+supply routes. **Unpin Control** in the minimap's layers button removes them.
 The estimate combines known bases, visible blocks and the last 30 seconds
 of unit reports. Patrols that overlap an active headquarters can cover
 up to twice their usual reach. Roads help connect them. Trees and slopes
@@ -1179,6 +1262,11 @@ send the runner sooner. The runner row shows the current pack and the
 total delivered by runners to this post. **Find** shows the last reported position.
 A lost pack never reaches the post. Hire a replacement if the runner dies.
 
+An outpost with no runner whose stock falls below half gets one truck load by
+itself from a base or depot, if a supply truck is free and no squad is waiting
+for one. The truck drives back afterwards. Otherwise the panel says **No ammo
+on the way**.
+
 Click a team at the outpost to request it. The post will order
 replacements at full cost until you cancel the request. **Find** shows
 you where the team is. Choose **Supply** to see the site on the map.
@@ -1187,18 +1275,24 @@ you where the team is. Choose **Supply** to see the site on the map.
 can refill from a friendly FOB, depot or outpost, up to 35 m away.
 The squad leader can be farther away. Empty weapons get the first
 rounds. Bring vehicles or the squad leader inside the dashed 20 m ring to refill
-vehicles or shared reserves. Parked trucks leave one eighth of a forward
+vehicles or shared reserves. A squad with empty rifles that no truck is coming
+for walks to the nearest stores, fills up and goes back to its spot. One in
+contact, told to **Hold**, posted in a house or trench, taking a base or alone on
+a town block stays. Parked trucks leave one eighth of a forward
 site's target stock for the troops. When local demand drains the shelf
 to a quarter or empties it, the site requests supplies over the radio.
+An enemy depot, base or outpost you have overrun serves you while they are not
+taking it back. Your soldiers fill up from it, and a parked truck with room loads
+the rest. Drive it home to add it to your stores.
 An outpost reports stock within 150 m of a friendly base or radio station.
-A Russian field station can also carry the signal within 15 m. Check
-**Stock radio** for the link and **Stores** for the age of the last report.
+A Russian field station can also carry the signal within 15 m. The
+panel shows the age of the last report and says when the radio is jammed.
 After a cut, the link can return before the next count arrives. A hired
 runner can carry the report while the radio is down.
 
 **Disabled vehicles.** Small arms can wound a driver and slow the vehicle.
 Further hits leave it stopped and marked **Disabled**. A van takes three
-hits, a Humvee or command bus four, a supply truck five, an excavator
+hits, a Humvee or command bus four, a supply truck five, a digger
 six and a CTL-181 seven. Unload passengers before towing. A disabled
 truck cannot supply or repair units, and a disabled ambulance cannot
 treat casualties. A paid repair restores the cab and treats the driver.
@@ -1239,7 +1333,7 @@ Each trip picks a loading site automatically. Trucks can draw from FOBs,
 depots and outposts with spare stores. Use **Detach** to free a truck
 or **Hold (X)** to stop it and keep it out of future assignments. Both end
 the route and keep any cargo aboard. Pausing a road stops new automatic
-deliveries. Trucks already on the road finish their trip. Hired runners
+deliveries, and a truck you add waits until you resume it. Trucks already on the road finish their trip. Hired runners
 can still use a paused route.
 
 ### Truck routes
@@ -1251,6 +1345,18 @@ with 360 stores. The base chooses a free truck and pickup automatically.
 To send a specific truck, select it and right-click a friendly team or
 supply destination on the field.
 This replaces its current assignment. Trucks on Hold stay out of automatic picks.
+
+Trucks, ambulances and excavators have no armour. Driven off by fire, they wait
+in cover while the enemy covers where you sent them. Driven off that place
+itself, they stay where they hid until you send them somewhere again.
+A driver on an errand of his own goes round where there is a way round. With no
+way for as long as walking there would take, he says so and takes another job.
+
+After armour or an aircraft destroys a truck, nobody follows it into the same
+guns. While one is still reported covering the road, the base is sent no new
+truck and a truck that took over the route waits where it loads. Both go once
+none has been reported there for as long as the drive takes. A truck you send
+yourself is not held for this.
 
 Infantry cards count each mobile member's personal supply plus the shared
 reserve, using the latest reports. The small bar on each soldier shows their
@@ -1270,7 +1376,7 @@ separately at the main FOB.
 * **Track** follows the selected truck. Click the destination header or the
   arrow at the edge to see the whole trip.
 * Scroll or use **+ / −** to zoom. Drag the ground or use **WASD** to pan.
-  Click the district inset for the whole map or **Fit network** for your
+  Click the district inset for the whole map or **Fit all** for your
   sites and groups. Closing Supply returns to your field camera.
 * **Coverage** shows where stocked sites and loaded, parked trucks supply
   nearby units. **All labels** adds names and reserves for healthy groups.
@@ -1293,6 +1399,9 @@ open spot. Teams crossing a planned site keep their destination.
 A team waiting to retry a blocked route shows **Held up** and keeps
 its route on the map. Pausing or detaching a truck stops these retries.
 A truck that has to park short of its destination reports the remaining distance.
+Where water, wire or a ruined bridge shuts the way, a move goes as near as the
+ground allows and says **no way through**. A vehicle drives on by itself once
+the way opens.
 
 ## Radio chatter
 
@@ -1307,23 +1416,34 @@ Headquarters reaches 40 m, a linked forward base 52 m, a radio station
 65 m, a parked command bus 50 m and a Russian field
 station 15 m. [Outpost stock reports](#supply) use a separate network.
 
-**Settings → Audio → Radio chatter** defaults to **Reduced**. Choose
-**Urgent only** for fewer spoken interruptions or **Full** for more
-conversation. Reduced skips many replies from command. Urgent calls still
+**Settings → Audio → Radio chatter** defaults to **Full**. Choose
+**Reduced** or **Urgent only** for fewer spoken interruptions.
+Reduced skips many replies from command. Urgent calls still
 come through. The written log and interface sounds stay the same.
 
+Close in, you also hear the enemy: a shout that a man is down, that they are
+pinned, flanked or falling back. It carries only while one of your soldiers is
+within earshot of them.
+
 Open **Log** with **L**. Choose **All**, **Alerts** or **Losses**, then
-scroll or click the scrollbar. Click a row with a grid reference to visit
-that position. A spoken subtitle takes you to the speaker’s last report.
+scroll or click the scrollbar. Rows and cards name places by town, street or
+bearing, or by grid square where the words don't fit. Click a row with a place
+to visit it. A spoken subtitle takes you to the speaker’s last report.
 **Return** takes you to your original view and zoom.
 See [what the rival knows](#reports-and-decisions).
 
 ## Sight and fire
 
+Hedges and thorn bushes hide. From well away a man behind one is seen late
+or not at all, while whoever is right at the leaves looks out through them.
+They stop no bullet. Drive over a hedge or clear it and it hides nothing.
+A squad ordered to attack somebody behind leaves goes nearer until it has
+him in sight.
+
 ### Fire orders
 
-To cover a crossing, select Infantry or Gunners and click **Suppress** on the squad card.
-Click ground or a house the squad can see. They fire hard for eight seconds,
+To cover a crossing, select Infantry or Gunners, choose **Attack** (**F**)
+and click ground or a house the squad can see. They fire hard for eight seconds,
 then in steady bursts until you give a new order, **Hold fire** or
 **Fire at will**. Smoke in between doesn't stop them. At a house they work
 along the windows in front of them. A window on another side needs a squad
@@ -1382,10 +1502,10 @@ and can switch windows for an angle. Each shooter still needs ammunition,
 range and a clear shot. Select the AT team to see its launcher’s reach.
 Ordinary infantry need grenades to attack armour at 8–24 m.
 
-**Escorts only** means the launcher cannot engage the marked infantry.
-**No direct sighting reported** means nobody able to take the shot has
+**Only the riflemen can fire** means the launcher cannot engage the marked infantry.
+**Can't see the target** means nobody able to take the shot has
 reported seeing the target recently. Another squad may still see it.
-**Awaiting aim** means a shooter saw the target but hasn't reported
+**Taking aim** means a shooter saw the target but hasn't reported
 tracking it. **Tracking** means at least one shooter has picked that
 target. They may still be steadying their aim or reloading.
 
@@ -1426,6 +1546,9 @@ uses its own view. Cover can still hide enemies or block a shot on bright ground
 While an enemy is in sight, its marker follows it. When sight breaks,
 the marker returns to the last radio report and ages into a question mark.
 A red frame on a unit means contact.
+When a drone looks into a spot outdoors and sees nobody within 30 m, the old
+report there is dropped, so trucks and medics set off sooner. It cannot see
+whoever hides behind something.
 
 Select a team and open the district map with **M** to see its reach.
 
@@ -1433,13 +1556,17 @@ Select a team and open the district map with **M** to see its reach.
 - **Marksmen** have a dashed ring at 200 m. **AT teams** show a ring for the
   launcher they carry. A report can appear beyond the ring or behind cover.
 - **Drones** (**Survey crew** for the Rebels) survey a 144 m radius around
-  the aircraft. White dashes show the patrol route. **Find drone** centers
-  the view on the moving circle.
+  the aircraft. White dashes show the patrol route. Click the drone line on
+  the card, or press **J**, to go to the drone.
   Press **U** or choose **Patrol**. A marching crew stops and launches the
   drone when you give it a destination. Click the field or map
-  to fly a 42 m orbit around a point within 180 m of the crew. Choose **Hover**
+  to fly a 42 m orbit around that point. Past the 180 m radio range the crew
+  moves closer first, and the drone launches when it gets there. Choose **Hover**
   to hold the aircraft over its current position. You can redirect it in flight.
   Sight follows the aircraft as it travels. Moving the crew recalls it.
+  On patrol, **Drone view** on the card looks through its camera: the field
+  from above with what your side sees there. Scroll to zoom,
+  and press Escape or pan to come back.
   After a break, a dive or jamming it flies back to that point by itself,
   until the crew gets another order.
 
@@ -1571,7 +1698,7 @@ and the Rebels 25–775 m. Inside the red dashes a target is too close.
 Click a target out of range or too close and the team or vehicle moves first, then fires.
 The gold arc marks the outer limit. When that limit
 extends beyond every corner, the map says that everything outside the red
-ring is in range. **Pick target** accepts a
+ring is in range. **Shell** accepts a
 click on the field or map. Escape cancels picking. A gold line connects
 the team to its target. **Find target** centers the camera there. After
 the last shot the card counts down to impact. You can still find the
@@ -1707,8 +1834,8 @@ sounds into one stereo stream, measuring the combined peaks against a
 −6 dBFS ceiling instead of cutting off quieter sounds to make room.
 
 Each visible vehicle runs an engine loop with track clatter or tyre noise, whose pitch and
-level follow their speed. A tank or IFV watching for targets traverses its
-turret now and then. Engines recede with distance.
+level follow their speed. A tank or IFV turns its turret toward the enemy it
+watches for. Engines recede with distance.
 Buildings that fall rumble and burning wrecks crackle.
 
 Listen for a single key press when you send an order. A short rising pip
@@ -1838,6 +1965,10 @@ A squad that hears a running engine through a wall can report its rough
 position, and a guard may move to a window to look.
 A launcher team at a window beats a carrier it can see far more often than
 one standing in the street. A dead engine makes no sound.
+
+A moving enemy vehicle you have not made out still raises dust over walls and
+ridges. In daylight your squads call its direction, and the trail shows where
+it is. A light vehicle on a paved street raises too little to tell.
 
 Repeated heavy hits on the same piece of wall can open a firing lane.
 A round can still hit the far wall. Breaking a sill can cost the garrison
@@ -2044,10 +2175,11 @@ one injured crew member, starting with the driver. If everyone goes down
 while the hull survives, [another squad can take it over](#recover-vehicles).
 
 The unit card shows the last **reported** hull condition. Wrecks can block roads and delivery bays
-for up to 75 seconds. Drivers look for a detour, and construction can
+for up to 75 seconds. Drivers look for a detour, those on wheels set out
+round the wrecks their army has already seen, and construction can
 reclaim the ground earlier. A destroyed forward
 delivery truck loses its cargo and is replaced after 30 seconds when the
-yard is free. An automatic delivery of 120 stores to a forward base earns
+yard is free, or later while armour or an aircraft still covers its road. An automatic delivery of 120 stores to a forward base earns
 20 supplies. Partial loads earn proportionally less. Filling an empty
 720-store base this way earns 120 supplies. Extra trucks you order or
 assign carry stores without a supply payout. Trucks wait at the yard once their bases are stocked and linked.
@@ -2126,21 +2258,25 @@ category. **Settings → Controls → Change keys** lists every key.
 
 Choose **Easy**, **Regular** or **Veteran** under **Difficulty** in New battle.
 Your first battle defaults to **Regular**. The tutorial uses **Easy**.
+Under **Weather**, **Random** brings dust or fog to one battle in four,
+**Clear** to none, and **Dust** (Red Salt and Fallujah) or **Fog** (Foundry and
+Rimewater) to this one for certain. A dust wall is reported a minute before it
+arrives. Fog stands for four minutes before it lifts.
+
 Both sides get their first delivery after 15 seconds. Your next convoys start
 45 seconds apart. Upgrading a fleet shortens the gap for that side.
 
 | Difficulty | Enemy convoys start | Enemy rifle squads in Town Control | Enemy defenders in Holdout and Breakthrough |
 |---|---|---|---|
-| Easy | 145 seconds apart | One | One squad and 31% of the usual supplies |
-| Regular | 64 seconds apart | Two with two armies, otherwise one | One squad and 70% of the usual supplies |
-| Veteran | 45 seconds apart | Two | Two squads and full supplies |
+| Easy | 145 seconds apart | One | One squad |
+| Regular | 71 seconds apart | Two with two armies, otherwise one | One squad |
+| Veteran | 45 seconds apart | Two | Two squads |
 
-The enemy's convoys come at 31%, 70% or 100% of your rate. Neither side has a unit limit.
+The enemy's convoys come at 31%, 63% or 100% of your rate. Neither side has a unit limit.
 
-In Town Control and Conquest the enemy starts with full supplies on every level.
+The enemy starts with full supplies on every level.
 In Conquest it always starts with two rifle squads. A computer attacking in
 Breakthrough starts with one squad on Easy, two on Regular and three on Veteran.
-Its supply share includes the extra supplies for the attack.
 A computer defending in Breakthrough gets the AT team and reserve squad on Veteran.
 Difficulty leaves convoy loads, prices, weapons, sight and the enemy's
 response to reports unchanged.
@@ -2150,6 +2286,9 @@ response to reports unchanged.
 The local time beside the objective follows pause and match speed. Visibility and
 combat rules stay the same. Choose **Moonlight**, **Afternoon**, **Overcast**
 or **Golden hour** for a fixed look.
+A notice comes a minute before dusk and before dawn. While the dark shortens
+sight, an eye on a squad's tile and card marks night-vision goggles or thermal
+sights.
 
 - **Settings → Gameplay → Fog of war** is on by default. In solo play, turn it off
   at the title or during a match to see enemy units and bases live on the field and map.
@@ -2217,13 +2356,19 @@ as the guests. The lobby checks for an address every five seconds. If it
 changes, give guests joining directly the new address.
 
 Teammates share orders, supplies and personnel. Each player has a separate
-camera, selection and panels. The battle keeps running when anyone opens a
+camera, selection and panels. When a teammate orders a squad you share, their
+name stands on it for a few seconds. To show your side a place, press **Quote**
+with the pointer on the field or the small map, or choose **Point at a place**
+beside the clock and click. It stands there for a few seconds with your name.
+The battle keeps running when anyone opens a
 menu, switches apps or minimizes the game, including the host. Guests can
 leave or reconnect without stopping play. An agreed pause stays in effect.
 When you leave a local menu, field sounds resume at the current point
 in the battle. LAN battles start running even if you use **Start paused** in solo play.
 
-Press **Space** or **Pause** to propose a pause. Guests can also propose
+When all players are on one side, **Space** or **Pause** stops the battle for
+everyone at once, and the others read who paused. Where players fight each other it
+proposes a pause. Guests can also propose
 resuming with **Space** or changing speed with the clock controls, **[**,
 **]** or the **period key**. The host can resume or set the speed immediately.
 Changing speed while paused sets the speed for when play resumes.
@@ -2235,12 +2380,13 @@ All connected players vote together. If someone leaves or finishes reconnecting 
 a vote, start a fresh vote with the new group.
 
 If the last player on an army disconnects, AI takes command until a player returns.
-A disconnected guest can choose **Reconnect** to try the same host again or **Find other games** to return to the list. If the host
+A disconnected guest can choose **Reconnect** to try the same host again or **Find games** to return to the list. If the host
 leaves, the battle ends.
 
 ### Network details
 
-Allow Holdfast to use the local network. Connections use TCP port 47621.
+Allow Holdfast to use the local network. If a Mac finds no games, turn Holdfast on in
+**System Settings → Privacy & Security → Local Network**. Connections use TCP port 47621.
 Discovery uses UDP on the same port. Browser play is solo only.
 
 ## Controls
@@ -2249,9 +2395,10 @@ Left-click, right-click, drag, the wheel and **Space** are enough for a whole
 battle. Every order has a button, and its key stands on it. Point at the
 button to see what it does. The keys are for players who like them.
 
-These are the defaults on a US keyboard. The buttons show your own layout.
+These are the defaults on a US keyboard. The buttons show your own layout, or the US key where its letter cannot be drawn.
 To change a key, open **Settings → Controls → Change keys**, select a row and
-press the new one. If another order uses it, choose **Swap keys** or press
+press the new one. The number pad, **Insert**, **End**, **Page Up** and
+**Page Down** work too. If another order uses it, choose **Swap keys** or press
 **Esc** to cancel. **Reset keys** restores every default. Rows marked **None**
 have a button and no key until you give them one. On a Mac, Cmd means Command.
 **Num** means the numeric keypad.
@@ -2261,12 +2408,12 @@ have a button and no key until you give them one. On a Mac, Cmd means Command.
 | Click | Unit, its sign or its tile | Select it. Click it again to go there. |
 | Double-click | Field | Select the visible units of the same kind. |
 | Drag | Field | Select everybody inside the box. |
-| Right-click | Field or map | Give the order the pointer shows: go there, go inside, get in, dig, repair or attack. |
+| Right-click | Field or map | Give the order the pointer shows: go there, go inside, get in, dig, repair or attack. A small sign beside the pointer names it; a red one means it would do no good. |
 | Right-drag | Field | Choose which way they face when they arrive. With passengers aboard, drag from where they get out to where they walk. |
 | Hold right-click | Field | See what the selected units would see and reach from there. Let go to send them. |
 | Right-click | Unfinished choice | Take it back. |
 | Wheel | Camera | Zoom. |
-| Pointer at the edge of the screen | Camera | Move the view. Turn it off with **Settings → Controls → Move at the edge**. |
+| Pointer at the edge of the screen | Camera | Move the view. Turn it off with **Settings → Controls → Move at the edge**. In full screen on Windows the pointer stays on that screen during a battle; open the menu to reach another. |
 | Middle-drag | Camera | Drag the ground. |
 | Click / Drag | Small map | Look there, or move the view across the map. |
 | Drag the arrow on the small map | Camera | Turn the view. Click the arrow for north. |
@@ -2276,7 +2423,7 @@ have a button and no key until you give them one. On a Mac, Cmd means Command.
 | Click | House or construction site | See its state, repair, change or cancel it. |
 | Drag | Placing a building | Turn it. |
 | Drag / Click | Trench, wire or wall | Draw it, or click both ends. |
-| Space | Field | Pause or go on. In LAN, call a vote. The host can resume directly. |
+| Space | Field | Pause or go on. In LAN, players on one side pause at once; otherwise it calls a vote. The host can resume directly. |
 | Esc | Field | Take back the last step: the choice, the open panel, the selection. Then it opens the menu. |
 | WASD / Arrows | Camera | Move the view. While following infantry, the arrows switch soldiers. |
 | Shift | Camera | Hold to move the view faster with the keys. |
@@ -2285,9 +2432,11 @@ have a button and no key until you give them one. On a Mac, Cmd means Command.
 | H or Home / O | Camera | Go to your headquarters or to the next enemy base. |
 | J | Camera | Go to the selection. With nothing selected, show the way to the first objective. |
 | Backtick | Camera | Show the whole district, north up. |
+| ; | Camera | Go back to the view you left before jumping to your HQ, a waiting unit, a report or the map. **Back** beside the clock does the same. |
+| Quote | Field | In LAN, show your friends the place under the pointer. |
 | I | Selection | Follow it. Scroll in again after the stop to see through a soldier’s eyes. |
 | N | Field | Go to the last urgent report. **Return** brings you back. |
-| Comma | Field | Go to the next unit without orders, like the last tile in the army strip. |
+| Comma | Field | Go to the next waiting unit, like the last tile in the army strip: one without orders, one that is stuck, or one that stands with something to do right here. |
 | Tab | Field | Select mobile units without posted or reserved duties. |
 | 1-9 | Field | Select a group, or the unit with that number. Tap twice to go there. An open page’s cards take the numbers first. |
 | Ctrl+1-9 / Cmd+1-9 | Field | Save the selection as a group, like the **+** at the end of the army strip. An empty selection clears it. |
@@ -2299,6 +2448,7 @@ have a button and no key until you give them one. On a Mac, Cmd means Command.
 | P | Squad | Fast on or off. |
 | V | Selection | Change stance, unload the passengers or switch the floor of a house. |
 | U | One armed vehicle | Drive it yourself, or give it back. |
+| Double Right-click | Field or map | Infantry runs this one move. |
 | Shift+Right-click | Field | Infantry runs this one move. Vehicles reverse. A helicopter does it after the last flight, like **Next**. |
 | Ctrl | Field | Hold to see what could be seen from the pointer. |
 | Ctrl+Click / Cmd+Click | Field | Give a right-click order if enabled in Controls. |
@@ -2307,7 +2457,7 @@ have a button and no key until you give them one. On a Mac, Cmd means Command.
 | T | Field | Draw a trench. |
 | R | Placing a building | Turn it by 90 degrees. |
 | Shift+Wheel | Placing a building | Turn it in smaller steps. |
-| C / V | Placement preview | Hold **C** for the suggested place, or **V** to place it anywhere. While drawing, **C** pins a corner of a wall and **V** a bend in a trench. |
+| C / V | Placement preview | Hold **C** for the suggested place, or **V** to place it anywhere. While drawing, **C** pins a corner of a wall or a bend in a trench. |
 | Shift | Placing work | Place the next one after this. |
 | Backspace / Right-click | Drawing a line | Take back the last point. |
 | Delete / Backspace | Outside placement | Cancel unfinished work under the pointer. |
@@ -2332,8 +2482,8 @@ have a button and no key until you give them one. On a Mac, Cmd means Command.
 
 - **The field is still.** Close the guide or menu. Check the pause indicator and press **Space** to resume. Changing speed alone keeps the game paused.
 - **A number picks the wrong thing.** Close the order tabs with **Esc**. Saved groups come before roster units. To clear a group, press **Ctrl** or **Cmd** and its number with nothing selected.
-- **R turns a building.** Press **Esc** to leave placement, then **R** to recruit.
-- **I can't add a supply truck.** Choose **Resume road** if the route is paused. Check the supplying FOB’s queue, supplies and people. [See truck orders](#supply).
+- **R turns a building.** Press **Esc** to leave placement, then **B** to recruit.
+- **I can't add a supply truck.** Check the supplying FOB’s queue, supplies and people. [See truck orders](#supply).
 - **A squad won't arrive.** Check free people, supplies and the order queue. Let the clock run and keep the base exit clear.
 - **The interface disappeared.** Move the mouse and click the eye at the top left, or press **F2**. **Hide interface** in the pause menu does the same as F2. If only **Units** is missing, turn on **Settings → Interface → Unit roster**.
 - **The host is missing.** Check the version and local network access on every computer. Enter the address shown on the host's screen and choose **Join**.

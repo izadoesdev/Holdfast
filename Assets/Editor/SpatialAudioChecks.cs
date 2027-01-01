@@ -95,6 +95,76 @@ namespace Siltline.Editor
             }
         }
 
+        // A new audio device may run at another rate: the voices stay at their pitch, and the alerts' clock runs on.
+        static void DeviceChange()
+        {
+            var host=new GameObject("Device change");
+            var clip=AudioClip.Create("Device check",44100,1,44100,false);
+            try
+            {
+                var tone=new float[clip.samples];
+                for (int i=0;i<tone.Length;i++) tone[i]=.3f*Mathf.Sin(2*Mathf.PI*500*i/clip.frequency);
+                Require(clip.SetData(tone,0),"audio fixture");
+                var bus=host.AddComponent<BattleBus>();
+                bus.Configure(48000,1024);
+                var voice=bus.Create();
+                bus.StartVoice(voice,new BattleBus.Sound(clip),0,0,true);
+                voice.Gain=.5f;
+                var block=new float[2048];
+                foreach (int rate in new[]{48000,44100,96000})
+                {
+                    bus.Configure(rate,1024);
+                    int rises=0, blocks=rate/1024;
+                    float before=0;
+                    for (int n=0;n<blocks;n++)
+                    {
+                        bus.Mix(block,2);
+                        for (int i=0;i<block.Length;i+=2)
+                        {
+                            if (before<0 && block[i]>=0) rises++;
+                            before=block[i];
+                        }
+                    }
+                    Require(voice.Playing && Mathf.Abs(rises-500f*blocks*1024/rate)<5,
+                        $"a loop lost its voice or its pitch at {rate} Hz: {rises} cycles");
+                }
+                double epoch=100, last=100;
+                float At(double time) => FieldAudio.Onward(time,ref epoch,ref last);
+                Require(At(160)==60 && At(.02)==60 && At(5.02)==65,"the alerts' clock ran backwards with a new device");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(host);
+                UnityEngine.Object.DestroyImmediate(clip);
+            }
+        }
+
+        // A bass-heavy engine loop keeps its level and loses no more than a quarter of itself on a laptop. A loop
+        // that already carries keeps every sample.
+        public static void SmallSpeakers()
+        {
+            const int rate=22050;
+            var idle=new float[rate];
+            var bright=new float[rate];
+            for (int i=0;i<rate;i++)
+            {
+                float t=i/(float)rate;
+                idle[i]=.2f*Mathf.Sin(2*Mathf.PI*60*t)+.02f*Mathf.Sin(2*Mathf.PI*900*t);
+                bright[i]=.02f*Mathf.Sin(2*Mathf.PI*60*t)+.2f*Mathf.Sin(2*Mathf.PI*900*t);
+            }
+            double Level(float[] x) => Math.Sqrt(x.Sum(v=>(double)v*v)/x.Length);
+            double was=Level(idle);
+            float lost=BattleBus.Sound.Lost(idle,rate);
+            var kept=(float[])bright.Clone();
+            BattleBus.Sound.ForSmallSpeakers(idle,rate);
+            BattleBus.Sound.ForSmallSpeakers(bright,rate);
+            float now=BattleBus.Sound.Lost(idle,rate);
+            Require(lost>15 && now<=BattleBus.Sound.SpeakerLoss && now>BattleBus.Sound.SpeakerLoss-.5f,
+                $"an idling engine lost {lost:F1} dB on a small speaker and {now:F1} after");
+            Require(Math.Abs(Level(idle)/was-1)<.001f,"the lifted loop changed its level");
+            Require(bright.SequenceEqual(kept),"a loop that already carries was changed");
+        }
+
         // Drive the real bus one block at a time without starting an AudioSource.
         // A stopped loop can be reused before the mixer has seen its first start.
         static void VoiceCommands(BattleBus.Sound take,BattleBus.Sound loop)
@@ -672,6 +742,8 @@ namespace Siltline.Editor
                 Require(Dispatch(DeskUpdate.UnderFire,offscreen)?.name=="RadioManDown" && radio.panStereo<0 && radio.pitch==1,
                     "lesser update blocked a casualty or used the wrong side");
                 Require(!Dispatch(DeskUpdate.ManDown,offscreen),"a second casualty repeated the warning");
+                Require(Dispatch(DeskUpdate.UnderFire,offscreen+CommandPost.FightReach)?.name=="RadioUnderFire",
+                    "another fight was hushed by this one");
                 game.OwnDesk.LogAt(game.Ticks,DeskUpdate.SiteLost,"Lost",true,rig.SoundFocus);
                 Require(Dispatch(DeskUpdate.SiteOverrun,offscreen)?.name=="RadioTownLost" && radio.pitch>1,
                     "a lost site did not break through the casualty warning");
@@ -2177,6 +2249,8 @@ namespace Siltline.Editor
             Blades();
             QuietDetail();
             MonoPan();
+            DeviceChange();
+            SmallSpeakers();
             Reports();
             ListenerResume();
             BrokenCover();

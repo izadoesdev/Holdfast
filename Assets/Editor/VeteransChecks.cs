@@ -37,16 +37,29 @@ namespace Siltline.Editor
                 truck,null,false,shooter:friend);
             Require(truck.Crew.Disabled && events.Count(e=>e.Victim.Key==truck.Key)==1 &&
                 events[^1].Seat==0 && events[^1].Actor.Key==friend.Key,"Cab hits counted a disabled truck as destroyed");
+            // The debrief reads where both stood from the traces the ticks leave.
+            // Without a turn that would let them shoot each other first.
+            for (int i=0;i<Skirmish.TraceTicks;i++) { ++game.Ticks; game.History.Step(); }
             var shell=new Shot(tank.Position.World(2),cab,1,0,true,true,Weapon.Cannon,Strike.Armor);
             game.Impact(shell,truck,null,false,shooter:tank);
             game.Impact(shell,truck,null,false,shooter:tank);
             var wreck=events.Single(e=>e.Kind==BattleOutcome.VehicleDestroyed && e.Victim.Key==truck.Key);
             Require(wreck.Actor.Key==tank.Key && wreck.Weapon==Weapon.Cannon && wreck.CrewWounds==1,"Lost the gun crew or prior cab wound");
+            // The disabled truck counts as lost once its loss is on the books.
+            game.Desk(-1).Units[truck.Team.Id].LostAt=game.Ticks;
             game.DeclareWinner(1);
             var report=new BattleReport(game);
             Require(report.Hits.Any(h=>h.On==(1,line.Id)) && report.Hits.All(h=>h.On!=(1,line.Id) || h.Tick!=death.Tick),
                 "The report shows a man hit again as he bleeds to death");
+            Require(report.Fallen.Length==events.Count(e=>e.Kind==BattleOutcome.Killed && e.Victim.Side==1) &&
+                report.Fallen.Count(f=>f.entry.Victim.Key==death.Victim.Key && f.entry.Actor.Key==friend.Key && f.cause.StartsWith("Own "))==1,
+                "The report doesn't list every man of ours who fell, once");
             var ours=report.Armies[0];
+            Require(report.Fight is { } fight && fight.dearest.Victim.Key==truck.Key && report.TurnId==BattleReport.ByFight,
+                "The battle without points didn't turn on the dearest loss of the army that lost");
+            string truckLost=report.Marks.Single(m=>m.lost && m.side==-1 && m.name==truck.Team.Call).cause;
+            Require(truckLost.Contains(" from the south, 60 m") && !truckLost.Contains("your map"),
+                "The loss doesn't say where the round came from: "+truckLost);
             Require(ours.Vehicle?.Actor.Key==tank.Key && ours.Vehicle.Destroyed==1 && ours.Soldier?.Actor.Key!=friend.Key,
                 "Credited a friendly death or a cab hit in the report");
         }
@@ -92,7 +105,11 @@ namespace Siltline.Editor
         static void LastChance(bool late)
         {
             var map=new Battlefield(CheckTerrain.Flat());
-            var team=new Section(0,1,Role.Line,"Watch",map.Size.Center,-1,map,0);
+            // The time left is that of a wound he can't stop himself.
+            Section team;
+            int seed=0;
+            do team=new Section(0,1,Profile.Roster[(int)Role.Line],"Watch",map.Size.Center,-1,map,0,matchSeed:seed++);
+            while (Laws.WoundSite(unchecked((int)team.Luck),1)!=Laws.Wound.Junction);
             var p=team.Leader;
             var buddy=team.People[1];
             buddy.Position=p.Position+Vector2.right*1.25f;
@@ -163,6 +180,14 @@ namespace Siltline.Editor
             Require(p.Health==Condition.Injured && p.Aid>0 && !p.Kit.Spent,"Self care ended early");
             p.Step(map,ticks);
             Require(p.Health==Condition.Fit && p.Kit.Spent,"A walking casualty did not use his dressing");
+
+            // Hit in an arm or a leg with no gun to crawl from, he stops the bleeding himself and lies until somebody comes.
+            var down=team.People.First(x=>x!=p && Laws.WoundSite(unchecked((int)team.Luck)+x.Slot,1)!=Laws.Wound.Junction);
+            down.ResolveInjury(map,true,1,0);
+            int tied=Mathf.CeilToInt((Laws.RefreshSeconds+Laws.AidSeconds(down.WoundSite,Condition.Unable,false,true))/Skirmish.Step)+1;
+            for (int tick=1;tick<=down.AidDeadline+tied;tick++) down.Step(map,tick);
+            Require(down.Health==Condition.Unable && !down.BleedingAt(down.AidDeadline+tied) && down.Bleeding<=tied,
+                $"A man left alone with a {down.WoundSite} wound: {down.Health} after losing {down.Bleeding} of {down.AidDeadline} ticks");
         }
 
         static void BledOut()
@@ -175,7 +200,8 @@ namespace Siltline.Editor
                 gunner.Team.HoldFire=true;
                 var squad=game.StageCheck(1,Role.Line,at);
                 var round=new HitSource(gunner,Weapon.Machinegun,default,default);
-                foreach (var p in squad.People) p.ResolveInjury(game.Map,true,atOnce?0:1,game.Ticks,source:round);
+                // A limb a man stops bleeding himself, so those who bleed to death are hit where he can't.
+                foreach (var p in squad.People) p.ResolveInjury(game.Map,true,atOnce || Laws.WoundSite(unchecked((int)p.Team.Luck)+p.Slot,1)!=Laws.Wound.Junction?0:1,game.Ticks,source:round);
                 Dispatch Report() => game.OwnDesk.Log.FirstOrDefault(d=>d.Kind==DeskUpdate.SquadLost && d.Unit==squad.Id);
                 int end=game.Ticks+squad.People.Max(p=>p.AidDeadline)+600;
                 while (game.Ticks<end && Report().Cause==null) game.Tick();
@@ -213,6 +239,17 @@ namespace Siltline.Editor
             var armies=new BattleReport(game).Armies;
             Require(armies[0].Soldier?.Actor.Key==medic.Key && armies[0].Soldier.Saved==2 && armies[0].Vehicle==null &&
                 armies[1].Soldier==null,"The report split a medic, invented a crew or a deed for the other army");
+
+            // A mate without a bag saves him too, and the desk hears that he will live.
+            game=CheckTerrain.Flat().Duel();
+            var mates=game.StageCheck(1,Role.Line,at);
+            var hurt=mates.People[2];
+            game.AdvanceTicks(Production.TicksPerSecond*5);
+            hurt.Wound(true,game.Ticks);
+            Require(game.AdvanceUntil(CheckLuck.CareTicks(hurt,false)+600,()=>hurt.Health==Condition.Injured) &&
+                game.BattleEvents.Count(e=>e.Kind==BattleOutcome.Saved && e.Victim.Key==hurt.Key && e.Actor.Unit==mates.Id)==1,
+                "A mate's dressing saved nobody");
+            Require(game.AdvanceUntil(400,()=>game.OwnDesk.Log.Any(d=>d.Text.EndsWith(" will live"))),"Nobody told the desk he will live");
 
             game=CheckTerrain.Flat().Duel();
             var truck=game.StageCheck(1,Role.Ambulance,at+Vector2.up*200);

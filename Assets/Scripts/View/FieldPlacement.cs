@@ -9,10 +9,14 @@ namespace Siltline
 
         Rect TagBox(string text,Vector2 position,Letters size,Rect area,string key=null)
         {
-            float tall=Tall(size);
-            float width=Mathf.Min(area.width-12,Mathf.Ceil(Length(text,size)+KeySpace(key))+18);
+            float tall=Tall(size), keys=KeySpace(key);
+            float width=Mathf.Min(area.width-12,Mathf.Ceil(Length(text,size)+keys)+18);
             float x=Mathf.Clamp(position.x,area.xMin+width*.5f+6,area.xMax-width*.5f-6);
-            return new Rect(x-width*.5f,position.y-tall*.82f,width,tall*1.66f);
+            // Too long for one line: it wraps, so the instruction at its end is still read.
+            float more=Length(text,size)+keys>width-18 ? WrappedCopy(text,width-18-keys,size:size,parts:true)-LinePitch(size) : 0;
+            // The added lines grow away from the pointer and up from the foot of the screen.
+            float y=position.y-tall*.82f-(position.y>mouse.y && position.y<h*.5f ? 0 : more);
+            return new Rect(x-width*.5f,y,width,tall*1.66f+more);
         }
 
         void Tag(string text,Vector2 position,Color32 color,Letters size,bool hover=false,Rect? bounds=null,string key=null)
@@ -48,16 +52,21 @@ namespace Siltline
             Debug.Assert(!fieldTip || r.y>=0 && r.yMax<=h,"Field tooltip crosses the screen edge");
             Debug.Assert(!mapTip || r.y>=chart.y && r.yMax<=chart.yMax,"Map tooltip overlaps the controls");
             Plate(r,play.Modal?desk:smoke,rim);
-            KeyCaption(new Rect(r.x+9,r.y,width-18,r.height),text,key,size,color);
+            float tall=Tall(size);
+            if (r.height<=tall*1.66f+.5f) { KeyCaption(new Rect(r.x+9,r.y,width-18,r.height),text,key,size,color); return; }
+            WrappedCopy(text,width-18-KeySpace(key),r.x+9,r.y+tall*.83f-LinePitch(size)*.5f,color,size,parts:true);
+            if (key!=null) KeyLabel(key,r.xMax-9,r.y+tall*.83f);
         }
 
         bool FitTip(ref Rect r,Rect area,float ceiling,float floor)
         {
             // Keep a long hint in its lane, trying both sides of the pointer at each height.
+            // A tall one stands off further, so it never lies under the pointer.
+            float reach=Mathf.Max(38,r.height*.5f+22);
             for (int i=0;i<12;i++)
             {
                 var next=r;
-                next.y=mouse.y+(i%2==0?1:-1)*(38+30*((i+1)/2))-r.height*.5f;
+                next.y=mouse.y+(i%2==0?1:-1)*(reach+30*((i+1)/2))-r.height*.5f;
                 if (next.y<ceiling || next.yMax>floor) continue;
                 for (int side=0;side<3;side++)
                 {
@@ -91,7 +100,12 @@ namespace Siltline
 
         // Messages sit centred over the field, above the unit card.
         Vector2 ToastAt => new((w-Side)*.5f,card.width>0?card.y-26:h-40);
-        void Toast(string text,string key=null) => Tag(text,ToastAt,paper,Letters.Body,bounds:FeedbackArea,key:key);
+        void Toast(string text,string key=null)
+        {
+            Tag(text,ToastAt,paper,Letters.Head,bounds:FeedbackArea,key:key);
+            // A hint drawn after it keeps clear.
+            reserved.Add(TagBox(text,ToastAt,Letters.Head,FeedbackArea,key));
+        }
 
         // Only the idle drawer has no target. Once a drag starts the order
         // belongs to its starting point, including a rejected house.
@@ -161,17 +175,20 @@ namespace Siltline
                 if (plan.Type!=Works.Trench)
                 {
                     if (play.Linking)
-                        return (play.Dragging ? "Release to build" : "Click to finish",undo);
+                        return (play.Dragging ? "Release to build" : "Click to finish",
+                            play.Dragging ? undo : Join(Shortcut(Action.FitNearby)," pins a corner  ·  ",undo));
                     return (play.Dragging ? "Release to build" : "Drag or click both ends",stop);
                 }
-                if (play.Sappers!=null)
+                var bend=play.Linking && !play.Dragging && play.Shape==TrenchShape.Drawn ?
+                    Join(Shortcut(Action.FitNearby)," pins a bend  ·  ",undo) : null;
+                if (play.Sappers!=null && bend==null)
                     return (play.Dragging ? "Release to dig by hand" : "Drag a trench or click both ends",
                         "Every healthy soldier digs a piece of it");
                 string action=play.DiggingIn ? "Click to dig in or drag a trench" : play.Linking ? "Click to finish or drag from here" :
                     "Drag a trench or click both ends";
                 if (play.Dragging)
                     return (length>0 ? "Release to dig" : action,stop);
-                if (play.Linking) return (action,undo);
+                if (play.Linking) return (action,bend ?? undo);
                 return (action,"It can join a trench, an outpost or a forward base");
             }
 
@@ -233,7 +250,7 @@ namespace Siltline
                 order=target;
                 revision=now;
                 accepted=house==null ? game.PlacesAt(group,at,People,Threats,heading) :
-                    game.PlacesIn(group,house,People,Threats);
+                    game.PlacesIn(group,house,People,Threats,heading);
                 Debug.Assert(accepted || People.Count==0 && Threats.Count==0);
                 return accepted;
             }
@@ -299,7 +316,7 @@ namespace Siltline
 
             // The right press fixes the destination. Movement after that
             // changes the formation's bearing, never the point under the press.
-            var house=play.Aiming ? null : play.HoveredStructure;
+            var house=play.Aiming ? play.HeldHouse : play.HoveredStructure;
             if (MoveSignCount>0 || house==null && play.Selection.Count>1) return;
             var point=play.Aiming ? play.AimPoint : play.WorldMouse;
             var heading=play.Aiming ? play.AimHeading : Vector2.zero;
@@ -319,9 +336,10 @@ namespace Siltline
                 if (!g.Stats.Human || !OnMap(g) || !Game.CanOrder(g)) return;
                 if (used==movePlaces.Count) movePlaces.Add(new SquadPlaces());
                 var proposed=movePlaces[used++];
-                if (proposed.Read(Game,g,destination?.Center ?? point,heading,destination,ref placesFrame))
+                if (proposed.Read(Game,g,destination?.Center ?? point,play.Aiming || destination==null ? heading : default,destination,ref placesFrame))
                     PreviewPeople(g,proposed.People,proposed.Threats,destination,false);
             }
+            if (house==null) OpenSides();
             // A bare patch offers no cover to compare. Keep the full formation on
             // a right press, in a house or when the first shield appears.
             if (!play.Aiming && house==null && !moveFeet.Exists(f=>f.spot.Shields!=0 || f.spot.CoverFront!=default)) return;
@@ -373,6 +391,48 @@ namespace Siltline
             Plate(tag,smoke,rim);
             Sign(Hauled(g,slot)?"litter":"wounded",p,Signs.Small,white);
             Stroke(p+new Vector2(-10,10),p+new Vector2(10,10),2,white);
+        }
+
+        // Reported soldiers the places shown get round, each with the middle of those places. Asked again when a place or a report
+        // changes.
+        readonly List<(Vector2 foe,Vector2 from)> openSides=new(8);
+        int openAsked;
+
+        void OpenSides()
+        {
+            if (moveFeet.Count==0) return;
+            var key=new System.HashCode();
+            var middle=Vector2.zero;
+            foreach (var foot in moveFeet) { key.Add(foot.spot.At); middle+=foot.spot.At; }
+            foreach (var seen in play.Picture.Values) { key.Add(seen.Key); key.Add(seen.Position); }
+            int asked=key.ToHashCode();
+            if (asked!=openAsked)
+            {
+                openAsked=asked;
+                middle/=moveFeet.Count;
+                openSides.Clear();
+                foreach (var seen in play.Picture.Values)
+                    foreach (var foot in moveFeet)
+                        if (Game.GetsRound(seen,foot.spot.At,Person.RifleRange,Game.Viewer))
+                        {
+                            openSides.Add((seen.Position,middle));
+                            break;
+                        }
+            }
+            // An arrowhead at the man, from the side where he has nothing in front of him.
+            foreach (var (foe,from) in openSides)
+            {
+                var p=MoveScreen(foe);
+                var way=(MoveScreen(Vector2.MoveTowards(foe,from,5))-p).normalized;
+                var tip=p+way*(MarkSize*.5f+1);
+                var side=Vector2.Perpendicular(way)*7;
+                var back=tip+way*8;
+                if (!OnField(tip) || !OnField(back)) continue;
+                Stroke(tip,back+side,6,ink);
+                Stroke(tip,back-side,6,ink);
+                Stroke(tip,back+side,3.2f,friendlyMark);
+                Stroke(tip,back-side,3.2f,friendlyMark);
+            }
         }
 
         // Stems go down first so they never cross a man's mark.
@@ -606,6 +666,8 @@ namespace Siltline
                         Trace(door,end,Fade(friendlyMark,.7f),1.15f);
                     start=MoveScreen(stop.Point);
                 }
+                // The first of the selection shows the road itself once that is known.
+                if (!play.Minimal && wayIn is { Seconds:>=0, House:null } way && way.Unit==move.Unit) continue;
                 if (OnField(start) && SpanIn(FieldArea,start,mark.Foot,out var a,out var b))
                     Trace(a,b,Fade(white,.58f),1.15f);
             }
@@ -652,7 +714,11 @@ namespace Siltline
                 if ((end-mark.Foot).sqrMagnitude>10*10 && SpanIn(FieldArea,mark.Foot,end,out var a,out var b))
                     Trace(a,b,mark.Blocked ? white : friendlyMark,1.25f);
             }
-            if (close) DrawFeet();
+            if (close)
+            {
+                DrawFeet();
+                OpenSides();
+            }
             // An entirely unavailable selection may have no facing.
             if (front!=default && MoveBox(center+front*(reach+47),60,60) is { width: >0 } arrow)
             {
@@ -865,7 +931,7 @@ namespace Siltline
 
             if (!play.BuildPending)
             {
-                if (play.Diggers==null && play.Craft==null) Key("regroup","Repeat",Action.RepeatBuild,"Build more than one",play.RepeatBuild);
+                if (play.Craft==null) Key("regroup","Repeat",Action.RepeatBuild,"Build more than one",play.RepeatBuild);
                 if (play.Construction==Works.Trench)
                 {
                     if (play.Sappers!=null) Key("dig","Dig in",Action.DigIn,"A click digs them in right there",play.DiggingIn);
@@ -1245,9 +1311,9 @@ namespace Siltline
                 {
                     var team=Game.Sections(Game.Viewer)[play.First.Id];
                     var point=play.MissionPoint;
-                    var error=Game.PatrolError(play.First,point);
+                    var error=play.PatrolError(point);
                     tint=error!=null ? enemyMark : paper;
-                    var order=error ?? "Click to circle here";
+                    var order=error ?? (Game.BeyondRadio(play.First,point) ? "The crew moves closer first · Click to circle here" : "Click to circle here");
                     reach=Join(Metres(Vector2.Distance(team.Position,point))," · ",order);
                 }
                 else if (hit)

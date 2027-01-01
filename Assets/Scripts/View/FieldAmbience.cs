@@ -6,13 +6,14 @@ namespace Siltline
     internal sealed class FieldAmbience
     {
         internal enum Sound { Clearing, Song, Feed, Iris }
-        const float TrillStart=.49f;
+        const float TrillStart=.49f, IrisSeconds=.16f;
         readonly FieldVoice clearing, song, feed;
         readonly FieldVoice breeze, power, activity, habitat, village;
-        readonly AudioClip birds, crows=Clip("Crows"), leaves=Clip("Leaves"), pines=Clip("Pines"), crickets=Clip("Night"),
+        AudioClip birds;
+        readonly AudioClip crows=Clip("Crows"), leaves=Clip("Leaves"), pines=Clip("Pines"), crickets=Clip("Night"),
             fly=Clip("Buzz"), hen=Clip("Hen"), alarm=Clip("Alarm"), canvas=Clip("Canvas"),
             work=Clip("Work"), murmur=Clip("Murmur");
-        internal readonly AudioClip Iris;
+        internal AudioClip Iris { get; private set; }
         static AudioClip Clip(string name) => Resources.Load<AudioClip>("Field/Quiet/"+name);
         Vector3 villageAt;
         float nextVillage, nextWork=1.7f;
@@ -57,8 +58,26 @@ namespace Siltline
             breeze.Source.loop=power.Source.loop=true;
             breeze.Source.clip=Resources.Load<AudioClip>("Field/ValleyWind");
             power.Source.clip=Clip("Generator");
-            Iris=Synthesize(Sound.Iris,.16f);
+            Iris=Synthesize(Sound.Iris,IrisSeconds);
             Foley=new FieldFoley(owner,Ear);
+            AudioSettings.OnAudioConfigurationChanged+=Remake;
+        }
+
+        // A new audio device throws away every clip made in code. The loops among them
+        // start again by themselves the next frame they are wanted.
+        void Remake(bool deviceChanged)
+        {
+            bool birdsong=song.Source.clip==birds;
+            Object.Destroy(clearing.Source.clip);
+            Object.Destroy(birds);
+            Object.Destroy(feed.Source.clip);
+            Object.Destroy(Iris);
+            clearing.Source.clip=Synthesize(Sound.Clearing,1);
+            birds=Synthesize(Sound.Song,1);
+            if (birdsong) song.Source.clip=birds;
+            feed.Source.clip=Synthesize(Sound.Feed,4);
+            Iris=Synthesize(Sound.Iris,IrisSeconds);
+            Foley.Remake();
         }
 
         static bool Loop(Sound kind) => kind==Sound.Feed;
@@ -225,7 +244,7 @@ namespace Siltline
         {
             bool title=panel is Panel.Main or Panel.Loading;
             if (title || panel==Panel.Report && AudioListener.pause) Ear.Listening.Rest(FilmTime.Step);
-            bool field=panel==Panel.Field && game!=null && !Ear.Silent && !AudioListener.pause;
+            bool field=panel==Panel.Field && game!=null && !AudioListener.pause;
             float volume=muted || FieldAudio.MasterVolume<=0 ? 0 : FieldAudio.EffectsVolume;
             float dt=FilmTime.Step;
             var home=field ? game.Own : null;
@@ -383,7 +402,15 @@ namespace Siltline
                 clearingIndex=heard-1;
             }
             wind=0;
-            if (quiet || Ear.Silent) return;
+            if (quiet) return;
+            float gust=Landscape.Gust(phase,at.x,at.y);
+            if (Ear.Silent)
+            {
+                // From this high the valley wind is all that is left, with nothing in its way.
+                breezePath=new FieldAcoustics.Path { Gain=1, Cutoff=22000 };
+                wind=WindLevel(Ear.Firing,gust,near,span,breezePath.Gain);
+                return;
+            }
             if (clearingIndex>=0)
             {
                 var prop=map.Cleared[clearingIndex].prop;
@@ -391,7 +418,6 @@ namespace Siltline
                 clearing.Source.pitch=Battlefield.Tree(prop.model) ? .8f : 1.24f;
             }
             // The breeze arrives from up-valley, opposite the lean in Landscape.
-            float gust=Landscape.Gust(phase,at.x,at.y);
             var upstream=at-new Vector2(11,3.96f);
             if (entering || Ear.PathsChanged)
                 breezePath=Ear.Trace(upstream.World(map.Elevation(upstream)+1.6f));
@@ -431,6 +457,7 @@ namespace Siltline
 
         public void Dispose()
         {
+            AudioSettings.OnAudioConfigurationChanged-=Remake;
             Foley.Dispose();
             Object.Destroy(clearing.Source.clip);
             Object.Destroy(birds);

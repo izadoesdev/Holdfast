@@ -92,8 +92,12 @@ namespace Siltline
                 Changed(Stake.Exit,b,owner,EastGate.BlockCenter(b));
                 string exit=EastGate.Name+" / "+EastGate.BlockName(b);
                 foreach (var force in sides)
+                {
                     Desk(force.Side).LogAt(Ticks,owner==0 ? DeskUpdate.Neutral : DeskUpdate.Taken,
-                        owner==0 ? exit+" neutralized" : exit+" held by "+Rules.AllianceName(owner),true,EastGate.BlockCenter(b));
+                        owner==0 ? exit+" neutralized" : exit+" held by "+Rules.AllianceName(owner),true,EastGate.BlockCenter(b),
+                        subject:owner==0 ? null : EastGate.BlockName(b));
+                    if (owner!=0) Desk(force.Side).Reported?.Invoke(force.Alliance==owner ? DeskUpdate.TownTaken : DeskUpdate.TownLost,EastGate.BlockCenter(b));
+                }
             }
             if (EastGate.ExitHeld(1) && RouteOpen) return Ending.ThornTaken;
             return Ticks>=Rules.Deadline ? Ending.Expired : Ending.None;
@@ -108,7 +112,8 @@ namespace Siltline
             bool crossing=own.Side==1;
             // Respond to a publicly claimed route. Without one the central road is shortest.
             var town=route[1];
-            int block=crossing ? 3 : 1;
+            // The defender draws its corner of that town for the battle, so nobody knows it from the last one.
+            int block=crossing ? 3 : (int)(luck%(uint)Town.BlockCount);
             for (int i=0;i<route.Count-1;i++)
             {
                 var known=route[i].Reported(own.Side,now);

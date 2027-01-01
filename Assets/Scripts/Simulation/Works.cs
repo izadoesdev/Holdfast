@@ -34,7 +34,7 @@ namespace Siltline
         internal float Way { get; private set; }
         internal float Driver { get; private set; }=1;
         internal Builders ByHand { get; private set; }
-        // Anybody on foot can lay bags and wire. Steel takes engineers, and what has earth in it the excavator.
+        // Anybody on foot can dig and can lay bags and wire. Steel takes engineers, and the other buildings the excavator.
         internal bool CanLead(Role role) => Profile.Roster[(int)role] is var lead && (lead.Excavates || ByHand switch
         {
             Builders.Anybody=>lead.Human,
@@ -74,7 +74,7 @@ namespace Siltline
         public bool ProvidesCare => TakesPatients || Ring;
         // A squad holds it from posts of its own: a gun behind a slit, or a ring of trench.
         public bool Garrison => Gun || Ring;
-        internal bool Removable => Garrison || Type==Works.Depot;
+        internal bool Removable => Garrison || Support && !Pad;
         internal bool Gun { get; private set; }
         internal bool Ring { get; private set; }
         // Its outline on the ground: the ring of a post, or the four corners of its plot.
@@ -168,7 +168,7 @@ namespace Siltline
         // bags and its front as many as any wall of that length, the bunkhouse's floor six slabs.
         public static readonly Blueprint[] Catalog =
         {
-            new(Works.Trench,"Trench","Drag a line. The selected squad or your excavator digs it. It costs nothing.")
+            new(Works.Trench,"Trench","Drag a line. The selected squad or your digger digs it. It costs nothing.")
                 { Model="Cut", Line=true, Width=3.3f, Earth=Battlefield.TrenchEarth, Icon="trench", Picture=24, Insignia=41, ByHand=Builders.Anybody, Labour=Labour.Dig },
             new(Works.ForwardBase,"Forward base","New units can start here instead of at HQ. Trucks supply it, and your radio reaches farther.")
                 { Model="Command", Cost=291+(int)FrontRun*WallPrice, Staff=4, Width=12, Depth=10, StockGoal=720, Icon="hq", Picture=25, Insignia=10,
@@ -180,8 +180,8 @@ namespace Siltline
                   ManHours=30.7f*Laws.TentHours+Laws.StoveHours+Laws.LampHours+Laws.GeneratorHours+Laws.LiftHours },
             new(Works.Fortify,"Fortify","Reinforce a building with sandbags.")
                 { Model="Frame", Placeable=false, Cost=Structure.Price, Icon="hammer", Picture=27, Insignia=3, ByHand=Builders.Anybody, Labour=Labour.Bags },
-            new(Works.Bunker,"Bunker","Room for five under a roof. The gun can't turn as far as in an open nest.")
-                { Gun=true, Roofed=true, Muzzle=new(1.84f,.78f), Height=1.9f, Floor=-1, UpgradeOf=Works.MGNest, Cost=140, Width=5, Depth=4, Icon="bunker", Picture=31, Insignia=36, Earth=5.7f, ManHours=24 },
+            new(Works.Bunker,"Bunker","Room for five under a roof. The gun can't turn as far as in an open nest. A squad can build it.")
+                { Gun=true, Roofed=true, Muzzle=new(1.84f,.78f), Height=1.9f, Floor=-1, UpgradeOf=Works.MGNest, Cost=140, Width=5, Depth=4, Icon="bunker", Picture=31, Insignia=36, Earth=5.7f, ManHours=24, ByHand=Builders.Anybody },
             new(Works.MGNest,"MG nest","Room for three, with a machine gun that covers a wide area. A squad can build it.")
                 { Gun=true, Muzzle=new(1.85f,1.295f), Height=1.6f, Cost=80, Width=3.5f, Depth=3.5f, Icon="nest", Picture=32, Insignia=37,
                   ManHours=224/Laws.BagRate, ByHand=Builders.Anybody, Labour=Labour.Bags },
@@ -200,11 +200,11 @@ namespace Siltline
             new(Works.Bunkhouse,"Bunkhouse","More recruits with every truck. Squads get replacements here.")
                 { Cost=120, Staff=2, Width=9, Depth=6, Beds=8, Icon="bunk", Picture=38, Insignia=8, Support=true,
                   ManHours=46*Laws.HutHours+6*Laws.LiftHours },
-            new(Works.Outpost,"Outpost","A round trench for twelve, with first aid and ammunition. You send the soldiers yourself.")
+            new(Works.Outpost,"Outpost","A round trench for twelve, with first aid and ammunition. A squad can dig it. You send the soldiers yourself.")
                 { Cost=135, Width=11, Depth=11, StockGoal=240, Icon="post", Picture=31, Insignia=7, Ring=true, Height=4, BaseReach=28,
-                  Earth=PostRing*Battlefield.TrenchEarth, Way=PostRing },
-            new(Works.Barrier,"Earth barrier","Wire baskets filled with earth. They stop tank and mortar shells.")
-                { Line=true, Cost=5, Width=2, Icon="barrier", Picture=52, Insignia=59, Earth=1.293f, ManHours=1/15f },
+                  Earth=PostRing*Battlefield.TrenchEarth, Way=PostRing, ByHand=Builders.Anybody, Labour=Labour.Dig },
+            new(Works.Barrier,"Earth barrier","Wire baskets filled with earth. They stop tank and mortar shells. A squad can build it.")
+                { Line=true, Cost=5, Width=2, Icon="barrier", Picture=52, Insignia=59, Earth=1.293f, ManHours=1/15f, ByHand=Builders.Anybody, Labour=Labour.Dig },
             new(Works.Helipad,"Helipad","Helicopters land here for fuel, ammunition and repairs.")
                 { Cost=225, Staff=3, Width=Landing.PadWidth, Depth=Landing.PadWidth, StockGoal=480, Icon="helipad", Picture=54, Insignia=98,
                   Support=true, Pad=true, ByHand=Builders.Engineers,

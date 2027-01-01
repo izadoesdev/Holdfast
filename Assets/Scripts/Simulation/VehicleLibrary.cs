@@ -623,14 +623,14 @@ namespace Siltline
     public readonly struct VehicleReference
     {
         public readonly string Analogue, Call;
-        public readonly float? SpeedKmh, SlewDegreesPerSecond, RatedRpm;
+        public readonly float? SpeedKmh, SlewDegreesPerSecond;
         // Engine power, and what it reaches on a dirt road. Sources in docs/FORMULAS.md.
         internal readonly float Kilowatts;
         internal readonly float OffRoadKmh;
-        internal VehicleReference(string analogue,float? speedKmh,float? rpm=null,float? slew=null,string call=null,float power=0,float offRoad=0)
+        internal VehicleReference(string analogue,float? speedKmh,float? slew=null,string call=null,float power=0,float offRoad=0)
         {
             Analogue=analogue; Call=call ?? analogue;
-            SpeedKmh=speedKmh; RatedRpm=rpm; SlewDegreesPerSecond=slew;
+            SpeedKmh=speedKmh; SlewDegreesPerSecond=slew;
             Kilowatts=power; OffRoadKmh=offRoad;
         }
     }
@@ -857,28 +857,28 @@ namespace Siltline
                     Fit(.176f,8,(1.18f,1.73f,.94f,1.42f,.37f),impulse:heavy),new(2f,2f,.973f),idle:.76f,
                     armor:VehicleArmor.Light,durability:9,open:16,seats:8,optics:InfantryKit.Mounted,gun:Station(570)),
                 // They drive to the site on their own wheels. The two JCBs dig over their tail.
-                new("Mole","EngineTruck",new("JCB HMEE-I",88.5f,2300,Backhoe,call:"Digger",power:149,offRoad:TruckDirt),
+                new("Mole","EngineTruck",new("JCB HMEE-I",88.5f,Backhoe,call:"Digger",power:149,offRoad:TruckDirt),
                     Fit(.2225f,14.125f,(1.25f,2.50f,.99f,1.70f,.40f)),new(1.177f,1.884f,.98f),idle:.68f,full:1.12f,
                     bucket:.17f,cabHits:6,half:new(5.07f,1.26f),tail:3.17f),
-                new("RivalMole","EngineTruck",new("UMG E195A on KamAZ-43118",90,2000,11.4f*6,call:"Digger",power:221,offRoad:TruckDirt),
+                new("RivalMole","EngineTruck",new("UMG E195A on KamAZ-43118",90,11.4f*6,call:"Digger",power:221,offRoad:TruckDirt),
                     Fit(.195f,19.6f,(1.60f,2.55f,1.05f,1.50f,.40f)),new(2.895f,(.795f+2.115f)*.5f,1.025f),idle:.71f,full:1.12f,
                     bucket:.8f,cabHits:6,half:new(4.31f,1.29f)),
-                new("ChinaMole","EngineTruck",new("SANY SY155W",37,2000,10.7f*6,call:"Digger",power:120,offRoad:TruckDirt),
+                new("ChinaMole","EngineTruck",new("SANY SY155W",37,10.7f*6,call:"Digger",power:120,offRoad:TruckDirt),
                     Fit(.254f,13.5f,(1.35f,2.05f,1.05f,1.80f,.45f)),new(1.69f,1.11f,.97f),idle:.68f,full:1.12f,
                     bucket:.58f,cabHits:6,half:new(3.42f,1.27f),extraTyres:4),
                 new("FreeMole","EngineTruck",new("JCB 3CX Plus",41.8f,slew:Backhoe,call:"Digger",power:81,offRoad:TruckDirt),
                     Fit(.19f,8.6f,(1.05f,1.75f,.95f,1.90f,.42f)),new(1.06f,1.11f,.955f),idle:.74f,full:1.12f,
                     bucket:.17f,cabHits:6,half:new(2.88f,1.24f),tail:2.47f),
-                new("Hauler","EngineTruck",new("M1085A1 Long Cargo",58*1.609344f,2400,call:"Truck",power:246,offRoad:TruckDirt),
+                new("Hauler","EngineTruck",new("M1085A1 Long Cargo",58*1.609344f,call:"Truck",power:246,offRoad:TruckDirt),
                     Fit(.1975f,9.846f,(1.35f,2.56f,.99f,1.86f,.40f),kerbPayload:4.536f,beam:true),
                     new(3.036f,(1.464f+2.927f)*.5f,1.0225f),idle:.72f,full:1.21f,truckSweep:true,tailgate:true),
-                new("RivalHauler","EngineTruck",new("Ural-4320-50911-40",85,2100,call:"Truck",power:169,offRoad:Mathf.Min(TruckDirt,40)),
+                new("RivalHauler","EngineTruck",new("Ural-4320-50911-40",85,call:"Truck",power:169,offRoad:Mathf.Min(TruckDirt,40)),
                     Fit(.195f,9.64f,(1.28f,2.69f,1.00f,2.08f,.38f),kerbPayload:10,beam:true),
                     new(3.2805f,(1.2745f+2.6745f)*.5f,1.005f),idle:.67f,full:1.21f,truckSweep:true,tailgate:true,fieldStation:true),
                 new("ChinaHauler","EngineTruck",new("Dongfeng EQ2102",90,call:"Truck",power:118,offRoad:TruckDirt),
                     Fit(.159f,6.92f,(1.22f,2.30f,.94f,1.89f,.38f),kerbPayload:Laws.FullLoadTonnes,beam:true),
                     new(2.47f,(1.005f+2.255f)*.5f,.938f),idle:.72f,full:1.21f,truckSweep:true,tailgate:true),
-                new("FreeHauler","EngineTruck",new("KamAZ-43118",90,2300,call:"Truck",power:233,offRoad:TruckDirt),
+                new("FreeHauler","EngineTruck",new("KamAZ-43118",90,call:"Truck",power:233,offRoad:TruckDirt),
                     Fit(.195f,9.7f,(1.30f,2.49f,.99f,2.14f,.39f),kerbPayload:11.9f,beam:true),
                     new(2.895f,(.795f+2.115f)*.5f,1.025f),idle:.75f,full:1.21f,truckSweep:true,tailgate:true),
                 new("Ambulance","EngineTruck",new("M997A3 HMMWV",113,call:"Ambulance",power:142,offRoad:WheeledCarrierDirt),
@@ -893,9 +893,9 @@ namespace Siltline
                 new("FreeAmbulance","EngineTruck",new("Toyota Hiace",106,call:"Ambulance",power:80,offRoad:TruckDirt),
                     Fit(.0975f,3.2f,(1.04f,1.55f,.84f,1.46f,.37f),beam:true),new(1.5f,1.61f,.8275f),idle:.81f,
                     cabHits:3,open:24),
-                new("Workshop","EngineTruck",new("GAZ-33081 Sadko",85,2400,call:"Workshop",power:86,offRoad:TruckDirt),
+                new("Workshop","EngineTruck",new("GAZ-33081 Sadko",85,call:"Workshop",power:86,offRoad:TruckDirt),
                     Fit(.1985f,6.3f,(1.30f,2.10f,.97f,1.70f,.40f)),workshop,idle:.71f),
-                new("RivalWorkshop","EnginePetrol",new("GAZ-66 workshop, 66-11 chassis data",90,3200,call:"Workshop",power:88,offRoad:TruckDirt),
+                new("RivalWorkshop","EnginePetrol",new("GAZ-66 workshop, 66-11 chassis data",90,call:"Workshop",power:88,offRoad:TruckDirt),
                     Fit(.1985f,5.94f,(1.26f,2.11f,.96f,1.74f,.39f)),workshop,idle:.77f),
                 new("FreeFieldBus","EngineTruck",new("Vicinity 30 ft B30A",60,call:"Bus",power:164,offRoad:TruckDirt),
                     Fit(.1375f,13.7f,(1.19f,2.71f,1.06f,1.28f,.42f),beam:true),new(2.426f,2.436f,.9525f),idle:.65f,full:1.16f,

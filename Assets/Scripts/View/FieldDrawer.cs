@@ -48,8 +48,14 @@ namespace Siltline
             }
         }
 
-        internal string FieldOrderBlock(int id) => CrewFor((FieldOp)id,WorldMouse)!=null ? null :
-            FieldHud.OnBuildPage((FieldOp)id) ? "Needs a squad or engineers on foot" : "This unit cannot carry out that order";
+        internal string FieldOrderBlock(int id)
+        {
+            if (CrewFor((FieldOp)id,WorldMouse)!=null) return null;
+            if (FieldHud.OnBuildPage((FieldOp)id)) return "Needs a squad or engineers on foot";
+            // Riding or a lost crew: name what is in the way.
+            foreach (var g in Selection) if (Game.UnitError(g) is string why) return why;
+            return "This unit cannot carry out that order";
+        }
 
         internal const string WithdrawalSent=Receipt.WithdrawalSent;
 
@@ -84,7 +90,7 @@ namespace Siltline
             Cancel();
             if (withdrawals!=null)
             {
-                AwaitBatch(withdrawals,withdrawals.Remaining,error,null,"order");
+                AwaitBatch(withdrawals,withdrawals.Remaining,error,"order");
                 withdrawals.Resolved+=answer=> { if (answer.Ok && error==null) messageValid=WithdrawalPending; };
                 return;
             }
@@ -314,7 +320,7 @@ namespace Siltline
             float gap=column.Slot(0).x-column.Tabs.x, wide=column.Tabs.width, y=page.y+MoreHead;
             bool two=page.width>wide+1;
             var close=new Rect(page.xMax-MoreHead,page.y,MoreHead,MoreHead);
-            Sign("close",close.center,Signs.Small,Hitbox(close,Action.Back,shortcut:"Esc")?white:plain);
+            ToolIcon(close,"close",Action.Back,"Close");
             string help=null;
             void Heading(string text,float x,float middle) => Text(Upper(text),x+gap+2,middle,Letters.Small,muted);
             float Tiles(List<(Action action,int id,string help,string lack,bool on)> tiles,float x,float top)

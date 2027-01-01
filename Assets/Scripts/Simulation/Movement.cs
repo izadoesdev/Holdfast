@@ -634,6 +634,7 @@ namespace Siltline
             if (askedAt+100>h.Tick) h.Add(askedAt);
         }
         internal RoadUser Behind;
+        internal bool SentWith(Section other) => vehicle.Team.SentWith(other);
         internal int? Departing;
         internal string Name => $"{vehicle.ReportName} ({vehicle.Team.Role})";
         Vector2 anchor;
@@ -990,7 +991,8 @@ namespace Siltline
             // through look oncoming again while we are still rejoining.
             if (failedYield==other && tick<yieldUntil) return false;
             // Turning to its bearing at the stop, it has no route to leave and rejoin.
-            if (!vehicle.Walking) return false;
+            // Under the player's hand it may still have one, but nobody steers it there.
+            if (!vehicle.Walking || vehicle.Driving) return false;
             // A side street can be beside the cab, ahead of the centre of the hull.
             float gap=Vector2.Dot(other.At-At,Forward)-HalfLength-other.HalfLength;
             int ahead=inPinch ? Mathf.FloorToInt(Mathf.Clamp(gap,0,HalfLength)) : 0;
@@ -2124,7 +2126,7 @@ namespace Siltline
                 if (!p.Marching) continue;
                 float check=Mathf.Clamp((rear-p.Lag-1.5f)*.085f,0,.44f);
                 // The front sets a pace everyone can hold. A straggler can use his own full stride.
-                p.MarchLimit=marchLimit*(1-check)+Mathf.Max(0,p.Lag)*.66f;
+                p.MarchLimit=p==RestMate ? 0 : marchLimit*(1-check)+Mathf.Max(0,p.Lag)*.66f;
                 p.MarchPace=together ? (pace*(1-check)+p.Lag*.66f)/p.FreePace :
                     1-check+Mathf.Clamp(p.Lag*.13f,-.32f,.32f);
             }
@@ -2586,12 +2588,15 @@ namespace Siltline
         int nextRegroup, catchUpUntil;
         bool regrouped;
 
-        bool TryApproach(Battlefield map,Vector2 at,Section vehicle=null)
+        bool TryApproach(Battlefield map,Vector2 at,Section vehicle=null) => TryApproach(map,at,vehicle,float.PositiveInfinity,out _);
+        bool TryApproach(Battlefield map,Vector2 at,Section vehicle,float longest,out bool far)
         {
+            far=false;
             bypass??=new(12);
             bool blocked=vehicle==null || map.Routes.Tick<closedUntil;
             if (!map.Routes.Around(Position,at,blocked ? closedStep : vehicle.Position,vehicle?.Leader.Facing ?? Facing,
                 Travel.Foot,bypass,blockedWalker:blocked ? this : null)) return false;
+            if (far=Routes.WalkLength(Position,bypass)>longest) return false;
             // A new approach around the closed step gets its own attempt.
             if (!Walking && at!=destination) Progressed();
             Goal=at;
@@ -2599,6 +2604,13 @@ namespace Siltline
             SetOff(map);
             return true;
         }
+
+        // How much further round is no longer a step aside, in metres.
+        const float LongWay=18;
+        // How long he remembers a step as closed.
+        const int ClosedTicks=400;
+        // Nothing but men can be in the way there.
+        bool GapOpen(Routes nav,Vector2 at) => nav.OpenSegment(Position,at,Travel.Foot) && nav.ParkedClear(Position,at,Travel.Foot);
 
         void Regroup(Battlefield map,int tick)
         {
@@ -2630,7 +2642,17 @@ namespace Siltline
                 bool join=Building!=null || Team.Pickup!=null;
                 foreach (var peer in Team.People)
                     if (peer!=this && peer.OnMarch) { join=true; break; }
-                if (!join || TryApproach(map,Goal)) return;
+                // He doesn't go far round before he has waited as long as that would take. Where only comrades fill the gap he
+                // tries the same way again.
+                float waited=(tick-closedUntil+ClosedTicks)*Skirmish.Step*FreePace;
+                if (!join || TryApproach(map,Goal,null,Vector2.Distance(Position,Goal)+Mathf.Max(LongWay,waited),out bool far)) return;
+                if (far)
+                {
+                    if (!GapOpen(nav,closedStep)) return;
+                    closedUntil=0;
+                    Route(map,Goal,Duty.Moving);
+                    return;
+                }
             }
             else if (nav.OpenSegment(Position,Goal,Travel.Foot) || nav.Reachable(Position,Goal,Travel.Foot) ||
                 TrenchDuty && Team.TrenchPaths.Plan(map,Position,Goal,null))
@@ -3530,7 +3552,7 @@ namespace Siltline
             }
         }
 
-        bool CanClimb => Mobile && Health==Condition.Fit && !Pinned && !Inside && patient==null &&
+        internal bool CanClimb => Mobile && Health==Condition.Fit && !Pinned && !Inside && patient==null &&
             Helper==null && !Gunner && Team.LaidAt<0 && PassageStart==0 && !FollowingTrench;
 
         internal bool Assaulting(Routes.FootLink link,int tick) =>
@@ -3662,6 +3684,8 @@ namespace Siltline
                 closestGoal=Mathf.Min(closestGoal,direct);
                 shortestRoute=Mathf.Min(shortestRoute,remaining);
                 Progressed();
+                // Under way again. The next hold-up is a new one.
+                retries=0;
             }
             ++Stall;
         }
@@ -3710,9 +3734,10 @@ namespace Siltline
         {
             if (!HasTeamOrder || Team.Leader!=this || OnLocalStep || Team.Accepted.Kind==Intent.Move && AtAsked || Team.PausedFor!=OrderPause.None ||
                 Team.Reply is not (OrderReply.Acknowledged or OrderReply.Short) ||
-                Team.Accepted.Kind is not (Intent.Move or Intent.Supply or Intent.Garrison)) return;
+                Team.Accepted.Kind is not (Intent.Move or Intent.Supply or Intent.Garrison) || Team.GoingIn) return;
             var wanted=Team.Accepted.Kind==Intent.Move ? Asked : Goal;
-            Team.Respond($"Stopped {(wanted-Position).magnitude:F0} m short: {why}",OrderReply.Short);
+            float by=(wanted-Position).magnitude;
+            Team.RespondShort(by,$"Stopped {by:F0} m short: {why}");
             Team.NextReport=tick;
         }
 
@@ -3746,7 +3771,7 @@ namespace Siltline
                 // Don't close the shoulder step while he is rounding a comrade.
                 if (Stall<60 || tick<nextBypass && tick<detourAt && Vector2.Dot(Velocity,steps[cursor]-Position)>0) return;
                 closedStep=Vector2.MoveTowards(Position,steps[cursor],1);
-                closedUntil=tick+400;
+                closedUntil=tick+ClosedTicks;
             }
             // Keep the bad step closed on a replacement route in the same direction.
             else if (Stall<60 && (Short || Vector2.Dot(steps[cursor]-Position,closedStep-Position)<=0 ||
@@ -3994,7 +4019,7 @@ namespace Siltline
                 bool open=true;
                 for (int i=cursor; i<steps.Count && open; ++i)
                 {
-                    open=nav.OpenSegment(from,steps[i],mode);
+                    open=nav.OpenSegment(from,steps[i],mode,tracked:Tracked);
                     from = steps[i];
                 }
                 if (!open)
@@ -4047,6 +4072,7 @@ namespace Siltline
                 if (Inside || (Duty == Duty.Working || Team.Work!=null) && Team.Vehicle is not { Bucket:>0 }) face = Vector2.zero;
                 if (mode==Travel.Wheel && (tick+ScanTurn)%100==0 && CanStepAside(tick) &&
                     nav.AtDoor(Position,Facing,Driver.Half) && MakeWay(map)) return;
+                if (WayOpens(map)) return;
                 // Keep the order through a temporary obstruction. Stagger
                 // retries and back off, even when the next search fails.
                 if (TriesAgain(tick) && nav.Spare &&
@@ -4645,12 +4671,20 @@ namespace Siltline
                 if (pedestrian && Driver?.ShutByFallen(Position,bypass)==true) return;
                 float extra=Routes.WalkLength(Position,bypass)-Remaining();
                 if (extra>longest) return;
+                // Nor far round one sent with us who is only waiting his turn: he is gone before the way round is driven. Unless he
+                // has stood half a minute, or has no road at all.
+                if (!pedestrian && !tight && heat==null && extra>Routes.DetourRange &&
+                    Driver?.Behind is { Moving:true, Immobile:false, Still:<30*Production.TicksPerSecond } friend && friend.Alliance==Driver.Alliance && friend.SentWith(Team)) return;
+                // Only comrades fill the gap ahead, and they go on. He waits there for as long as the way round would take him
+                // before he takes that: at worst twice the time of whoever knew how long they need.
+                if (Team.Stats.Human && !pedestrian && avoidStep && extra>LongWay && Blocker is not { Mobile:false } &&
+                    Stall*Skirmish.Step*FreePace<extra && GapOpen(nav,center)) return;
                 // On his way into a house he goes round the fallen only while that is quicker than stepping over them.
                 if (SeekingEntry && avoidStep && FallenNearby is { Count:>0 } && extra>Stride(nav,tick)*OverSeconds) return;
                 // He pushes a wreck away sooner than go far round it. Past this range the street would have let him by.
                 if (!pedestrian && Driver?.Shoves(nav,center) is > 0 and var shove && extra/Team.Vehicle.OffRoadSpeed>Routes.DetourRange/shove) return;
                 // Avoid long detours around teammates already stepping aside.
-                if (extra>18 && (Team.Stats.Human && Stall<160 && !avoidStep ||
+                if (extra>LongWay && (Team.Stats.Human && Stall<160 && !avoidStep ||
                      pedestrian && Driver?.HeldBy is { Mobile:true, Walking:true } walker && !walker.Team.Hostile(Team))) return;
                 detourFound=true;
                 EndTurn();
