@@ -63,14 +63,14 @@ STAMP = re.compile(r"^\S+Z\|0x[0-9a-f]+\|")
 # ignores an unknown -check-* flag and would report the plain smoke test passed.
 SCENARIOS = {name: ["-batchmode", "-siltline-smoke", f"-check-{name}"] for name in (
     "updates", "lan", "adapt", "armour", "base", "battle", "battle-redsalt", "battle-fallujah", "masons", "buildings", "camera", "casualties", "closeup", "contacts", "convoy", "daylight", "depot", "docks", "enemy",
-    "fortification", "fire", "destruction", "flank", "fleet", "free", "houses", "inside", "load", "load-redsalt", "frame-cost", "mixed", "drone", "landing", "mortar", "overview", "placement", "poses", "raid",
+    "fortification", "fire", "destruction", "flank", "fleet", "free", "houses", "inside", "load", "load-redsalt", "frame-cost", "chip", "mixed", "drone", "landing", "mortar", "overview", "placement", "poses", "raid",
     "service", "session", "redsalt", "foundry", "soak", "shaders", "squad", "suppress", "cross", "entry", "storm", "cards", "plates", "trench", "terrain", "units", "views", "orders", "zoom", "menus", "training", "flow", "towns", "wreck", "distant", "radio", "dispatch", "broken")}
 SCENARIOS["plates"].append("-capture-detail")
 SCENARIOS["smoke"] = ["-batchmode", "-siltline-smoke"]
 # Windowed: they need a real swap chain, so they open a window.
 WINDOWED = {"bench": ["-siltline-bench"], "hitch": ["-siltline-hitch"]}
 # Fresh process state is part of startup, persistence, input and timing checks.
-ISOLATED = {"updates", "lan", "armour", "battle", "battle-redsalt", "battle-fallujah", "masons", "daylight", "views", "orders", "flow", "free", "towns", "menus", "training", "redsalt", "foundry", "session", "load", "load-redsalt", "frame-cost", "soak", "shaders", "suppress", "cross", "entry", "storm", "cards", "plates", "overview", "distant", "radio", "mortar", *WINDOWED}
+ISOLATED = {"updates", "lan", "armour", "battle", "battle-redsalt", "battle-fallujah", "masons", "daylight", "views", "orders", "flow", "free", "towns", "menus", "training", "redsalt", "foundry", "session", "load", "load-redsalt", "frame-cost", "chip", "soak", "shaders", "suppress", "cross", "entry", "storm", "cards", "plates", "overview", "distant", "radio", "mortar", *WINDOWED}
 BATCH_FLAG = "-siltline-scenarios"
 SILENT_PLAYER = "Test audio output muted"
 SCENARIO_TIMEOUT = 900

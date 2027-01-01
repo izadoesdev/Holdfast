@@ -436,7 +436,7 @@ namespace Siltline
             if (field.AirFeed) Frame.Part((e:this,field,game,tick),static x => x.e.AirEffects(x.field,x.game,x.tick,x.e.smokeRight,x.e.smokeUp));
             if (game.Flares.Count!=0) DrawLight(game,tick,field);
             if (game.Helicopters.Burning.Count!=0) DrawDecoys(game,tick,field);
-            lamps.Publish(smokeView,field);
+            landscape.Lit(lamps.Publish(smokeView,field));
             if (hadSparks || sparks.Count!=0) Frame.Part(this,static e => Upload(e.fire,e.sparks,e.faces));
             if (hadStains || stainPoints.Count!=0) Frame.Part(this,static e => Upload(e.stains,e.stainPoints,e.faces));
             clock=Timings.Now;

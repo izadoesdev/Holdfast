@@ -28,6 +28,8 @@ namespace Siltline
     internal sealed partial class Person
     {
         internal float FlareLight, LocalLux;
+        // What lamps and fires alone gave him when they were last worked out.
+        internal float LampLux;
         internal NightAid NightSight => Issue.Night(Team.Stats,Slot);
         internal bool FlashVisible(int tick) => tick<RevealUntil &&
             (!Team.Stats.Human || Launcher || Member.Sidearm.HandWeapon is not (Weapon.Rifle or Weapon.Marksman) || !PersonalWeapon.Quiet);
@@ -169,17 +171,22 @@ namespace Siltline
                 return true;
             }
 
+            // Each lamp asks for a clear line to every man near it. Five times a second is enough for that: a runner gets a metre
+            // further in between, and they take turns, so no tick pays for all.
+            const int LampInterval=4;
+            [LanLocal("Worked out anew each tick")] readonly List<Person> due=new();
+
             void Shine(Vector2 at,float height,float candela,bool lamp=false,Structure from=null,float glass=0)
             {
                 if (height<=0 || candela<=0) return;
                 float pool=lamp ? Laws.Square(Laws.LampReach(candela,height)) : candela/Laws.Moon;
-                foreach (var p in game.people)
+                foreach (var p in due)
                 {
                     float d=DistanceSquared(at,p.Position);
                     if (d>=pool || p.Inside && !p.AtPost || p.Aboard || p.Team.Safe || p.Recovered) continue;
                     float lux=lamp ? Laws.LampLight(candela,height,d) : candela/(height*height+d);
                     if (lux>=Laws.Moon && game.Map.ClearSight(at,glass>0 ? glass : height,p.Aperture,BodyHeight(game.Map,p,game.Ticks),from,p.Inside ? p.Building : null))
-                        p.LocalLux+=lux;
+                        p.LampLux+=lux;
                 }
             }
 
@@ -230,10 +237,19 @@ namespace Siltline
                 }
             }
 
-            internal void Step()
+            // All: everybody at once, for checks that set a scene by hand.
+            internal void Step(bool all=false)
             {
-                foreach (var p in game.people) p.FlareLight=p.LocalLux=0;
-                if (game.Map.SightShare(game.Ticks)<1) GroundLights();
+                bool dark=game.Map.SightShare(game.Ticks)<1;
+                due.Clear();
+                foreach (var p in game.people)
+                {
+                    bool turn=all || (p.ScanTurn+game.Ticks)%LampInterval==0;
+                    if (!dark || turn) p.LampLux=0;
+                    if (dark && turn) due.Add(p);
+                }
+                if (due.Count>0) GroundLights();
+                foreach (var p in game.people) (p.FlareLight,p.LocalLux)=(0,p.LampLux);
                 for (int i=Flares.Count-1;i>=0;i--)
                 {
                     var flare=Flares[i];
@@ -268,7 +284,7 @@ namespace Siltline
                 }
                 // The next movement scan reads the previous combat sample.
                 foreach (var p in game.people)
-                    if (p.LocalLux>0 || p.FlareLight>0) { h.Add(p.Key); h.Add(p.FlareLight); h.Add(p.LocalLux); }
+                    if (p.LocalLux>0 || p.FlareLight>0 || p.LampLux>0) { h.Add(p.Key); h.Add(p.FlareLight); h.Add(p.LocalLux); h.Add(p.LampLux); }
             }
         }
     }

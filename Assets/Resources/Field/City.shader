@@ -7,6 +7,7 @@ Shader "Siltline/City"
     }
     HLSLINCLUDE
     #pragma target 3.5
+    #include "FullPrecision.hlsl"
     #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
     TEXTURE2D_ARRAY(_CityColour);

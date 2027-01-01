@@ -102,7 +102,8 @@ namespace Siltline
         // soldier skin) sit on their own layers and the lens draws a layer only
         // inside its range, so zoomed out the field costs what the base meshes cost.
         internal const int DetailLayer = 8, NearLayer = 9, FarLayer = 10, RunningLayer = 11;
-        const float DetailSize = 32, PersonSize = 24, OverviewSize = 45, ReturnMargin = .5f;
+        internal static float PersonSize = 15;
+        const float DetailSize = 32, CloseSize = 24, OverviewSize = 45, ReturnMargin = .5f;
         readonly ZoomLevels levels=new();
         readonly TownShadows townShadows=new();
         readonly CityPicture city; // null where no survey put houses
@@ -114,14 +115,15 @@ namespace Siltline
             float tick,size,heldSize,widens;
             public bool Detail => heldSize<DetailSize;
             public bool Person => heldSize<PersonSize;
+            public bool Close => heldSize<CloseSize;
             // Art/streets.py puts the sash between .86 and 2.04 m. A closed
             // room can still be seen while its projected opening spans two pixels.
             public bool ThroughWindows => (2.04f-.86f)*forward.Ground().magnitude>=2*MetresPerPixel;
             public float MetresPerPixel { get; private set; }
 
-            // Fine poses fade to zero before either skin can take over.
+            // Fine poses fade out long after the finer skin has gone: both hang on the same bones.
             // Use the real size so reversing the zoom never changes a held pose.
-            public float FineBlend(float range) => Mathf.InverseLerp(PersonSize-ReturnMargin,PersonSize-range,size);
+            public float FineBlend(float range) => Mathf.InverseLerp(CloseSize-ReturnMargin,CloseSize-range,size);
 
             // Exchange whole squads over the last metre before overview.
             // Their order stays fixed through pans, replacements and replays.
@@ -1146,7 +1148,9 @@ namespace Siltline
             return pos + Vector3.up*1.05f;
         }
 
-        public Vector3 Member(Group group,int member) => groups[group.Id][member].Marker;
+        // A battle begun anew while paused asks before its men are in the picture.
+        public Vector3 Member(Group group,int member) => group.Id<groups.Count ? groups[group.Id][member].Marker :
+            group.Position.World(game.Map.Elevation(group.Position));
 
         internal Vector3 FollowPoint(Group group,int member,in Motion pose,float height)
         {

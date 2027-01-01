@@ -102,11 +102,25 @@ namespace Siltline
         internal readonly Country Beyond;
         readonly Transform parent;
         readonly Material turf;
+        // The program of AmberGround.shader that paints each map.
+        internal static readonly Dictionary<District,string> Lands=new()
+        {
+            [District.RedSalt]="LAND_SAND", [District.Foundry]="LAND_TOWN", [District.Fallujah]="LAND_DRYTOWN", [District.Rimewater]="LAND_SNOWTOWN"
+        };
         internal readonly SnowTracks Snow;
+        bool unlit;
+        // The ground asks for no lamp by day (LampLux in ReflectedSky.hlsl) unless a fire, flash or flare shines on it.
+        internal void Lit(bool fires)
+        {
+            bool day=sunlit>2000 && !fires;
+            if (day==unlit) return;
+            if (unlit=day) turf.EnableKeyword(FieldWarmup.Unlit);
+            else turf.DisableKeyword(FieldWarmup.Unlit);
+        }
         internal void ShowTracks(Texture observed,bool reveal)
         {
             turf.SetTexture("_SnowObservation",observed);
-            turf.SetFloat("_Snow",reveal ? 2 : 1);
+            turf.SetFloat("_SnowSeen",reveal ? 1 : 0);
         }
         internal Material StreetSurface => turf;
         readonly Dictionary<Vector2Int, Tile> tiles = new Dictionary<Vector2Int, Tile>();
@@ -307,6 +321,7 @@ namespace Siltline
             Beyond = new Country(map);
             parent = root;
             turf = new Material(Resources.Load<Material>("Field/Meadow"));
+            turf.EnableKeyword(Lands[map.Layout.Id]);
             string path=Vale.SurveyPath(map.Layout.Id);
             turf.SetFloat("_Country",Beyond.Span);
             if (map.Layout.Id==District.Rimewater) Snow=new SnowTracks(map,turf);
@@ -316,14 +331,11 @@ namespace Siltline
                 ("_Canopy",path+"Canopy"),("_Crust","Field/Crust"),("_Scree","Field/Scree"),("_Ledges","Field/Ledges"));
             if (map.Layout.Id==District.Fallujah)
             {
-                turf.SetFloat("_Urban",1);
-                turf.SetFloat("_DryCity",1);
                 Cover(("_Floor","Field/Pan"),("_Tracks","Field/Tarmac"),("_Grit","Field/Grit"),("_Asphalt",path+"Wear"),("_Traffic",path+"Traffic"));
             }
             else if (desert) Cover(("_Floor","Field/Pan"),("_Tracks","Field/Tracks"),("_Market",path+"Market"));
             else
             {
-                turf.SetFloat("_Urban",1);
                 Cover(("_Floor","Field/Steppe"),("_Tracks","Field/Tarmac"),("_Grass","Field/Grass"),("_Grit","Field/Grit"),
                     ("_Till","Field/Till"),("_Asphalt","Field/FoundryAsphalt"),("_Rails",path+"Tracks"),
                     ("_Traffic",path+"Traffic"));

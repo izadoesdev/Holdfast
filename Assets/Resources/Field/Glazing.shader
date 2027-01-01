@@ -27,6 +27,9 @@ Shader "Siltline/Glazed atlas"
     SubShader
     {
         Tags { "RenderPipeline"="UniversalPipeline" "RenderType"="TransparentCutout" "Queue"="AlphaTest" }
+        HLSLINCLUDE
+        #include "FullPrecision.hlsl"
+        ENDHLSL
         Pass
         {
             Name "ForwardLit"

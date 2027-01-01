@@ -25,7 +25,6 @@ namespace Siltline
         bool failed;
 
         internal bool Done => waiting==0;
-        internal bool Failed => Done && failed;
         internal MeshCopy Again() => new(mesh);
 
         internal MeshCopy(Mesh mesh)
@@ -33,7 +32,11 @@ namespace Siltline
             (this.mesh,bounds)=(mesh,mesh.bounds);
             (name,count,wide)=(mesh.name,mesh.vertexCount,mesh.indexFormat==IndexFormat.UInt32);
             parts=new SubMeshDescriptor[mesh.subMeshCount];
-            for (int i=0;i<parts.Length;i++) parts[i]=mesh.GetSubMesh(i);
+            for (int i=0;i<parts.Length;i++)
+            {
+                parts[i]=mesh.GetSubMesh(i);
+                parts[i].indexCount=(int)mesh.GetIndexCount(i); // Leaves out the lighter versions behind it.
+            }
             place=Layout(VertexAttribute.Position);
             texel=Layout(VertexAttribute.TexCoord0);
             bone=Layout(VertexAttribute.BlendIndices);
@@ -65,19 +68,28 @@ namespace Siltline
             });
         }
 
+        // Better no wreck than one of loose shards.
+        internal bool Whole
+        {
+            get
+            {
+                if (!Done || failed) return false;
+                const float Slack=.001f;
+                Vector3 low=bounds.min-Vector3.one*Slack, high=bounds.max+Vector3.one*Slack;
+                for (int i=0;i<count;i++)
+                {
+                    var p=MemoryMarshal.Read<Vector3>(At(place,i));
+                    if (!(p.x>=low.x && p.y>=low.y && p.z>=low.z && p.x<=high.x && p.y<=high.y && p.z<=high.z)) return false;
+                }
+                return true;
+            }
+        }
+
         internal Vector3[] Vertices()
         {
-            if (failed) throw new InvalidDataException("The graphics card gave no shape for "+name);
+            if (!Whole) throw new InvalidDataException("The graphics card gave no whole shape for "+name);
             var points=new Vector3[count];
-            // Better no wreck than one of loose shards.
-            const float Slack=.001f;
-            Vector3 low=bounds.min-Vector3.one*Slack, high=bounds.max+Vector3.one*Slack;
-            for (int i=0;i<count;i++)
-            {
-                var p=points[i]=MemoryMarshal.Read<Vector3>(At(place,i));
-                if (!(p.x>=low.x && p.y>=low.y && p.z>=low.z && p.x<=high.x && p.y<=high.y && p.z<=high.z))
-                    throw new InvalidDataException("The graphics card gave a broken shape for "+name);
-            }
+            for (int i=0;i<count;i++) points[i]=MemoryMarshal.Read<Vector3>(At(place,i));
             return points;
         }
 
@@ -135,6 +147,7 @@ namespace Siltline
         static int asked, equal=-1, freed; // Below 0 there is no answer yet.
         static long bytes;
         static bool exact;
+        internal static bool Exact => exact;
 
         internal static void Try(GameObject tank)
         {
@@ -205,7 +218,7 @@ namespace Siltline
         {
             if (Application.isEditor || !mesh || !mesh.isReadable || !unread && !(exact && Known(mesh))) return;
             for (int stream=0;stream<mesh.vertexBufferCount;stream++) bytes+=(long)mesh.vertexCount*mesh.GetVertexBufferStride(stream);
-            for (int part=0;part<mesh.subMeshCount;part++) bytes+=mesh.GetIndexCount(part)*(mesh.indexFormat==IndexFormat.UInt32 ? 4 : 2);
+            for (int part=0;part<mesh.subMeshCount;part++) bytes+=mesh.GetIndexCount(part,-1)*(mesh.indexFormat==IndexFormat.UInt32 ? 4 : 2);
             freed++;
             mesh.UploadMeshData(true);
         }

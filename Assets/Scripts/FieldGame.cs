@@ -3495,7 +3495,8 @@ namespace Siltline
             if (!Dragging) return;
             bool box = Boxing;
             // Returning a box to its origin cancels the drag. A same-update tap still hits its counter.
-            if (Modal || (OverHud && !unit) || (boxStarted && !box)) { ReleasePointer(); return; }
+            // A box let go over the map, a card or the orders still takes what it went around on the field.
+            if (Modal || OverHud && !unit && !(box && Mode==Tool.Select) || boxStarted && !box) { ReleasePointer(); return; }
             Dragging = false;
             if (Mode == Tool.Select)
             {
@@ -4325,7 +4326,7 @@ namespace Siltline
                 Rig.Locate(at,hud.CommandView);
                 Mark(at);
             }
-            else Rig.FrameTown(town,hud.CommandView);
+            else Rig.FrameTown(town,hud.WideView);
         }
 
         void TakeDown(int id)
@@ -4857,9 +4858,9 @@ namespace Siltline
         {
             if (LocateDrone()) return;
             Jump();
-            if (First!=null) Rig.FrameSelection(Selection,hud.CommandView,SelectedAssault?.Entry);
-            else if (openingRoute is { } route) Rig.FrameRoute(route.start,route.end,hud.CommandView,Town.SearchRadius*.75f);
-            else Rig.FrameRoute(Game.Own.Yard,Game.Foe.Yard,hud.CommandView,ControlHistory.YardReach);
+            if (First!=null) Rig.FrameSelection(Selection,Selection.Count>1 || SelectedAssault!=null ? hud.WideView : hud.CommandView,SelectedAssault?.Entry);
+            else if (openingRoute is { } route) Rig.FrameRoute(route.start,route.end,hud.WideView,Town.SearchRadius*.75f);
+            else Rig.FrameRoute(Game.Own.Yard,Game.Foe.Yard,hud.WideView,ControlHistory.YardReach);
         }
 
         // A solo battle that still runs and has something to lose. LAN players vote or leave.
@@ -5092,7 +5093,8 @@ namespace Siltline
             FindInside(house.Id);
             if (inside.Count==0) return null;
             int at=Selection.Count==1 ? inside.IndexOf(First) : -1;
-            if (inside.Contains(hit) && (at<0 || hit!=First)) return hit;
+            // The man under the pointer is meant, unless the round of clicks began with his squad. Then it goes on.
+            if (inside.Contains(hit) && (at<0 || hit!=First && hit!=firstInside)) return hit;
             if (at<0) return Selection.Count==inside.Count && inside.TrueForAll(Selection.Contains) ? null : inside[0];
             var next=inside[(at+1)%inside.Count];
             return next==(inside.Contains(firstInside) ? firstInside : First) ? null : next;
@@ -5105,7 +5107,9 @@ namespace Siltline
             if (inside.Count==0) return false;
             if (shift)
             {
-                next=inside.Contains(hit) ? hit : inside.Find(g=>!Selection.Contains(g));
+                // Each click adds one more, the man under the pointer first. With everyone taken it lets his squad go again.
+                bool his=inside.Contains(hit);
+                next=his && !Selection.Contains(hit) ? hit : inside.Find(g=>!Selection.Contains(g)) ?? (his ? hit : null);
                 if (next!=null) Choose(next,additive:true);
                 return true;
             }

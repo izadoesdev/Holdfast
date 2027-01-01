@@ -2219,6 +2219,17 @@ namespace Siltline
             }
         }
 
+        // One unit stands in the middle of the picture, left of the small map. Several, a town or a way need all the room beside it.
+        internal Rect WideView
+        {
+            get
+            {
+                var view=CommandView;
+                if (!play.Minimal && !OrdersOpen && CornerMap && w>0) view.xMax=Mathf.Min(view.xMax,(InsetFrame.x-Gap)/w);
+                return view;
+            }
+        }
+
         const float DetailsWidth=630;
         float SoldierLeading => Mathf.Max(0,Tall(Letters.Body)-20);
         float SoldierWidth => Mathf.Min(w-2*Edge,DetailsWidth);

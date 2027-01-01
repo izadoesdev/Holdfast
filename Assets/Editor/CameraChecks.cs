@@ -485,13 +485,15 @@ namespace Siltline.Editor
             }
 
             // Reverse small trackpad steps while paused, then cross back fully.
-            int close=Frame(23);
-            Require(Frame(23.8f)==close && levels.FineBlend(7)==0,"fine pose survived the skin transition");
-            int far=Frame(24);
+            int close=Frame(14);
+            Require(Frame(14.8f)==close && levels.FineBlend(7)==1,"fine pose changed before the skin transition");
+            int far=Frame(15);
             lens.cullingMask=original;
-            Require(close!=far && Frame(23.8f)==far && levels.FineBlend(7)==0 &&
-                Frame(23.4f)==close && levels.FineBlend(7)>0,
-                "uniform changed twice at a shallow zoom reversal");
+            Require(close!=far && Frame(14.8f)==far && levels.FineBlend(7)==1 &&
+                Frame(14.4f)==close && levels.FineBlend(7)==1,
+                "uniform changed twice at a shallow zoom reversal, or its fine pose with it");
+            Require(Frame(23.8f)==far && levels.FineBlend(7)==0 && Frame(23.4f)==far && levels.FineBlend(7)>0,
+                "fine pose held on from afar");
             int wide=Frame(32);
             Require(wide!=far && Frame(31.8f)==wide && !levels.Detail &&
                 Frame(31.4f)==far && levels.Detail,
@@ -526,13 +528,18 @@ namespace Siltline.Editor
             var depth=lens.transform.forward/Mathf.Tan(.5f*lens.fieldOfView*Mathf.Deg2Rad);
             Require(!levels.Overview(0,eye+depth*10) && levels.Overview(0,eye+depth*50),
                 "A distant and a nearby soldier had the same detail under the ground lens");
-            Require(levels.Person && levels.RadiusAt(eye+depth*50)>levels.RadiusAt(eye+depth*10),
+            Require(levels.Close && levels.RadiusAt(eye+depth*50)>levels.RadiusAt(eye+depth*10),
                 "near edge lost detail when the middle crossed the cutoff");
+            // The finer skin goes sooner than the other close detail. The same edge decides.
+            rig.Frame(Middle,39.8f);
+            levels.Apply(lens,1,false,false);
+            Require(levels.Person && levels.RadiusAt(Middle.World(rig.Pivot))>15,
+                "near edge lost the finer skin when the middle crossed the cutoff");
             // On the actual field reverse the wheel across the near-edge cutoff.
             // Find it by projecting the bottom pixel, independent of NearSize.
             int Field(float radius)
             {
-                float low=FieldCamera.Opening,high=FieldCamera.DistrictSpan;
+                float low=FieldCamera.Closest,high=FieldCamera.DistrictSpan;
                 for (int i=0;i<16;i++)
                 {
                     float span=(low+high)*.5f;
@@ -545,7 +552,9 @@ namespace Siltline.Editor
                 levels.Apply(lens,1,false,false);
                 return lens.cullingMask;
             }
-            Require(Field(23)==close && Field(24.1f)==far && Field(23.8f)==far && Field(23.4f)==close &&
+            Require(Field(14)==close && Field(15.1f)==far && Field(14.8f)==far && Field(14.4f)==close &&
+                Field(23)==far && levels.Close && Field(24.1f)==far && !levels.Close && Field(23.8f)==far && !levels.Close &&
+                Field(23.4f)==far && levels.Close &&
                 Field(32.1f)==wide && Field(31.8f)==wide && Field(31.4f)==far,
                 "field detail flickered on the near edge");
             lens.cullingMask=original;

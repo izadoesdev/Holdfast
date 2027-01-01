@@ -495,7 +495,7 @@ namespace Siltline
                     frame=Rect.MinMaxRect(frame.x-9,frame.y-9,frame.xMax+9,frame.yMax+9);
                 frame=Rect.MinMaxRect(Mathf.Max(frame.x,9),Mathf.Max(frame.y,9),Mathf.Min(frame.xMax,lens.pixelWidth-9),Mathf.Min(frame.yMax,lens.pixelHeight-9));
                 yield return Around(frame);
-                Expect("A box over the house takes everyone inside",false,mates);
+                Expect($"A box over the house takes everyone inside, let go over {hud.Hit(frame.max,out _).action}",false,mates);
             }
         }
 

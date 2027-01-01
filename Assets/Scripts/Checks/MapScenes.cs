@@ -316,6 +316,8 @@ namespace Siltline
             yield return PressKey(Key.Digit9);
             for (int i=0;i<30 && rig.Gliding;i++) rig.Steer(.05f,default);
             yield return null;
+            Save("ControlGroup");
+            Debug.Log($"ControlGroup: view {rig.Span:F0} m at {rig.Focus}, free {hud.WideView}, squads at {line.Position} and {other.Position}");
             foreach (var g in new[]{line,other})
             {
                 var screen=lens.WorldToScreenPoint(g.Position.World(game.Map.Elevation(g.Position)));
@@ -323,7 +325,6 @@ namespace Siltline
                     null : $"Double-tap left {g.Call} out of view at {screen}");
             }
             Require(orders==(line.Issued,other.Issued) ? null : "Group shortcuts issued orders");
-            Save("ControlGroup");
             field.Act(Action.Group,line.Id);
             yield return FrameFor(original.Focus,original.Span,1);
             yield return CompactRoster();

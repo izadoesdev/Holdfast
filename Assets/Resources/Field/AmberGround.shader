@@ -3,11 +3,9 @@ Shader "Siltline/Amber ground"
     Properties
     {
         _BaseMap ("Ground", 2D) = "white" {}
-        _Urban ("Urban paving", Float) = 0
-        _Snow ("Snow cover", Float) = 0
+        _SnowSeen ("All of the snow cover is seen", Float) = 0
         _SnowTracks ("Packed snow", 2D) = "black" {}
         _SnowObservation ("Live observation", 2D) = "black" {}
-        _DryCity ("Paved streets on dry ground", Float) = 0
         _Streets ("Street coordinates", 2D) = "black" {}
         _Market ("Market limestone and loose sand", 2D) = "gray" {}
         _Asphalt ("Road wear", 2D) = "gray" {}
@@ -42,6 +40,10 @@ Shader "Siltline/Amber ground"
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #pragma multi_compile_fog
+            // One program for each of the four lands (Landscape.Lands). Together in one they cost every pixel of the others up to 2 ms.
+            // By day, and while nothing burns or flashes, no lamp is asked for. Landscape.Lit switches it.
+            #pragma multi_compile_local_fragment _ UNLIT_BY_LAMPS
+            #pragma multi_compile_local_fragment LAND_SAND LAND_TOWN LAND_DRYTOWN LAND_SNOWTOWN
             #include "FullPrecision.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
@@ -78,7 +80,17 @@ Shader "Siltline/Amber ground"
             SAMPLER(sampler_Canopy);
             TEXTURE2D(_SnowTracks);
             TEXTURE2D(_SnowObservation);
-            half _Urban, _DryCity, _Snow;
+            half _SnowSeen; // 1 while every track in the snow is shown
+            // Urban has asphalt, slabs and lawns in place of packed earth, and a dry city has them on sand.
+            #if defined(LAND_TOWN)
+            static const half _Urban=1, _DryCity=0, _Snow=0;
+            #elif defined(LAND_DRYTOWN)
+            static const half _Urban=1, _DryCity=1, _Snow=0;
+            #elif defined(LAND_SNOWTOWN)
+            static const half _Urban=1, _DryCity=0, _Snow=1;
+            #else
+            static const half _Urban=0, _DryCity=0, _Snow=0;
+            #endif
             float _Country; // metres across the picture of the land past the border
             half4 _CutBlend;
             float _WaterLevel; // height of the river, or far below the ground on a map without one (BridgeView.Water)
@@ -682,9 +694,9 @@ Shader "Siltline/Amber ground"
                     half fault=worn.r-.5h;
                     half aged=lerp(.10h,.15h,saturate(.5h+wash));
                     half quiet=.3h, sealed=0;
-                    UNITY_BRANCH if (_DryCity>0) quiet=Quiet(xy);
+                    if (_DryCity>0) quiet=Quiet(xy);
                     half swept=Swept(xy,edge,quiet,pixel), wheel=(_DryCity>0 ? 1.75h : 1)*smoothstep(.55h,.85h,swept);
-                    UNITY_BRANCH if (_DryCity>0)
+                    if (_DryCity>0)
                     {
                         driven.b=2*worn.g-1;
                         half3 mended=Mended(xy,bearing.zw*rsqrt(max(1e-6,dot(bearing.zw,bearing.zw))),pixel);
@@ -714,7 +726,7 @@ Shader "Siltline/Amber ground"
                     tar=lerp(tar,Weathered(Cement,1)*(1+.64h*chip)*(1-.55h*gap),kerb);
                     tar*=1-drain;
                     half lies=0;
-                    UNITY_BRANCH if (_DryCity>0 || _Snow>0)
+                    if (_DryCity>0 || _Snow>0)
                     {
                         // Snow lies like sand: thick along the kerb, pressed thin between the wheels, gone where they run. It sticks
                         // together, so its bank is less ragged.
@@ -884,7 +896,7 @@ Shader "Siltline/Amber ground"
                         // Alpha is the share of turf. Its own bald patches show earth and gravel.
                         soil=Scan(_Floor,xy/15,span/15,turn,TurfApart);
                         turf=_Snow>0 ? 1 : saturate(.5h+.5h*soil.a-.6h*gravel+.3h*(clods-.5h));
-                        UNITY_BRANCH if (_Snow>0)
+                        if (_Snow>0)
                         {
                             // Low drifts with fine granular relief, never the colour of summer blades.
                             soil.rg*=.28h;
@@ -1104,7 +1116,7 @@ Shader "Siltline/Amber ground"
                 {
                     float2 site=xy/_Vale.xy;
                     half observed=SAMPLE_TEXTURE2D_LOD(_SnowObservation,sampler_LinearClamp,site,0).r;
-                    half visible=_Snow>1 ? 1 : smoothstep(.45h,.9h,observed);
+                    half visible=_SnowSeen>0 ? 1 : smoothstep(.45h,.9h,observed);
                     half pressed=SAMPLE_TEXTURE2D_LOD(_SnowTracks,sampler_LinearClamp,site,0).r;
                     pressed*=visible*(1-max(dug,hole))*(1-ground.a)*(1-smoothstep(.18,.4,footprint));
                     albedo*=1-.42h*pressed;
@@ -1179,7 +1191,11 @@ Shader "Siltline/Amber ground"
                 half hidden=max(.23h*canopy,Enclosed(i.clip));
                 half3 light=LandLight(n,sun.color,diffuse,hidden);
                 light+=.06h*smoothstep(.6h,.84h,shelled)*sun.color; // The sunlit side of a hole lights the other.
-                half4 lamp = LampLight(i.world,n,spread);
+                #if UNLIT_BY_LAMPS
+                    half4 lamp = Kindled(0,0);
+                #else
+                    half4 lamp = LampLight(i.world,n,spread);
+                #endif
                 half3 color = albedo * (light*lamp.a+lamp.rgb);
                 // Open tarmac and concrete mirror the sky, and toward a low sun they shine (docs/FORMULAS.md, Road shine).
                 // Far off the survey that says where they lie is gone, and the map's picture stays as it is.

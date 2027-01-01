@@ -76,9 +76,9 @@ namespace Siltline
             Save("WhatsNew");
             var titleSheet=hud.mainTexture;
             yield return Click(Action.NewsTopic,2);
-            Require(hud.NewsIndex==2 && hud.mainTexture==titleSheet && hud.NewsPicture==FieldHud.Picture(Profile.FieldBus) ?
-                null : "Free Towns notes lost the command bus on the shared sheet");
-            Save("WhatsNewFreeTowns");
+            Require(hud.NewsIndex==2 && hud.mainTexture==titleSheet && hud.NewsPicture==FieldHud.Picture(Profile.Find(Role.Tank)) ?
+                null : "Driving notes lost the tank on the shared sheet");
+            Save("WhatsNewDriving");
             yield return Click(Action.NewsTopic,3);
             Require(hud.NewsIndex==3 && hud.mainTexture==titleSheet ? null : "Base notes lost the title portraits");
             Save("WhatsNewBases");

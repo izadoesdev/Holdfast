@@ -65,9 +65,10 @@ namespace Siltline
             internal float Drawn(float luminance) =>
                 Laws.BesideGround(luminance,Mathf.Max(Laws.Moonlit.ground,Shader.GetGlobalFloat(FieldLux)),kept);
 
-            internal void Publish(in AirView view,FieldView field)
+            // Whether any shines on the picture.
+            internal bool Publish(in AirView view,FieldView field)
             {
-                if (lights.Count==0 && !litLastFrame && adapted==0) return;
+                if (lights.Count==0 && !litLastFrame && adapted==0) return false;
                 System.Array.Clear(flashes,0,flashes.Length);
                 // Fade from one to half a percent of the light on the field. The hand flare has its own rule.
                 float lux=Mathf.Max(Laws.Moonlit.ground,Shader.GetGlobalFloat(FieldLux)), threshold=.005f*lux;
@@ -106,6 +107,7 @@ namespace Siltline
                 Shader.SetGlobalFloat(FireLens,Laws.FireLens(lux,Mathf.Exp(adapted),kept));
                 // By the same share the rods give way to the cones, and with them the blue of the night.
                 Shader.SetGlobalFloat(FireEye,Laws.Rods(Laws.GivenBack*lux/Mathf.PI)*(1-Mathf.Exp(-adapted)));
+                return lit;
             }
 
             // How many times the light of the hour flames put on the ground in the picture, as the mean of its logarithm over eight by

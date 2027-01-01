@@ -13,7 +13,9 @@ namespace Siltline.Editor
         [Serializable] sealed class Take { public string name; public int start; }
         [Serializable] sealed class Timeline { public Take[] clips; }
 
-        public override uint GetVersion() => 10;
+        public override uint GetVersion() => 14;
+
+        static readonly string[] Moving={ "_Wheel","_Rotor","_MainRotor","_Turret" };
 
         void OnPostprocessModel(GameObject root)
         {
@@ -37,6 +39,27 @@ namespace Siltline.Editor
                 if (model.EndsWith("Specialist")) WeaponParts(skin,true);
                 else if (model.EndsWith("Line") || model.EndsWith("Guard") && model!="FreeGuard" || model==Profile.LightGunSkin ||
                     model.EndsWith("Sniper") && model!="RivalSniper") WeaponParts(skin,false);
+            }
+            // Of men and vehicles the engine draws the lightest version that still looks like the full one. They share its
+            // corners and must come last, since they do not follow when a shape is rewritten. Houses lose windows and
+            // roofs that way, and have distant models of their own.
+            var filters=root.GetComponentsInChildren<MeshFilter>(true);
+            var skins=root.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            bool vehicle=filters.Any(part=>Moving.Any(kind=>part.name.StartsWith(model+kind,StringComparison.Ordinal)));
+            if (!vehicle && skins.Length==0) return;
+            var shapes=new HashSet<Mesh>(filters.Select(part=>part.sharedMesh));
+            shapes.UnionWith(skins.Select(part=>part.sharedMesh));
+            var made=new List<UnityEngine.Object>();
+            context.GetObjects(made);
+            shapes.UnionWith(made.OfType<Mesh>());
+            foreach (var shape in shapes)
+            {
+                if (!shape || shape.vertexCount==0) continue;
+                MeshLodUtility.GenerateMeshLods(shape,-1);
+                if (!vehicle || shape.lodCount<2) continue;
+                // Steel takes twice the error before it shows. At four times a hatch is a hole, and at twice a man has shrunk.
+                var curve=shape.lodSelectionCurve;
+                shape.lodSelectionCurve=new(curve.lodSlope,curve.lodBias+curve.lodSlope);
             }
         }
 

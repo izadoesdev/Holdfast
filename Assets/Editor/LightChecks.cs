@@ -130,23 +130,23 @@ namespace Siltline.Editor
             game.Ticks=night;
             eye.Position=eye.Previous=at-Vector2.right*30;
             Require(!Sees(eye,night),"unlit man visible across the square");
-            game.Light.Step();
+            game.Light.Step(all:true);
             Require(Sees(eye,night),"the street lamp gave no light");
             game.Map.Cleared.Add((lamp,night,1,default,false));
-            game.Light.Step();
+            game.Light.Step(all:true);
             Require(!Sees(eye,night),"cleared street lamp kept shining");
             var hull=game.StageCheck(1,Role.Tank,at-Vector2.up*6).Leader;
             hull.Injuries=hull.Team.Vehicle.Durability-1;
-            game.Light.Step();
+            game.Light.Step(all:true);
             Require(Sees(eye,night),"vehicle fire gave no light");
             hull.Injuries=0;
-            game.Light.Step();
+            game.Light.Step(all:true);
             Require(!Sees(eye,night),"light outlived the fire");
 
             var house=game.Map.Raise(at+new Vector2(6,7),at);
             house.Fire=new StructureFire();
             house.Fire.Kindle(house,night-10*Production.TicksPerSecond,at.World(1)); // Long enough for the flames to stand in the window.
-            game.Light.Step();
+            game.Light.Step(all:true);
             Require(Sees(eye,night),"a burning window left the street dark");
             house.Integrity=0;
             house.Spread(game.Map.Routes);
@@ -154,10 +154,10 @@ namespace Siltline.Editor
             house.PostLostAt=new int[house.Holders.Length];
             Array.Fill(house.PostLostAt,night);
             game.Map.Rubble(house);
-            game.Light.Step();
+            game.Light.Step(all:true);
             Require(!Sees(eye,night),"the dust of collapse left the fire exposed");
             game.Ticks+=10*Production.TicksPerSecond;
-            game.Light.Step();
+            game.Light.Step(all:true);
             Require(Sees(eye,game.Ticks),"the fire under the rubble gave no light");
         }
 
@@ -308,7 +308,7 @@ namespace Siltline.Editor
             {
                 while (game.Ticks<seconds*Production.TicksPerSecond) game.AdvancePoseClock();
                 game.Map.AdvanceSmoke(game.Ticks);
-                game.Light.Step();
+                game.Light.Step(all:true);
             }
             bool Spotted(int side,Person subject)
             {

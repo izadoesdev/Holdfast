@@ -59,8 +59,8 @@ namespace Siltline
                 mouse.MakeCurrent();
                 rest=new Vector2(1110,14);
                 Point(rest);
-                // Two squads, the field truck and the excavator start in the yard.
                 FirstDeliveries();
+                int start=game.Groups.Count;
                 // Fund the display fixture at once. Waiting for each recruit lets
                 // the rival overrun the idle starting group before the box test.
                 var roster=new[]{Role.Line,Role.Line,Role.Sniper,Role.Medic,Role.Guard,game.Company.LightTransport};
@@ -70,7 +70,8 @@ namespace Siltline
                     AwaitRecruit(role);
                     Require(game.Deploy(role,out _));
                 }
-                Require(game.Groups.Count==10 ? null : $"{game.Groups.Count} units, wanted 10");
+                // Those on the first trucks come in meanwhile.
+                Require(game.Groups.Count>=start+roster.Length ? null : $"{game.Groups.Count} units, wanted {start}+{roster.Length}");
                 // Keep the march and its counter-layout samples fixed.
                 var goal=new Vector2(150,116);
                 for (int i=0;i<game.Groups.Count;i++)
@@ -250,10 +251,13 @@ namespace Siltline
                     yield return PointFor(card,left:true);
                     Require(field.Boxing && field.OverHud ? null : "Box did not reach the squad card");
                     yield return PointFor(returnToStart ? counter : card);
-                    Require(!field.Dragging && field.First==first && field.Selection.Count==1 && field.SelectedPerson<0 ?
-                        null : "Cancelled box changed the selection or inspected a soldier");
+                    Require(!field.Dragging && field.SelectedPerson<0 ? null : "A box let go over the squad card inspected a soldier");
+                    var around=Rect.MinMaxRect(Mathf.Min(counter.x,card.x),Mathf.Min(counter.y,card.y),Mathf.Max(counter.x,card.x),Mathf.Max(counter.y,card.y));
+                    Require(returnToStart ? field.First==first && field.Selection.Count==1 ? null : "Cancelled box changed the selection" :
+                        game.OwnGroups.Where(g=>game.CanOrder(g) && hud.CounterOverlaps(g.Id,around)).All(field.Selection.Contains) && field.Selection.Contains(first) ?
+                            null : "A box let go over the squad card lost units it went around");
                     yield return TapCounter(first,sameFrame:true);
-                    Require(field.First==first && field.Selection.Count==1 ? null : "Cancelled box counted toward a double-click");
+                    Require(field.First==first && field.Selection.Count==1 ? null : "The box counted toward a double-click");
                 }
                 // Switching squads cancels the held press and breaks the previous click pair.
                 var heldCounter=At(first);

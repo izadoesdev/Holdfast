@@ -8,10 +8,10 @@ Holdfast is a free strategy game for Mac and Windows where you command troops in
 
 ## Play
 
-**Holdfast 1.6.0** is available for Mac and Windows. Use 1.6.0 on every Mac and Windows computer in a LAN match.
+**Holdfast 1.6.1** is available for Mac and Windows. Use 1.6.1 on every Mac and Windows computer in a LAN match.
 
-- **Mac** — [Download Holdfast 1.6.0 for Mac](https://github.com/izadoesdev/Holdfast/releases/download/v1.6.0/Holdfast-Mac.dmg) for Apple silicon or Intel. Open the disk image and drag **Holdfast** to Applications. The app is ad hoc signed and has no Apple notarization.
-- **Windows x64** — Run the [installer](https://github.com/izadoesdev/Holdfast/releases/download/v1.6.0/Holdfast-Windows.exe) in a new folder or extract the [portable ZIP](https://github.com/izadoesdev/Holdfast/releases/download/v1.6.0/Siltline-windows.zip) and open **Siltline.exe**.
+- **Mac** — [Download Holdfast 1.6.1 for Mac](https://github.com/izadoesdev/Holdfast/releases/download/v1.6.1/Holdfast-Mac.dmg) for Apple silicon or Intel. Open the disk image and drag **Holdfast** to Applications. The app is ad hoc signed and has no Apple notarization.
+- **Windows x64** — Run the [installer](https://github.com/izadoesdev/Holdfast/releases/download/v1.6.1/Holdfast-Windows.exe) in a new folder or extract the [portable ZIP](https://github.com/izadoesdev/Holdfast/releases/download/v1.6.1/Siltline-windows.zip) and open **Siltline.exe**.
 - **Web** — The browser version stays at 1.4.0, without the new maps, China or helicopters. Extract the [browser build](https://github.com/izadoesdev/Holdfast/releases/download/v1.4.0/Siltline-web.zip) and [start its local server](Tools/Web-README.md). Solo play requires WebGL 2 and WebAssembly.
 - **Upgrading** — From 1.4.0 or later, open **Updates** on the title screen. If a Windows update asks for the ZIP, run the new installer once. [Install by hand once](MANUAL.md#desktop-updates) from an older version, which cannot follow the move to the new GitHub address.
 - **From source** — Open the project in Unity **6000.7.0f1**, load [the game scene](Assets/Scenes/LowWater.unity) and press Play. Imported art is included. On a configured development Mac, **Play Holdfast** opens `Builds/Local/Holdfast.app`.

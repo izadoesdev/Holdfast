@@ -293,7 +293,9 @@ namespace Siltline
                         for (int ask=1;part.Copy!=null;ask++)
                         {
                             while (!part.Copy.Done) yield return false;
-                            if (!part.Copy.Failed || ask==3) break;
+                            bool whole=part.Copy.Whole;
+                            yield return true;
+                            if (whole || ask==3) break;
                             part.Copy=part.Copy.Again();
                         }
                 }

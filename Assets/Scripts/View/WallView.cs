@@ -320,7 +320,7 @@ namespace Siltline
         // Loose earth takes the colour of the ground it came from. A plan has none yet.
         void FlushWalls(RenderParams draw,bool plan=false)
         {
-            var meshes=levels.Person ? wallKit.Near : wallKit.Far;
+            var meshes=levels.Close ? wallKit.Near : wallKit.Far;
             for (int part=0;part<WallLayout.Parts;part++)
             {
                 if (wallCounts[part]==0) continue;

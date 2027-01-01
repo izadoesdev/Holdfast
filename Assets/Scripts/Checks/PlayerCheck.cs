@@ -439,6 +439,7 @@ namespace Siltline
             new("-check-load-redsalt",Load,StartAt.RedSalt),
             new("-check-load",Load),
             new("-check-frame-cost",FrameCost),
+            new("-check-chip",ChipCost),
             new("-check-closeup",CloseUp),
             new("-check-trench",TrenchWatch),
             new("-check-raid",Raids),

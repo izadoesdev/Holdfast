@@ -370,6 +370,7 @@ namespace Siltline
         }
 
         static readonly Matrix4x4[] one={Matrix4x4.identity};
+        internal const string Unlit="UNLIT_BY_LAMPS"; // AmberGround.shader
         static readonly ShaderTagId lightMode=new("LightMode");
         static readonly int[] fixedStates=System.Array.ConvertAll(new[]{"_Cull","_ZWrite","_ZTest","_SrcBlend","_DstBlend","_SrcBlendAlpha","_DstBlendAlpha","_AlphaToMask"},
             Shader.PropertyToID);
@@ -396,7 +397,17 @@ namespace Siltline
                 foreach (var material in part.sharedMaterials) Add(material,mesh.GetVertexAttributes(),mesh.subMeshCount>0 ? mesh.GetTopology(0) : MeshTopology.Triangles);
             }
             Resources.Load<Material>("Field/Leaving"); // nobody goes before the battle begins
-            foreach (var material in Resources.FindObjectsOfTypeAll<Material>()) Add(material,usual,MeshTopology.Triangles);
+            foreach (var material in Resources.FindObjectsOfTypeAll<Material>())
+            {
+                Add(material,usual,MeshTopology.Triangles);
+                if (!material.shader.keywordSpace.FindKeyword(Unlit).isValid) continue;
+                // The other of the two comes with the first flash, or once the last is out.
+                var other=new Material(material) { hideFlags=HideFlags.HideAndDontSave };
+                made.Add(other);
+                if (material.IsKeywordEnabled(Unlit)) other.DisableKeyword(Unlit);
+                else other.EnableKeyword(Unlit);
+                Add(other,usual,MeshTopology.Triangles);
+            }
             foreach (var shader in FieldShaders())
             {
                 var material=new Material(shader) { hideFlags=HideFlags.HideAndDontSave };

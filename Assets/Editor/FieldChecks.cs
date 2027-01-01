@@ -185,6 +185,7 @@ namespace Siltline.Editor
             var game=(PlayerSettings.companyName,PlayerSettings.productName,PlayerSettings.GetApplicationIdentifier(standalone));
             // -preview: a copy that stands beside the installed game, with settings, saves and logs of its own.
             if (Array.IndexOf(args,"-preview")>=0) Name(("Holdfast Preview","Holdfast Preview",game.Item3[..game.Item3.LastIndexOf('.')]+".preview"));
+            if (mac) Debug.Log("Siltline whole numbers: "+WholeNumbers());
             RulesVersion.Write();
             UnityEditor.Build.Reporting.BuildReport report;
             try
@@ -1133,6 +1134,46 @@ namespace Siltline.Editor
 
         static string Factions(Vale vale) => FactionChecks.Run(vale);
         static string Raid(Vale vale) => RaidChecks.Run();
+
+        // Unity's translation for the Mac may keep a whole number in half a float and read it back as another. A loop that counts with
+        // it never ends, and macOS takes the chip away from the game. FullPrecision.hlsl keeps the halves out. Asked of the
+        // shaders as the game draws them: with every set of keywords of their materials, alone and in a batch.
+        static readonly Regex garbledNumber=new(@"as_type<u?int\d?>\(float\d?\([^)]*xlat16_",RegexOptions.Compiled);
+        static string WholeNumbers()
+        {
+            var clock=System.Diagnostics.Stopwatch.StartNew();
+            string[] lit={ "_CLUSTER_LIGHT_LOOP","_FOG_ANALYTIC","_LIGHT_COOKIES","_MAIN_LIGHT_SHADOWS","_SHADOWS_SOFT" };
+            var paints=AssetDatabase.FindAssets("t:Material",new[]{"Assets/Resources"}).Select(AssetDatabase.GUIDToAssetPath).Select(AssetDatabase.LoadAssetAtPath<Material>)
+                .Where(paint => paint && AssetDatabase.GetAssetPath(paint.shader).StartsWith("Assets/")).ToLookup(paint => paint.shader,paint => paint.shaderKeywords);
+            var garbled=new List<string>();
+            int asked=0;
+            foreach (var shader in AssetDatabase.FindAssets("t:Shader",new[]{"Assets"}).Select(AssetDatabase.GUIDToAssetPath).Select(AssetDatabase.LoadAssetAtPath<Shader>))
+            {
+                // The map gives its ground the keyword of its land, and by day the one without lamps.
+                var lands=shader.name=="Siltline/Amber ground" ? Landscape.Lands.Values.SelectMany(land => new[]{ new[]{ land },new[]{ land,FieldWarmup.Unlit } }) : Enumerable.Empty<string[]>();
+                var faces=paints[shader].Concat(lands).Append(Array.Empty<string>()).Select(own => own.OrderBy(word => word).ToArray()).GroupBy(own => string.Join(" ",own)).Select(same => same.First());
+                var level=ShaderUtil.GetShaderData(shader).GetSubshader(0);
+                for (int i=0;i<level.PassCount;i++)
+                {
+                    var pass=level.GetPass(i);
+                    if (!pass.HasShaderStage(UnityEditor.Rendering.ShaderType.Fragment)) continue;
+                    foreach (var own in faces)
+                    foreach (var batch in new[]{ Array.Empty<string>(),new[]{ "INSTANCING_ON" } })
+                    {
+                        var words=lit.Concat(own).Concat(batch).ToArray();
+                        var made=pass.CompileVariant(UnityEditor.Rendering.ShaderType.Fragment,words,UnityEditor.Rendering.ShaderCompilerPlatform.Metal,BuildTarget.StandaloneOSX);
+                        if (!made.Success) continue;
+                        string text=System.Text.Encoding.UTF8.GetString(made.ShaderData);
+                        if (!text.Contains("metal_stdlib")) throw new InvalidOperationException($"{shader.name}, {pass.Name}: the Mac's program can't be read");
+                        asked++;
+                        if (garbledNumber.Match(text) is { Success: true } found)
+                            garbled.Add($"{shader.name}, {pass.Name} with {string.Join(" ",own.Concat(batch))}: {found.Value}");
+                    }
+                }
+            }
+            if (garbled.Count>0) throw new InvalidOperationException($"{garbled.Count} of {asked} programs for the Mac lose whole numbers in half floats, see FullPrecision.hlsl: "+string.Join("; ",garbled.Take(12)));
+            return $"{asked} programs for the Mac read in {clock.Elapsed.TotalSeconds:F0} s, none garbled";
+        }
 
         static void Livery(Vale vale)
         {

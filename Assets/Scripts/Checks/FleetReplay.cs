@@ -6245,7 +6245,7 @@ namespace Siltline
                             var kept=body.GetComponentsInChildren<MeshFilter>(true).Select(part=>part.sharedMesh)
                                 .Concat(body.GetComponentsInChildren<SkinnedMeshRenderer>(true).Select(part=>part.sharedMesh))
                                 .FirstOrDefault(mesh=>mesh && mesh.isReadable && mesh.name.StartsWith(model,StringComparison.Ordinal));
-                            Require(!kept ? null : $"{name}: kept the CPU copy of {kept.name}");
+                            Require(!kept || !MeshCopy.Exact ? null : $"{name}: kept the CPU copy of {kept.name}");
                         }
                         if (distant || belts.Length>0)
                             Require(distant && belts.Length==2 && vehicle.DetailedTracks is bool detailed &&
@@ -6301,7 +6301,7 @@ namespace Siltline
                 if (frame==86)
                 {
                     Shot("Idle");
-                    Require(!armed || scan>.1f ? null : $"{role}: no idle turret motion");
+                    Require(!armed || scan<.1f ? null : $"{role}: a parked turret moved {scan:F2} degrees with nothing there");
                     foreach (var door in doors)
                         Require(Quaternion.Angle(Quaternion.identity,door.localRotation)>75 && Drawn(door)
                             ? null : $"{door.name} did not open while parked");

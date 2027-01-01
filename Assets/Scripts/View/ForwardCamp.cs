@@ -255,7 +255,7 @@ namespace Siltline
                 foreach (var (name,group) in yard.Groups)
                 {
                     if (!GeometryUtility.TestPlanesAABB(wallPlanes,group.Bounds)) continue;
-                    bool close=levels.RadiusAt(group.Bounds.center)<(name=="Cells" ? 12 : PersonSize);
+                    bool close=levels.RadiusAt(group.Bounds.center)<(name=="Cells" ? 12 : CloseSize);
                     var mesh=close ? group.Near : group.Far;
                     if (!mesh) continue;
                     int count=0;
